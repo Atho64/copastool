@@ -405,70 +405,6 @@ export const UI_EN: Record<string, string> = {
   'TeksAsli = Pengganti\n/\\s+/g =': 'OriginalText = Replacement\n/\\s+/g =',
   'Aku = Saya\n/"\\s*([^"]+?)\\s*"/g = "$1"': 'Aku = Saya\n/"\\s*([^"]+?)\\s*"/g = "$1"',
 
-  // ── Custom parser modal ─────────────────────────────────────────────────
-  'Parser Custom (JS/Python)': 'Custom Parser (JS/Python)',
-  'Parser Baru': 'New Parser',
-  'Ekspor Semua': 'Export All',
-  'Impor Parser…': 'Import Parsers…',
-  'Pengaturan LucaSystem': 'LucaSystem Settings',
-  'Profil untuk impor TXT (Luca) di atas. Profil terkunci setelah proyek berisi baris.':
-    'Profile for the TXT (Luca) import above. The profile is locked once the project has lines.',
-  'Impor file TXT LucaSystem (Summer Pockets, CLANNAD, Tomoyo After), mesin natif':
-    'Import LucaSystem TXT files (Summer Pockets, CLANNAD, Tomoyo After), native engine',
-  'Impor satu folder file TXT LucaSystem, mesin natif':
-    'Import a folder of LucaSystem TXT files, native engine',
-  'Nama MC tampilan (mis. Tomoya)': 'MC display name (e.g. Tomoya)',
-  'Cara kerja parser custom?': 'How does the custom parser work?',
-  'Tulis fungsi': 'Write a',
-  'untuk impor dan (opsional)': 'function for import and (optionally)',
-  'untuk ekspor round-trip. JavaScript jalan di Web Worker, Python jalan di pyodide (unduhan pertama ~10MB, butuh internet sekali).':
-    'for round-trip export. JavaScript runs in a Web Worker, Python runs in pyodide (first download ~10MB, needs internet once).',
-  '. Return array': '. Return an array',
-  '; field': '; the',
-  'wajib,': 'field is required,',
-  '= potongan baris asli yang disimpan untuk dipatch saat ekspor, dan':
-    '= the original line fragment kept for patching on export, and',
-  '(angka, opsional) = penanda posisi bebas buatan parser, dikembalikan di serialize() sebagai':
-    '(number, optional) = a free position marker set by the parser, returned in serialize() as',
-  ', berguna saat raw bisa duplikat.': ', useful when raw can be duplicated.',
-  'berisi file asli + baris proyek (': 'holds the original file + project lines (',
-  '). Return string (atau bytes untuk format biner). Tanpa serialize(), ekspor jatuh ke JSON generik.':
-    '). Return a string (or bytes for binary formats). Without serialize(), export falls back to generic JSON.',
-  'Satu proyek terkunci ke satu parser. Parser tersimpan global di browser dan bisa dipakai lintas proyek.':
-    'A project is locked to one parser. Parsers are stored globally in the browser and can be reused across projects.',
-  'Cocok ekstensi': 'Match extensions',
-  'Cocok magic bytes': 'Match magic bytes',
-  'Cocok nama file (regex)': 'Match file name (regex)',
-  'parse(ctx): Impor': 'parse(ctx): Import',
-  'Contoh': 'Example',
-  'serialize(ctx): Ekspor (opsional)': 'serialize(ctx): Export (optional)',
-  'Uji Parser': 'Test Parser',
-  'Pilih File Uji…': 'Choose Test File…',
-  'Uji parse()': 'Test parse()',
-  'Aset Parser': 'Parser Assets',
-  'Tambah File Aset…': 'Add Asset File…',
-  'Setelan Parser (opsional)': 'Parser Settings (optional)',
-  'Dibaca parser lewat': 'Read by the parser through',
-  '. Tipe: string/number/boolean/select/textarea. Nilai yang dipilih user diedit lewat tombol':
-    '. Types: string/number/boolean/select/textarea. The value the user picks is edited through the',
-  'Setelan': 'Settings',
-  'di daftar parser.': 'button in the parser list.',
-  'Nama parser (mis. Script MGS)': 'Parser name (e.g. MGS Script)',
-  'Ekstensi: .mgs, .scp': 'Extensions: .mgs, .scp',
-  'Cara CSTL mencocokkan file dengan parser ini': 'How CSTL matches files to this parser',
-  'Regex nama file: ^scene_\\w+': 'File name regex: ^scene_\\w+',
-  'Isi contoh template': 'Fill in the template example',
-  'async function parse(ctx) { ... return [{ name, message, raw }] }':
-    'async function parse(ctx) { ... return [{ name, message, raw }] }',
-  'async function serialize(ctx) { ... return teksHasil }':
-    'async function serialize(ctx) { ... return resultText }',
-  'Impor file game menggunakan parser yang cocok': 'Import game files using the matching parser',
-  'Impor satu folder file game menggunakan parser yang cocok':
-    'Import a folder of game files using the matching parser',
-  'Semua parser dalam satu file JSON (aset base64)': 'All parsers in one JSON file (base64 assets)',
-  'Impor parser dari file JSON atau zip hasil Ekspor Parser':
-    'Import parsers from a JSON file or a zip produced by Export Parsers',
-
   // ── File list modal ─────────────────────────────────────────────────────
   'Daftar File Proyek': 'Project File List',
   'Tambah File': 'Add File',
@@ -486,12 +422,12 @@ export const UI_EN: Record<string, string> = {
   'Hapus Semua': 'Clear All',
 
   // ── Plugin manager ──────────────────────────────────────────────────────
-  'Kelola plugin (.zip) dan parser custom (JavaScript/Python) untuk membaca dan mengekspor format game visual novel.':
-    'Manage plugins (.zip) and custom parsers (JavaScript/Python) for reading and exporting visual novel game formats.',
+  'Kelola plugin (.zip) untuk membaca dan mengekspor format game visual novel.':
+    'Manage plugins (.zip) for reading and exporting visual novel game formats.',
   '+ Pasang Plugin (.zip)': '+ Install Plugin (.zip)',
   'Semua (': 'All (',
   'Paket Plugin (': 'Plugin Packages (',
-  'Script Parser (': 'Parser Scripts (',
+  'Setelan': 'Settings',
   'Reset Semua': 'Reset All',
   'Muat ulang daftar plugin & parser': 'Reload the plugin & parser list',
 

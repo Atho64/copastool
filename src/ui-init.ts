@@ -40,10 +40,9 @@ import {
   onImportFileChange, onImportFolderChange, onImportZipChange, importAndroidFolder,
   onImportLucaTxtChange, onImportLucaTxtFolderChange,
   onImportCustomChange, onImportCustomFolderChange, importAndroidCustomFolder, importAndroidLucaTxtFolder,
+  updateCustomImportAccept,
 } from './import-source';
-import { initCustomParserModal, updateCustomImportAccept } from './custom-parser-modal';
 import { initGameEngineModal } from './game-engine-modal';
-import { setPyodideColdStartHint } from './custom-parser-runner';
 import { getLang, setLang, onLangChange, type UiLang } from './i18n';
 import { handleTranslatedImport, onImportTranslatedFileChange, onImportTranslatedFolderChange } from './import-translated';
 import { isAndroidNativeApp, pickAndroidFolderFiles } from './android-files';
@@ -126,21 +125,12 @@ export function cacheElements(): void {
     'btnFloatingAiAgent', 'btnFloatingLogging', 'loggingPanel', 'loggingHistory', 'btnLoggingClear', 'btnLoggingClose', 'aiAgentChatPanel', 'btnAgentClose', 'btnAgentClear', 'btnAgentMemory', 'btnAgentStop', 'agentChatHistory', 'agentInput', 'btnAgentSend', 'agentTokenMeter', 'btnAgentSessions', 'agentSessionsPanel', 'agentSessionsList', 'btnAgentNewSession',
     'agentMemoryModal', 'agentMemoryList', 'agentMemoryKey', 'agentMemoryCategory', 'agentMemoryScope', 'agentMemoryValue', 'btnAgentMemoryCancel', 'btnAgentMemorySave',
     'btnTextReplacer', 'textReplacerModal', 'replacerPreInput', 'replacerPostInput', 'btnTextReplacerCancel', 'btnTextReplacerSave',
-    'btnImportCustom', 'btnImportCustomFolder', 'btnCustomParsers', 'importCustomInput', 'importCustomFolderInput', 'customParserModal',
-    'cpListView', 'cpEditView', 'cpParserList', 'btnCpNew', 'btnCpImportNow', 'btnCpImportFolderNow',
-    'btnCpExportAll', 'btnCpImportParsers', 'cpParserImportInput',
-    'cpNameInput', 'cpLanguageSelect', 'cpExtensionsInput', 'cpParseInput', 'cpSerializeInput',
-    'cpMatchSelect', 'cpMagicInput', 'cpFilenameRegexInput',
-    'btnCpAddAssets', 'cpAssetsInput', 'cpAssetList', 'cpAssetsSize',
-    'cpSettingsInput',
-    'cpSettingsEditor',
-    'btnCpParseTemplate', 'btnCpSerializeTemplate', 'btnCpTestFile', 'btnCpTestRun',
-    'cpTestFileName', 'cpTestFileInput', 'cpTestResult', 'btnCpCancel', 'btnCpSave',
+    'btnImportCustom', 'btnImportCustomFolder', 'importCustomInput', 'importCustomFolderInput',
     'btnFileList', 'fileListModal', 'fileListContainer', 'btnFileListAdd', 'btnFileListDelete', 'btnFileListClose',
     'btnToolbarBookmark', 'toolbarBookmarkBadge', 'btnLineBookmark',
     'bookmarkModal', 'bookmarkModalCount', 'btnBookmarkModalCloseIcon', 'bookmarkSearchInput', 'btnClearAllBookmarks', 'bookmarkListContainer', 'btnBookmarkClose',
     'imageLightboxModal', 'imageLightboxImg', 'btnImageLightboxClose',
-    'btnPluginManagerOpen', 'btnWorkspacePluginsOpen', 'pluginManagerModal', 'btnPluginRefresh', 'btnInstallPlugin', 'btnCreateCustomParser', 'btnPluginFilterAll', 'btnPluginFilterPlugins', 'btnPluginFilterParsers', 'pluginCountAll', 'pluginCountPlugins', 'pluginCountParsers', 'pluginFileInput', 'pluginList', 'btnPluginManagerClose', 'btnOpenPlugins', 'pluginMenu', 'pluginPanels', 'storageWarningBanner', 'storageWarningText',
+    'btnPluginManagerOpen', 'btnWorkspacePluginsOpen', 'pluginManagerModal', 'btnPluginRefresh', 'btnInstallPlugin', 'btnPluginFilterAll', 'btnPluginFilterPlugins', 'pluginCountAll', 'pluginCountPlugins', 'pluginFileInput', 'pluginList', 'btnPluginManagerClose', 'btnOpenPlugins', 'pluginMenu', 'pluginPanels', 'storageWarningBanner', 'storageWarningText',
     'btnShortcutsOpen', 'btnWorkspaceShortcutsOpen', 'shortcutModal', 'shortcutList', 'shortcutStatus', 'btnShortcutsResetAll', 'btnShortcutsClose',
     'settingsIncrementCheck', 'dsIncrementCheck',
     'btnTabSettingsGeneral', 'btnTabSettingsPrompts', 'btnTabSettingsGlossary', 'btnTabSettingsShortcuts', 'btnTabSettingsPlugins',
@@ -356,7 +346,7 @@ export function bindEvents(): void {
 
       const topModal = openModals[0];
       const closeBtn = topModal.querySelector<HTMLElement>(
-        '#btnSettingsCancel, #btnDashboardSettingsCancel, #btnDashboardPromptsCancel, #btnSettingsPromptsCancel, #btnSettingsGlossaryCancel, #btnAgentMemoryCancel, #btnLineCancel, #btnProofreadClose, #btnQaClose, #btnApiSettingsCancel, #btnTextReplacerClose, #btnCpClose, #btnFileListClose, #btnBookmarkClose, #btnImageLightboxClose, #btnPluginManagerClose, .btn-modal-close, .btn-modal-dismiss, .cstl-plugin-modal-close, [data-modal-close], .btn-close, .modal-close'
+        '#btnSettingsCancel, #btnDashboardSettingsCancel, #btnDashboardPromptsCancel, #btnSettingsPromptsCancel, #btnSettingsGlossaryCancel, #btnAgentMemoryCancel, #btnLineCancel, #btnProofreadClose, #btnQaClose, #btnApiSettingsCancel, #btnTextReplacerClose, #btnFileListClose, #btnBookmarkClose, #btnImageLightboxClose, #btnPluginManagerClose, .btn-modal-close, .btn-modal-dismiss, .cstl-plugin-modal-close, [data-modal-close], .btn-close, .modal-close'
       );
       if (closeBtn && !(closeBtn as HTMLButtonElement).disabled) {
         closeBtn.click();
@@ -1744,9 +1734,7 @@ export async function init(): Promise<void> {
   }
 
   loadApiSettings();
-  initCustomParserModal();
   updateCustomImportAccept();
-  setPyodideColdStartHint(() => flashHint('Memuat runtime Python (pyodide ~10MB, sekali saja). Butuh internet...', true));
 
   try {
     const bridge = createPluginHostBridge();

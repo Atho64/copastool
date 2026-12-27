@@ -1790,135 +1790,6 @@
     </div>
   </div>
 
-  <div id="customParserModal" class="modal-backdrop">
-    <div class="modal modal-wide">
-      <div class="modal-head">
-        <h3><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg> Parser Custom (JS/Python)</h3>
-      </div>
-      <div class="modal-body">
-        <div id="cpListView">
-          <div class="settings-section mb-2">
-            <div class="flex gap-2 wrap">
-              <button id="btnCpNew" class="btn btn-primary"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Parser Baru</button>
-              <button id="btnCpImportNow" class="btn btn-outline" title="Impor file game menggunakan parser yang cocok"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>Impor File</button>
-              <button id="btnCpImportFolderNow" class="btn btn-outline" title="Impor satu folder file game menggunakan parser yang cocok"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5c0-1.1.9-2 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2a2 2 0 0 0 1.66.9H18a2 2 0 0 1 2 2v2"/></svg>Impor Folder</button>
-              <button id="btnCpExportAll" class="btn btn-outline" title="Semua parser dalam satu file JSON (aset base64)"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>Ekspor Semua</button>
-              <button id="btnCpImportParsers" class="btn btn-outline" title="Impor parser dari file JSON atau zip hasil Ekspor Parser"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>Impor Parser…</button>
-              <span class="toolbar-sep"></span>
-              <button id="btnImportLucaTxt" class="btn btn-outline text-luca" title="Impor file TXT LucaSystem (Summer Pockets, CLANNAD, Tomoyo After), mesin natif"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>TXT (Luca)</button>
-              <button id="btnImportLucaTxtFolder" class="btn btn-outline text-luca" title="Impor satu folder file TXT LucaSystem, mesin natif"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5c0-1.1.9-2 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2a2 2 0 0 0 1.66.9H18a2 2 0 0 1 2 2v2"/></svg>TXT Folder (Luca)</button>
-              <input id="cpParserImportInput" type="file" accept=".json,.zip" hidden />
-            </div>
-          </div>
-          <div id="cpParserList" class="cp-parser-list"></div>
-          <details class="cp-help">
-            <summary>Pengaturan LucaSystem</summary>
-            <div class="cp-help-body">
-              <p class="mb-2">Profil untuk impor TXT (Luca) di atas. Profil terkunci setelah proyek berisi baris.</p>
-              <div class="flex-center gap-4 wrap">
-                <div class="flex-col grow">
-                  <select id="settingsLucaProfileSelect" class="text-input w-full">
-                    <option value="summer-pockets-steam">Summer Pockets Steam (MESSAGE 4-slot)</option>
-                    <option value="clannad-switch">CLANNAD Switch (MESSAGE JP+EN)</option>
-                    <option value="tomoyo-switch">Tomoyo After Switch (MESSAGE voice+text)</option>
-                    <option value="clannad-ss">CLANNAD Side Stories (MESSAGE_WAIT)</option>
-                  </select>
-                </div>
-                <div class="flex-col grow" id="settingsLucaExportLangWrap">
-                  <select id="settingsLucaExportLangSelect" class="text-input w-full"></select>
-                </div>
-              </div>
-              <div class="mt-2" id="settingsLucaMcWrap">
-                <input id="settingsLucaMcDisplayNameInput" class="text-input w-full" type="text" placeholder="Nama MC tampilan (mis. Tomoya)" />
-              </div>
-            </div>
-          </details>
-          <div id="cpSettingsEditor" class="settings-section mb-2" style="display:none;"></div>
-          <details class="cp-help">
-            <summary>Cara kerja parser custom?</summary>
-            <div class="cp-help-body">
-              <p>Tulis fungsi <code>parse(ctx)</code> untuk impor dan (opsional) <code>serialize(ctx)</code> untuk ekspor round-trip. JavaScript jalan di Web Worker, Python jalan di pyodide (unduhan pertama ~10MB, butuh internet sekali).</p>
-              <p><b>parse(ctx)</b>: <code>ctx = { fileName, text, bytes, startLineNum }</code>. Return array <code>[{ name?, message, raw?, index? }</code>; field <code>message</code> wajib, <code>raw</code> = potongan baris asli yang disimpan untuk dipatch saat ekspor, dan <code>index</code> (angka, opsional) = penanda posisi bebas buatan parser, dikembalikan di serialize() sebagai <code>line.index</code>, berguna saat raw bisa duplikat.</p>
-              <p><b>serialize(ctx)</b>: <code>ctx = { fileName, text, bytes, lines }</code> berisi file asli + baris proyek (<code>name, message, trans_name, trans_message, is_translated, raw, index</code>). Return string (atau bytes untuk format biner). Tanpa serialize(), ekspor jatuh ke JSON generik.</p>
-              <p>Satu proyek terkunci ke satu parser. Parser tersimpan global di browser dan bisa dipakai lintas proyek.</p>
-            </div>
-          </details>
-        </div>
-        <div id="cpEditView" style="display:none;">
-          <div class="settings-section mb-2">
-            <div class="flex gap-2 wrap">
-              <input id="cpNameInput" class="text-input" style="flex:1;min-width:160px;" placeholder="Nama parser (mis. Script MGS)" />
-              <select id="cpLanguageSelect" class="text-input" style="max-width:150px;">
-                <option value="js">JavaScript</option>
-                <option value="python">Python</option>
-              </select>
-              <input id="cpExtensionsInput" class="text-input" style="flex:1;min-width:160px;" placeholder="Ekstensi: .mgs, .scp" />
-            </div>
-            <div class="flex gap-2 wrap mt-2">
-              <select id="cpMatchSelect" class="text-input" style="max-width:230px;" title="Cara CSTL mencocokkan file dengan parser ini">
-                <option value="extension" selected>Cocok ekstensi</option>
-                <option value="magic">Cocok magic bytes</option>
-                <option value="filename">Cocok nama file (regex)</option>
-              </select>
-              <input id="cpMagicInput" class="text-input mono" style="flex:1;min-width:200px;" placeholder='Magic bytes (hex@offset, koma utk multi): 4D41@0, 00FF@4' />
-              <input id="cpFilenameRegexInput" class="text-input mono" style="flex:1;min-width:160px;" placeholder="Regex nama file: ^scene_\w+" />
-            </div>
-          </div>
-          <div class="replacer-grid">
-            <div class="settings-section mb-0">
-              <div class="settings-section-title">
-                parse(ctx): Impor <button id="btnCpParseTemplate" class="btn btn-sm btn-outline" type="button" title="Isi contoh template">Contoh</button>
-              </div>
-              <textarea id="cpParseInput" class="mono input-area w-full" style="height: 250px; font-size: 13px;" placeholder="async function parse(ctx) { ... return [{ name, message, raw }] }"></textarea>
-            </div>
-            <div class="settings-section mb-0">
-              <div class="settings-section-title">
-                serialize(ctx): Ekspor (opsional) <button id="btnCpSerializeTemplate" class="btn btn-sm btn-outline" type="button" title="Isi contoh template">Contoh</button>
-              </div>
-              <textarea id="cpSerializeInput" class="mono input-area w-full" style="height: 250px; font-size: 13px;" placeholder="async function serialize(ctx) { ... return teksHasil }"></textarea>
-            </div>
-          </div>
-          <div class="settings-section mb-2">
-            <div class="settings-section-title">Uji Parser</div>
-            <div class="flex gap-2 wrap">
-              <button id="btnCpTestFile" class="btn btn-outline btn-sm" type="button">Pilih File Uji…</button>
-              <button id="btnCpTestRun" class="btn btn-outline btn-sm" type="button" disabled>Uji parse()</button>
-              <span id="cpTestFileName" class="cp-test-file"></span>
-            </div>
-            <input id="cpTestFileInput" type="file" hidden />
-            <div id="cpTestResult" class="cp-test-result" data-i18n-skip></div>
-          </div>
-          <div class="settings-section mb-2">
-            <div class="settings-section-title">Aset Parser <span id="cpAssetsSize" style="font-weight:normal;opacity:.7;"></span></div>
-            <div class="flex gap-2 wrap">
-              <button id="btnCpAddAssets" class="btn btn-outline btn-sm" type="button">Tambah File Aset…</button>
-              <input id="cpAssetsInput" type="file" multiple hidden />
-            </div>
-            <div id="cpAssetList" class="cp-asset-list" data-i18n-skip></div>
-          </div>
-          <div class="settings-section mb-2">
-            <div class="settings-section-title">Setelan Parser (opsional)</div>
-            <textarea id="cpSettingsInput" class="mono input-area w-full" style="height:140px; font-size:12.5px;" placeholder='[]  or example:
-[
-  {"key":"encoding","label":"Encoding","type":"select","default":"auto",
-   "options":[{"value":"auto","label":"Auto"},{"value":"sjis","label":"Shift_JIS"}]},
-  {"key":"skipComments","label":"Skip # comments","type":"boolean","default":true}
-]'></textarea>
-            <div style="opacity:.65;font-size:12px;margin-top:4px;">
-              Dibaca parser lewat <code>ctx.options.&lt;key&gt;</code>. Tipe: string/number/boolean/select/textarea.
-              Nilai yang dipilih user diedit lewat tombol <b>Setelan</b> di daftar parser.
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="modal-actions mt-3">
-        <span class="grow"></span>
-        <button id="btnCpCancel" class="btn">Batal</button>
-        <button id="btnCpSave" class="btn btn-primary">Simpan</button>
-      </div>
-    </div>
-  </div>
-
   <div id="fileListModal" class="modal-backdrop">
     <div class="modal modal-wide">
       <div class="modal-head">
@@ -1988,19 +1859,17 @@
         </button>
       </div>
       <div class="modal-body">
-        <p class="hint m-0 mt-1 mb-2">Kelola plugin (.zip) dan parser custom (JavaScript/Python) untuk membaca dan mengekspor format game visual novel.</p>
+        <p class="hint m-0 mt-1 mb-2">Kelola plugin (.zip) untuk membaca dan mengekspor format game visual novel.</p>
         <div class="flex gap-2 wrap mb-2">
           <button id="btnInstallPlugin" class="btn btn-primary grow">
             <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>+ Pasang Plugin (.zip)</span>
           </button>
-          <button id="btnCreateCustomParser" type="button" style="display:none;" hidden></button>
         </div>
         <input type="file" id="pluginFileInput" accept=".zip" style="display:none;" />
         <div class="plugin-filters flex gap-1 mb-2">
           <button id="btnPluginFilterAll" class="btn btn-xs btn-outline is-active" type="button">Semua (<span id="pluginCountAll">0</span>)</button>
           <button id="btnPluginFilterPlugins" class="btn btn-xs btn-ghost" type="button">Paket Plugin (<span id="pluginCountPlugins">0</span>)</button>
-          <button id="btnPluginFilterParsers" class="btn btn-xs btn-ghost" type="button">Script Parser (<span id="pluginCountParsers">0</span>)</button>
         </div>
         <div id="pluginList" class="plugin-list"></div>
       </div>

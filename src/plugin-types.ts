@@ -96,7 +96,6 @@ export interface PluginMeta {
   fingerprint?: string;
   updatedAt?: number;
   enabled: boolean;
-  isLegacy?: boolean;
   isBuiltin?: boolean;
 }
 

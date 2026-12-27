@@ -14,7 +14,6 @@ import { getActiveLineEditorLineNum, setActiveLineEditorLineNum } from './state'
 import { isClannadProtagonistToken, parseLucaTxtText, resolveLucaDisplayName } from './luca-engine';
 import { getFileDisplayOrder } from './file-list';
 import { getEpubImageBlobUrl, getEpubImagesForFile, preloadEpubImages, loadEpubImage, openImageLightbox } from './epub-images';
-import { getCustomParser } from './custom-parsers';
 import { escapeStoredNewlines } from './string-utils';
 import { convertToFurigana, getCachedFurigana } from './furigana';
 import type { DisplayRow, EpubImageAsset, Line } from './types';
@@ -613,7 +612,7 @@ export function updateStatusBar(): void {
     if (state.projectType === 'epub') modeText = 'EPUB';
     else if (state.projectType === 'luca') modeText = `TXT LUCA (${getActiveLucaProfile().shortLabel})`;
     else if (state.projectType === 'custom') {
-      const parser = getCustomParser(state.customParserId);
+      const parser = (window as any).CSTL?.plugins?.getMeta(state.customParserId);
       const parserName = parser?.name.trim();
       modeText = parserName
         ? `CUSTOM (${parserName.length > 24 ? parserName.slice(0, 23) + '…' : parserName})`

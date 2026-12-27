@@ -73,12 +73,10 @@ export const RUNTIME_EN: Record<string, string> = {
   'project.json tidak ditemukan di backup ZIP.': 'project.json was not found in the backup ZIP.',
   '\n\nCatatan: backup lama ini tidak menyimpan file EPUB asli.':
     '\n\nNote: this older backup does not include the original EPUB file.',
-  '\n\nCatatan: definisi parser "{name}" ikut dipulihkan dari backup.':
-    '\n\nNote: the definition of parser "{name}" was also restored from the backup.',
   'Proyek "{name}" dipulihkan.{note}': 'Project "{name}" restored.{note}',
   'Gagal memulihkan proyek: ': 'Failed to restore the project: ',
-  'Parser custom sudah tidak ada, ekspor jatuh ke JSON':
-    'The custom parser no longer exists; export falls back to JSON',
+  'Plugin parser sudah tidak ada, ekspor jatuh ke JSON':
+    'The plugin parser no longer exists; export falls back to JSON',
 
   // ── Export ──────────────────────────────────────────────────────────────
   '\n...dan {n} baris lainnya.': '\n...and {n} more lines.',
@@ -101,20 +99,18 @@ export const RUNTIME_EN: Record<string, string> = {
     'Re-run the decompile script with the latest lucksystem, or strip_tomoyo_prefix.py.',
   'ZIP Luca berhasil diekspor': 'Luca ZIP exported successfully',
   'TXT Luca berhasil diekspor': 'Luca TXT exported successfully',
-  'Parser custom untuk proyek ini sudah tidak ada (terhapus). Ekspor memakai format JSON.':
-    'The custom parser for this project no longer exists (it was deleted). Export uses the JSON format.',
-  'Parser "{name}" sedang nonaktif. Ekspor memakai format JSON.\n\nAktifkan parser di menu Parser Custom untuk round-trip.':
-    'Parser "{name}" is disabled. Export uses the JSON format.\n\nEnable the parser in the Custom Parser menu for a round-trip.',
-  'Parser "{name}" tidak punya serialize(), ekspor memakai format JSON.':
-    'Parser "{name}" has no serialize(), so export uses the JSON format.',
-  'Mengekspor dengan parser "{name}"...': 'Exporting with parser "{name}"...',
+  'Plugin parser untuk proyek ini sudah tidak ada (terhapus). Ekspor memakai format JSON.':
+    'The plugin parser for this project no longer exists (it was deleted). Export uses the JSON format.',
+  'Plugin parser "{name}" sedang nonaktif. Ekspor memakai format JSON.\n\nAktifkan plugin di Plugin Manager untuk round-trip.':
+    'Plugin parser "{name}" is disabled. Export uses the JSON format.\n\nEnable the plugin in Plugin Manager for a round-trip.',
+  'Mengekspor dengan plugin parser "{name}"...': 'Exporting with plugin parser "{name}"...',
   'File asli untuk proyek ini tidak tersedia di sidecar (kemungkinan dipulihkan dari backup lama):\n':
     'The original files for this project are not in the sidecar (probably restored from an old backup):\n',
   'serialize() menerima text/bytes kosong untuk file tersebut. Impor ulang file asli untuk round-trip penuh.':
     'serialize() received empty text/bytes for those files. Re-import the original files for a full round-trip.',
-  'Ekspor dengan parser "{name}" berhasil': 'Exported with parser "{name}"',
-  'Gagal ekspor parser custom: {msg}\n\nMencoba ekspor JSON sebagai fallback...':
-    'Custom parser export failed: {msg}\n\nTrying a JSON export as a fallback...',
+  'Ekspor dengan plugin parser "{name}" berhasil': 'Exported with plugin parser "{name}"',
+  'Gagal ekspor plugin parser: {msg}\n\nMencoba ekspor JSON sebagai fallback...':
+    'Plugin parser export failed: {msg}\n\nTrying a JSON export as a fallback...',
 
   // ── Copy / paste / apply ────────────────────────────────────────────────
   'Disalin {n} baris.': 'Copied {n} lines.',
@@ -301,25 +297,24 @@ export const RUNTIME_EN: Record<string, string> = {
   '\n...dan lainnya': '\n...and more',
   'Tidak ada data valid yang diimpor.': 'No valid data was imported.',
   'Terjadi kesalahan saat mengimpor:\n{msg}': 'An error occurred while importing:\n{msg}',
-  'Memproses file parser custom... Mohon tunggu.': 'Processing custom parser files... Please wait.',
+  'Memproses file plugin parser... Mohon tunggu.': 'Processing plugin parser files... Please wait.',
   'Campur beberapa parser dalam satu impor tidak didukung. ':
     'Mixing several parsers in one import is not supported. ',
   'File "{file}" cocok dengan parser "{found}", bukan "{expected}". Impor per format.':
     'File "{file}" matches parser "{found}", not "{expected}". Import one format at a time.',
-  'Tidak ada parser custom yang cocok dengan file yang dipilih.':
-    'No custom parser matches the selected files.',
-  'Tidak ada parser custom aktif untuk:\n- {files}': 'No active custom parser for:\n- {files}',
-  'Format parser custom tidak cocok dengan tipe proyek saat ini. Buat proyek baru untuk memakai parser custom.':
-    'The custom parser format does not match the current project type. Create a new project to use a custom parser.',
+  'Tidak ada plugin parser yang cocok dengan file yang dipilih.':
+    'No plugin parser matches the selected files.',
+  'Tidak ada plugin parser aktif untuk:\n- {files}': 'No active plugin parser for:\n- {files}',
+  'Format plugin parser tidak cocok dengan tipe proyek saat ini. Buat proyek baru untuk memakai plugin parser.':
+    'The plugin parser format does not match the current project type. Create a new project to use a plugin parser.',
   'Proyek ini memakai parser "{name}". ': 'This project uses parser "{name}". ',
   'Yang dipilih: "{name}". Buat proyek baru atau impor dengan parser yang sama.':
     'Selected: "{name}". Create a new project or import with the same parser.',
-  'Parser {name}: {done}/{total}{label}': 'Parser {name}: {done}/{total}{label}',
   'Berhasil impor {n} baris (parser "{name}").': 'Imported {n} lines (parser "{name}").',
   'Parser "{name}" tidak menemukan baris apa pun (message kosong semua).':
     'Parser "{name}" found no lines (every message is empty).',
-  'Terjadi kesalahan saat impor parser custom:\n{msg}':
-    'An error occurred while importing with the custom parser:\n{msg}',
+  'Terjadi kesalahan saat impor plugin parser:\n{msg}':
+    'An error occurred while importing with the plugin parser:\n{msg}',
   'Membaca folder Android ({label})… {done}/{total}': 'Reading the Android folder ({label})… {done}/{total}',
   'Tidak ada file yang cocok di folder {label}.': 'No matching files in folder {label}.',
   'Gagal membaca folder {label}: {msg}': 'Failed to read folder {label}: {msg}',
@@ -399,8 +394,6 @@ export const RUNTIME_EN: Record<string, string> = {
     'The browser does not support OPFS. The storage system is not accessible.',
   'Peringatan: Penyimpanan browser hampir penuh ({pct}% terpakai, sisa ~{free} MB). Harap lakukan backup proyek Anda ke .zip!':
     'Warning: browser storage is almost full ({pct}% used, ~{free} MB left). Please back your project up to .zip!',
-  'Memuat runtime Python (pyodide ~10MB, sekali saja). Butuh internet...':
-    'Loading the Python runtime (pyodide ~10MB, once only). Internet required...',
 
   // ── Reference languages (HTL) ───────────────────────────────────────────
   'File JSON harus berupa array of {name, message}.': 'The JSON file must be an array of {name, message}.',
@@ -876,11 +869,9 @@ export const RUNTIME_EN: Record<string, string> = {
     'and send requests to any server. Only install it if you trust its source.',
   'Plugin berjalan di sandbox dan hanya bisa melakukan hal di atas. Batalkan jika tidak memercayai sumbernya.':
     'The plugin runs in a sandbox and can only do the things listed above. Cancel if you do not trust its source.',
-  'Hapus custom parser "': 'Delete custom parser "',
-  '" secara permanen?': '" permanently?',
   'Hapus plugin "': 'Delete plugin "',
-  'Impor .zip atau klik "+ Tulis parser" untuk membuat parser baru.':
-    'Import a .zip or click "+ Write parser" to create a new parser.',
+  'Impor paket .zip untuk menambah plugin baru.':
+    'Import a .zip package to add a new plugin.',
   'Panel UI': 'UI Panel',
   'Memperbarui plugin terpasang: v{from} → v{to}{state}{newPerms}':
     'Updating the installed plugin: v{from} → v{to}{state}{newPerms}',
@@ -934,23 +925,16 @@ export const RUNTIME_EN: Record<string, string> = {
   'Nama protagonis (CLANNAD / MC)': 'Protagonist name (CLANNAD / MC)',
   'Nama yang digunakan saat menemukan placeholder @nama karakter utama.':
     'The name used to find the @main-character placeholder.',
-  'File JSON di dalam ZIP bukan format JSON yang valid.':
-    'A JSON file inside the ZIP is not valid JSON.',
-  'Tidak ada custom parser yang valid di dalam file ZIP.':
-    'No valid custom parser inside the ZIP file.',
-  'Paket plugin tidak memiliki file "manifest.json" atau "parser.json".':
-    'The plugin package has no "manifest.json" or "parser.json" file.',
+  'Paket plugin tidak memiliki file "manifest.json".':
+    'The plugin package has no "manifest.json" file.',
   'Paket plugin tidak memiliki file "plugin.js".': 'The plugin package has no "plugin.js" file.',
   'Manifest tidak valid.': 'Invalid manifest.',
   'Manifest tidak valid:\n{rest}': 'Invalid manifest:\n{rest}',
   'Plugin "{name}" terpasang tetapi gagal dimuat: {msg}':
     'Plugin "{name}" is installed but failed to load: {msg}',
-  'Hapus custom parser': 'Delete custom parser',
-  'Hapus custom parser "{name}" secara permanen?': 'Permanently delete custom parser "{name}"?',
   'Hapus plugin': 'Delete plugin',
   'Hapus plugin "{name}" secara permanen?': 'Permanently delete plugin "{name}"?',
   'Gagal mengaktifkan plugin: {msg}': 'Failed to enable the plugin: {msg}',
-  'Custom parser lama "{name}" tidak ditemukan.': 'The legacy custom parser "{name}" was not found.',
   'Plugin "{name}" tidak aktif.': 'Plugin "{name}" is not active.',
   'Plugin "{name}" tidak mengembalikan array baris teks.':
     'Plugin "{name}" did not return an array of text lines.',
@@ -962,8 +946,7 @@ export const RUNTIME_EN: Record<string, string> = {
   'Gagal memasang plugin': 'Failed to install the plugin',
   'Izin untuk plugin "{name}" disetujui.': 'Permissions for plugin "{name}" approved.',
   'Belum ada paket plugin (.zip) terpasang.': 'No plugin package (.zip) installed yet.',
-  'Belum ada script parser custom (JS/Python).': 'No custom parser script (JS/Python) yet.',
-  'Belum ada plugin atau parser terpasang.': 'No plugin or parser installed yet.',
+  'Belum ada plugin terpasang.': 'No plugin installed yet.',
   'Izin belum disetujui: ': 'Permissions not approved: ',
   'Izin baru · {n}': 'New permissions · {n}',
   'Menyediakan panel UI': 'Provides a UI panel',
@@ -981,92 +964,15 @@ export const RUNTIME_EN: Record<string, string> = {
     'The new version requests permissions that are not approved; the plugin stays disabled until you approve them.',
   'Tinjau izin baru': 'Review the new permissions',
   'Hapus plugin/parser': 'Delete plugin/parser',
-  'Hapus custom parser "{name}"?': 'Delete custom parser "{name}"?',
-  'Hapus parser': 'Delete parser',
   'Pengaturan plugin': 'Plugin settings',
   'Plugin ini tidak memiliki setelan yang dapat dikonfigurasi.':
     'This plugin has no configurable settings.',
   'Buka project terlebih dahulu untuk mengubah setelan project.':
     'Open a project first to change project settings.',
   'Setelan bersama (global & semua project)': 'Shared settings (global & every project)',
+  'Simpan setelan': 'Save settings',
   'Profil dikunci karena project sudah memiliki baris.':
     'The profile is locked because the project already has lines.',
-
-  // ── Custom parser modal ─────────────────────────────────────────────────
-  'serialize: raw tidak ditemukan di file asli: ': 'serialize: raw not found in the original file: ',
-  'Setelan Parser bukan JSON yang valid.': 'Parser Settings is not valid JSON.',
-  'Setelan Parser harus berupa array spec, mis. [{"key":"encoding",...}].':
-    'Parser Settings must be an array of specs, e.g. [{"key":"encoding",...}].',
-  'Setelan Parser tidak valid: ': 'Invalid Parser Settings: ',
-  'Belum ada aset. Parser bisa membacanya lewat <code>ctx.assets["nama-file"]</code> (Uint8Array / bytes).':
-    'No assets yet. The parser can read them through <code>ctx.assets["file-name"]</code> (Uint8Array / bytes).',
-  'Belum ada aset. Parser bisa membacanya lewat': 'No assets yet. The parser can read them through',
-  'Belum ada parser custom. Klik': 'No custom parser yet. Click',
-  'Nama': 'Name',
-  'Simpan Setelan': 'Save Settings',
-  'Simpan setelan': 'Save settings',
-  'Hapus aset': 'Delete asset',
-  'Aset "{name}" sudah ada. Timpa?': 'Asset "{name}" already exists. Overwrite it?',
-  'Aset Sudah Ada': 'Asset Already Exists',
-  'Belum ada parser custom. Klik <b>Parser Baru</b> untuk membuat parser ':
-    'No custom parser yet. Click <b>New Parser</b> to create a parser for ',
-  'JavaScript/Python untuk format file game apa pun, atau salin template contoh yang tersedia.':
-    'any game file format in JavaScript/Python, or copy one of the available example templates.',
-  'Cocok regex nama file': 'Matches the file name regex',
-  'Ekspor: zip berisi parser.json + file asset asli (folder assets/)':
-    'Export: a zip containing parser.json + the original asset files (assets/ folder)',
-  'Offset magic tidak valid: "{value}" (format: HEX@offset, mis. 4D41@0).':
-    'Invalid magic offset: "{value}" (format: HEX@offset, e.g. 4D41@0).',
-  'Hex magic tidak valid: "{value}" (harus digit heksadesimal berpasangan genap, spasi boleh).':
-    'Invalid magic hex: "{value}" (must be an even number of hex digits; spaces allowed).',
-  'Nama parser wajib diisi.': 'The parser name is required.',
-  'Minimal satu ekstensi file (mis. .mgs), atau ganti strategi pencocokan.':
-    'At least one file extension (e.g. .mgs), or switch the matching strategy.',
-  'Isi pola regex nama file, mis. ^scene_\\w+.': 'Fill in the file name regex, e.g. ^scene_\\w+.',
-  'Regex nama file tidak valid: {rx}': 'Invalid file name regex: {rx}',
-  '(tanpa nama)': '(unnamed)',
-  '{n} baris log parser': '{n} parser log lines',
-  'parse() tidak mengembalikan baris dengan message, cek script.':
-    'parse() returned no line with a message; check the script.',
-  '...dan {n} baris lainnya (total {total})': '...and {n} more lines (total {total})',
-  'Script parse(ctx) masih kosong.': 'The parse(ctx) script is still empty.',
-  'Progres: {done}/{total}{label}': 'Progress: {done}/{total}{label}',
-  'Uji parser OK: {n} baris.{logs}': 'Parser test OK: {n} lines.{logs}',
-  'Uji parser gagal.': 'Parser test failed.',
-  'JSZip tidak tersedia. Gunakan Ekspor JSON.': 'JSZip is unavailable. Use Export JSON.',
-  'Gagal membuat zip: ': 'Failed to create the zip: ',
-  'Impor parser: {a} baru, {b} diperbarui{extra}': 'Parsers imported: {a} new, {b} updated{extra}',
-  ', aset dari zip dipasang ke {n} parser': ', assets from the zip were attached to {n} parsers',
-  'File bukan JSON yang valid.': 'The file is not valid JSON.',
-  'Format tidak dikenali. Gunakan file hasil "Ekspor Parser" CSTL.':
-    'Unrecognized format. Use a file produced by CSTL "Export Parsers".',
-  'Tidak ada parser valid di file tersebut.': 'No valid parser in that file.',
-  'Impor gagal: ': 'Import failed: ',
-  'JSZip tidak tersedia. Gunakan file .json.': 'JSZip is unavailable. Use a .json file.',
-  'File ZIP rusak atau bukan zip yang valid.': 'The ZIP file is corrupt or not a valid zip.',
-  'parser.json tidak ditemukan di root ZIP.': 'parser.json was not found in the ZIP root.',
-  'parser.json bukan JSON yang valid.': 'parser.json is not valid JSON.',
-  'Format tidak dikenali. Gunakan zip hasil "Ekspor Parser" CSTL.':
-    'Unrecognized format. Use a zip produced by CSTL "Export Parsers".',
-  'Tidak ada parser valid di parser.json tersebut.': 'No valid parser in that parser.json.',
-  'Belum ada parser untuk diekspor.': 'No parser to export yet.',
-  'Hapus parser "{name}"?\n\nProyek yang memakai parser ini tetap bisa dibuka, tapi ekspornya jatuh ke JSON.':
-    'Delete parser "{name}"?\n\nProjects using this parser can still be opened, but their export falls back to JSON.',
-  'Hapus Parser': 'Delete Parser',
-  'Ganti isi parse(ctx) dengan template contoh?': 'Replace the parse(ctx) body with the example template?',
-  'Ganti isi serialize(ctx) dengan template contoh?':
-    'Replace the serialize(ctx) body with the example template?',
-  'Total aset {size} melebihi batas nyaman {limit}. ':
-    'Total assets {size} exceed the comfortable limit {limit}. ',
-  'localStorage browser ±5MB dan dipakai bersama data lain, terlalu besar berisiko gagal simpan. Tetap simpan?':
-    'Browser localStorage is about 5MB and shared with other data, so a large payload risks failing to save. Save anyway?',
-  'Parser ini mendaftarkan ekstensi bawaan CSTL: {list}.\n':
-    'This parser registers CSTL built-in extensions: {list}.\n',
-  'Parser custom akan MENGALAHKAN impor built-in untuk ekstensi tersebut.\n\nTetap simpan?':
-    'The custom parser will OVERRIDE the built-in import for those extensions.\n\nSave anyway?',
-  'Sudah ada parser bernama "{name}". Simpan dengan nama yang sama?':
-    'A parser named "{name}" already exists. Save with the same name?',
-  'Nama Parser Sama': 'Duplicate Parser Name',
 
   // ── Tutorial ────────────────────────────────────────────────────────────
   'Mulai dari dashboard': 'Start from the dashboard',

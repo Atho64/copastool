@@ -58,68 +58,6 @@ export interface EpubImageAsset {
   afterLineNum: number;
 }
 
-export interface CustomParser {
-  id: string;
-  name: string;
-  language: 'js' | 'python';
-  /** Lowercase extensions including the dot, e.g. ['.xyz', '.dat'] */
-  extensions: string[];
-  /** Code defining parse(ctx); runs sandboxed in a worker. */
-  parseScript: string;
-  /** Optional code defining serialize(ctx) for round-trip export */
-  serializeScript: string;
-  enabled: boolean;
-  createdAt: number;
-  updatedAt: number;
-  /** Strategi pencocokan file saat impor. Default/tidak-ada = ['extension']. */
-  matchStrategy?: CpMatchStrategy[];
-  /** Wajib jika matchStrategy memuat 'magic'. */
-  magic?: CpMagicPattern[];
-  /** Wajib jika matchStrategy memuat 'filename'. Regex JS, dicoba case-insensitive. */
-  filenameRegex?: string;
-  /** File pendamping yang bisa dibaca parser via ctx.assets.<nama>. */
-  assets?: CustomParserAsset[];
-  /** Deklarasi setting (form otomatis). Nilai tersimpan terpisah per parser-id,
-   *  dikirim ke parse()/serialize() sebagai ctx.options. */
-  settings?: CpSettingSpec[];
-}
-
-/** Entry returned by a custom parse() call before normalization into Line.
- *  `index` is a parser-defined position (entry number, byte offset, array index)
- *  passed through to serialize(ctx) as line.index. */
-export interface CustomParsedEntry {
-  name?: string | null;
-  message: string;
-  raw?: string | null;
-  index?: number | null;
-}
-
-export type CpMatchStrategy = 'extension' | 'magic' | 'filename';
-
-/** Pattern magic bytes: bandingkan byte pada `offset` dengan hex (pasangan genap, spasi boleh). */
-export interface CpMagicPattern {
-  offset: number;
-  hex: string;
-}
-
-/** Aset file yang dibundle bersama parser (base64). */
-export interface CustomParserAsset {
-  name: string;       // path relatif, forward slash, tanpa '..'
-  dataBase64: string;
-}
-
-/** Spec setting per-parser: form otomatis; nilai dikirim ke parser sebagai ctx.options. */
-export interface CpSettingSpec {
-  key: string;            // /^[a-zA-Z_$][a-zA-Z0-9_$]*$/
-  label: string;
-  type?: 'string' | 'number' | 'boolean' | 'select' | 'textarea';
-  default?: string | number | boolean | null;
-  options?: { value: string | number | boolean; label: string }[]; // wajib utk select
-  description?: string;
-  placeholder?: string;
-  min?: number; max?: number; step?: number;
-}
-
 export interface AppState {
   sourceLang: string;
   targetLang: string;
@@ -181,11 +119,11 @@ export interface AppState {
   lucaMcDisplayName: string;
   lucaRawFiles: Record<string, string[]>;
   lucaRawBuffers: Record<string, string>;
-  /** Active custom parser id when projectType === 'custom' */
+  /** Active parser plugin id when projectType === 'custom' */
   customParserId: string | null;
-  /** Original decoded text per file for custom-parser round-trip export */
+  /** Original decoded text per file for parser-plugin round-trip export */
   customRawFiles: Record<string, string>;
-  /** Original file bytes (base64) per file for custom-parser round-trip export */
+  /** Original file bytes (base64) per file for parser-plugin round-trip export */
   customRawBuffers: Record<string, string>;
   /** Game engine cache directory for patch export */
   gameEngineCacheDir?: string;
@@ -373,7 +311,7 @@ export interface DashboardProject {
   updatedAt: number;
   /** Set when the .cstl file exists but cannot be parsed; shown as a recovery card. */
   corrupt?: boolean;
-  /** For projectType 'custom': which custom parser the project uses. */
+  /** For projectType 'custom': which parser plugin the project uses. */
   customParserId?: string | null;
 }
 

@@ -8,13 +8,11 @@ import { WINDOWS_FILE_ORDER_COLLATOR } from './constants';
 import { normalizeFileBaseName, windowsFileOrderCompare, getFileOrderPath } from './string-utils';
 import { refreshAll, flashHint, renumberLinesToDisplayOrder } from './render';
 import { queueAutoSave, saveLucaDataToOpfs, saveCustomSourcesToOpfs } from './project';
-import { findCustomParserForFile, getCustomParser, buildParserOptions } from './custom-parsers';
-import { runCustomParse } from './custom-parser-runner';
 import { resetSelectionHistory } from './selection';
 import { resolveZipPath, preloadEpubImages } from './epub-images';
 import { isAndroidNativeApp, pickAndroidFolderFiles } from './android-files';
 import { parseJsonEntriesAsync } from './storage-worker';
-import type { Line, CustomParser } from './types';
+import type { Line } from './types';
 
 const esc = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -469,10 +467,24 @@ export async function handleImportLogic(filesObj: FileList | File[] | File, isZi
   }
 }
 
-/** Impor file via parser custom (JS/Python). Semua file dalam satu batch harus
+function findPluginParserForFile(fileName: string, sampleBytes?: Uint8Array | null): any {
+  const pluginsApi = (window as any).CSTL?.plugins;
+  if (!pluginsApi) return null;
+  return pluginsApi.resolveByExtension(fileName) || (sampleBytes ? pluginsApi.resolveByMagic(sampleBytes) : null);
+}
+
+/** Updates the generic import input's accept list from installed plugin parsers. */
+export function updateCustomImportAccept(): void {
+  const input = ui.importCustomInput as HTMLInputElement | undefined;
+  if (!input) return;
+  const info = (window as any).CSTL?.plugins?.activeParserInfo?.();
+  input.accept = info?.extensions ? Array.from(info.extensions as Set<string>).join(',') : '';
+}
+
+/** Impor file via parser plugin. Semua file dalam satu batch harus
  *  cocok dengan satu parser yang sama, karena proyek terkunci ke satu parser. */
 export async function handleImportCustomLogic(files: FileList | File[]): Promise<void> {
-  flashHint('Memproses file parser custom... Mohon tunggu.', true);
+  flashHint('Memproses file plugin parser... Mohon tunggu.', true);
   document.body.style.cursor = 'wait';
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   const previousState = {
@@ -490,13 +502,13 @@ export async function handleImportCustomLogic(files: FileList | File[]): Promise
       windowsFileOrderCompare(getFileOrderPath(a), getFileOrderPath(b))
     );
 
-    const parserByFile = new Map<File, NonNullable<ReturnType<typeof findCustomParserForFile>>>();
+    const parserByFile = new Map<File, any>();
     const unsupportedFiles: string[] = [];
-    let parser: ReturnType<typeof findCustomParserForFile> = null;
+    let parser: any = null;
     for (const f of sortedFiles) {
       let sample: Uint8Array | null = null;
       try { sample = new Uint8Array(await f.slice(0, 64).arrayBuffer()); } catch { sample = null; }
-      const p = findCustomParserForFile(f.name, sample);
+      const p = findPluginParserForFile(f.name, sample);
       if (!p) { unsupportedFiles.push(f.name); continue; }
       if (parser && parser.id !== p.id) {
         throw new Error(
@@ -508,9 +520,9 @@ export async function handleImportCustomLogic(files: FileList | File[]): Promise
       parserByFile.set(f, p);
     }
     if (!parser) {
-      flashHint('Tidak ada parser custom yang cocok dengan file yang dipilih.', false);
+      flashHint('Tidak ada plugin parser yang cocok dengan file yang dipilih.', false);
       if (unsupportedFiles.length) {
-        setTimeout(() => alert(`Tidak ada parser custom aktif untuk:\n- ${unsupportedFiles.slice(0, 10).join('\n- ')}`), 10);
+        setTimeout(() => alert(`Tidak ada plugin parser aktif untuk:\n- ${unsupportedFiles.slice(0, 10).join('\n- ')}`), 10);
       }
       return;
     }
@@ -522,10 +534,10 @@ export async function handleImportCustomLogic(files: FileList | File[]): Promise
 
     if (state.lines.length > 0) {
       if (state.projectType !== 'custom') {
-        throw new Error('Format parser custom tidak cocok dengan tipe proyek saat ini. Buat proyek baru untuk memakai parser custom.');
+        throw new Error('Format plugin parser tidak cocok dengan tipe proyek saat ini. Buat proyek baru untuk memakai plugin parser.');
       }
       if (state.customParserId && state.customParserId !== parser.id) {
-        const activeParser = getCustomParser(state.customParserId);
+        const activeParser = (window as any).CSTL?.plugins?.getMeta(state.customParserId);
         throw new Error(
           `Proyek ini memakai parser "${activeParser?.name || state.customParserId}". ` +
           `Yang dipilih: "${parser.name}". Buat proyek baru atau impor dengan parser yang sama.`
@@ -543,8 +555,8 @@ export async function handleImportCustomLogic(files: FileList | File[]): Promise
       state.customParserId = parser.id;
     }
 
-    // Nilai setting user (global per parser) -> ctx.options utk parse().
-    const parserOptions = buildParserOptions(parser);
+    // Nilai setting user (global per plugin) -> ctx.options utk extract().
+    const parserOptions = (window as any).CSTL?.plugins?.globalValuesFor(parser) || {};
 
     for (const f of sortedFiles) {
       const p = parserByFile.get(f);
@@ -554,31 +566,18 @@ export async function handleImportCustomLogic(files: FileList | File[]): Promise
       const buf = await f.arrayBuffer();
       const bytes = new Uint8Array(buf);
       const text = decodeArrayBuffer(bytes);
-      let entries: { name?: string | null; message: string; raw?: any; index?: any }[] = [];
-      if ((p as any).isPlugin || !(p as any).parseScript) {
-        const extractRes = await (window as any).CSTL.plugins.callExtract(p, {
-          fileName: baseName,
-          buffer: buf,
-          settings: parserOptions
-        });
-        entries = (extractRes?.lines || []).map((l: any) => ({
-          file: l.file,
-          name: l.name ?? null,
-          message: l.message ?? '',
-          raw: l.raw ?? null,
-          index: l.index ?? null
-        }));
-      } else {
-        entries = await runCustomParse(p as CustomParser, { fileName: baseName, text, bytes, startLineNum: cur, options: parserOptions }, {
-          // Progress determinate dari parser (ctx.progress) -> status bar.
-          onProgress: (done, total, label) => {
-            const st = ui.copyStatus as HTMLElement | undefined;
-            if (!st) return;
-            st.classList.remove('empty');
-            st.textContent = `Parser ${baseName}: ${done}/${total}${label ? ' - ' + label : ''}`;
-          },
-        });
-      }
+      const extractRes = await (window as any).CSTL.plugins.callExtract(p, {
+        fileName: baseName,
+        buffer: buf,
+        settings: parserOptions
+      });
+      const entries: { name?: string | null; message: string; raw?: any; index?: any }[] = (extractRes?.lines || []).map((l: any) => ({
+        file: l.file,
+        name: l.name ?? null,
+        message: l.message ?? '',
+        raw: l.raw ?? null,
+        index: l.index ?? null
+      }));
       if (entries.length > 0) {
         existingFiles.add(baseName);
         for (const entry of entries) {
@@ -643,7 +642,7 @@ export async function handleImportCustomLogic(files: FileList | File[]): Promise
     resetSelectionHistory();
     refreshAll();
     (ui.copyStatus as HTMLElement).classList.add('empty');
-    setTimeout(() => alert(`Terjadi kesalahan saat impor parser custom:\n${err.message}`), 10);
+    setTimeout(() => alert(`Terjadi kesalahan saat impor plugin parser:\n${err.message}`), 10);
   } finally {
     document.body.style.cursor = 'default';
   }
@@ -656,7 +655,7 @@ export async function onImportCustomChange(ev: Event): Promise<void> {
   target.value = '';
 }
 
-/** Folder khusus parser custom: semua file langsung masuk jalur parser, file
+/** Folder khusus parser plugin: semua file langsung masuk jalur parser, file
  *  yang tidak cocok dilaporkan oleh handleImportCustomLogic. */
 export async function onImportCustomFolderChange(ev: Event): Promise<void> {
   const target = ev.target as HTMLInputElement;
@@ -665,7 +664,7 @@ export async function onImportCustomFolderChange(ev: Event): Promise<void> {
   target.value = '';
 }
 
-/** File/folder generik: file yang cocok parser custom aktif dialihkan ke
+/** File/folder generik: file yang cocok plugin parser aktif dialihkan ke
  *  handleImportCustomLogic, sisanya ke jalur built-in. */
 export async function importWithCustomRouting(files: FileList | File[]): Promise<void> {
   const all = Array.from(files);
@@ -675,7 +674,7 @@ export async function importWithCustomRouting(files: FileList | File[]): Promise
   for (const f of all) {
     let sample: Uint8Array | null = null;
     try { sample = new Uint8Array(await f.slice(0, 64).arrayBuffer()); } catch { sample = null; }
-    if (findCustomParserForFile(f.name, sample)) custom.push(f);
+    if (findPluginParserForFile(f.name, sample)) custom.push(f);
     else rest.push(f);
   }
   if (custom.length > 0) await handleImportCustomLogic(custom);

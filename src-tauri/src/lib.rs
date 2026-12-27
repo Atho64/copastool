@@ -947,9 +947,8 @@ const CLEANUP_SCRIPT: &str = r#"(async function () {
       }
     }
     if (window.caches && window.caches.keys) {
-      // Keep buckets that hold downloaded runtime data (Pyodide, Kuromoji
-      // dictionary) instead of app-shell assets.
-      var keep = { 'cstl-pyodide-v1': 1, 'copastool-kuromoji-dict': 1 };
+      // Keep the Kuromoji dictionary bucket instead of app-shell assets.
+      var keep = { 'copastool-kuromoji-dict': 1 };
       var keys = await window.caches.keys();
       for (var k = 0; k < keys.length; k++) {
         if (keep[keys[k]]) continue;

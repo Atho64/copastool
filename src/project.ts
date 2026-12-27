@@ -24,7 +24,6 @@ import { applyProjectLoggingVisibility } from './logging';
 import { salvageJsonObject } from './json-repair';
 import { icon } from './icons';
 import { preloadEpubImages, clearEpubImageCache } from './epub-images';
-import { getCustomParser, isValidCustomParser, upsertCustomParser } from './custom-parsers';
 import { prefillIncrement } from './increment';
 import { stringifyAsync, parseAsync } from './storage-worker';
 import { saveOrDownloadBlob } from './download-helper';
@@ -853,15 +852,15 @@ export function renderDashboardProjects(): void {
       badgeClass = 'badge-luca';
       badgeText = 'TXT LUCA';
     } else if (p.projectType === 'custom') {
-      const parser = getCustomParser(p.customParserId);
+      const parser = (window as any).CSTL?.plugins?.getMeta(p.customParserId);
       badgeClass = 'badge-custom';
       if (parser) {
         const parserName = parser.name.trim();
         badgeText = 'CUSTOM • ' + (parserName.length > 18 ? parserName.slice(0, 17) + '…' : parserName);
-        badgeTitle = 'Parser Custom: ' + parserName;
+        badgeTitle = 'Plugin Parser: ' + parserName;
       } else {
-        badgeText = 'PARSER CUSTOM';
-        badgeTitle = p.customParserId ? 'Parser custom sudah tidak ada, ekspor jatuh ke JSON' : '';
+        badgeText = 'PARSER PLUGIN';
+        badgeTitle = p.customParserId ? 'Plugin parser sudah tidak ada, ekspor jatuh ke JSON' : '';
       }
     }
     if (p.translationMode === 'htl') {
@@ -1249,17 +1248,14 @@ export async function prepareProjectBackupData(data: any, id: string): Promise<R
       alert(`Backup dibuat tanpa file EPUB asli.\n\n${err.message}`);
     }
   }
-  // Custom-parser sidecar: missing sidecar only means empty original sources,
-  // so unlike Luca this never aborts the backup.
+  // Plugin-parser original source sidecar: missing sidecar only means empty
+  // original sources, so unlike Luca this never aborts the backup.
   if (backupData.projectType === 'custom') {
     const customData = await loadCustomSourcesFromOpfs(id);
     if (customData) {
       backupData.customRawFiles = customData.customRawFiles || {};
       backupData.customRawBuffers = customData.customRawBuffers || {};
     }
-    // Definisi parser ikut backup: tanpa ini restore di browser lain jatuh ke
-    // ekspor JSON karena script parser hanya hidup di localStorage browser ini.
-    backupData.customParserDef = getCustomParser(backupData.custom_parser_id);
   }
   return backupData;
 }
@@ -1860,7 +1856,7 @@ export async function openProject(id: string, data: any): Promise<void> {
   state.lucaRawFiles = {};
   state.lucaRawBuffers = {};
   clearLucaFileLineBytesCache();
-  // Custom-parser sidecar, same guard. LAZY v2: proyek besar tidak memuat semua file
+  // Parser-plugin sidecar, same guard. LAZY v2: proyek besar tidak memuat semua file
   // asli ke memori; state menyimpan lazy source dan ekspor membaca per-file.
   state.customParserId = data.custom_parser_id || null;
   state.customRawFiles = {};
@@ -2265,12 +2261,6 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
     // Backup ZIP besar: sumber mentah dari custom_sources/ -> sidecar format baru.
     if (zipSources && Object.keys(zipSources).length > 0) {
       await saveCustomSourcesToOpfs(id, { customRawBuffers: {}, customRawBytes: zipSources } as any);
-    }
-    // Definisi parser dari backup: pulihkan hanya kalau belum ada di browser
-    // ini (versi lokal selalu menang agar edit terbaru tidak tertimpa backup).
-    if (isValidCustomParser(p.customParserDef) && !getCustomParser(p.customParserDef.id)) {
-      upsertCustomParser(p.customParserDef);
-      restoreNote += `\n\nCatatan: definisi parser "${p.customParserDef.name}" ikut dipulihkan dari backup.`;
     }
     loadDashboardProjects();
     alert(`Proyek "${name}" dipulihkan.${restoreNote}`);

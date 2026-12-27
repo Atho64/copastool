@@ -1,4 +1,4 @@
-// @module plugins.ts: plugin system with legacy parser support
+// @module plugins.ts: sandboxed plugin system with parser/theme/panel/hook support
 
 import * as ProjectModule from './project';
 import type {
@@ -7,21 +7,13 @@ import type {
   PluginManifestRaw, PluginMeta, PluginCommand, PluginExtractInput, PluginExtractOutput,
   PluginPackInput, PluginPackOutput, PluginHostBridge
 } from './plugin-types';
-import {
-  loadCustomParsers, matchCustomParser, getCustomParser,
-  setCustomParserEnabled, deleteCustomParser, upsertCustomParser,
-  loadParserSettingValues, saveParserSettingValues, deleteParserSettingValues,
-  normalizeParserPayload, pickValidParsers
-} from './custom-parsers';
-import { runCustomParse, runCustomSerialize } from './custom-parser-runner';
-import { openCustomParserEditor, exportParsersToZip } from './custom-parser-modal';
 import { state, ui } from './state';
 import { DEFAULT_LUCA_MC_DISPLAY_NAME } from './constants';
 import {
   parseLucaTxt, getLucaProfile, getActiveLucaProfile,
   buildLucaExportText, DEFAULT_LUCA_PROFILE, getLucaExportSlotOptions
 } from './luca-engine';
-import { decodeArrayBuffer, splitBufferToLines, bytesToBase64 } from './binary-utils';
+import { decodeArrayBuffer, splitBufferToLines } from './binary-utils';
 import { saveOrDownloadBlob } from './download-helper';
 import { cstlPrompt, cstlConfirm } from './dialog';
 
@@ -2008,50 +2000,6 @@ export const Runtime = {
       ...BUILTIN_LUCASYSTEM_META,
       enabled: lucaEnabled
     });
-
-    // Legacy custom parsers appear as virtual plugin entries
-    try {
-      const legacyParsers = loadCustomParsers();
-      for (const lp of legacyParsers) {
-        if (!list.some(p => p.id === lp.id)) {
-          list.push({
-            schema: INDEX_SCHEMA,
-            id: lp.id,
-            name: lp.name,
-            version: '1.0.0 (Legacy)',
-            author: (lp as any).author || 'Custom Parser',
-            description: (lp as any).description || 'Parser custom format lama (JavaScript/Python).',
-            api: 1,
-            permissions: ['project', 'workspace', 'clipboard', 'files', 'downloads'],
-            granted: ['project', 'workspace', 'clipboard', 'files', 'downloads'],
-            extensions: (lp.extensions || []).map(e => String(e).toLowerCase()),
-            magic: (lp.magic || []).map(m => ({ hex: m.hex.replace(/\s+/g, '').toLowerCase(), offset: m.offset || 0 })),
-            ui: null,
-            settings: {
-              global: (lp.settings || []).map(s => ({
-                key: s.key,
-                label: s.label,
-                type: (s.type || 'string') as any,
-                default: s.default,
-                options: Array.isArray(s.options)
-                  ? s.options.map((o: any) => typeof o === 'object' && o !== null ? { value: o.value, label: String(o.label ?? o.value) } : { value: o, label: String(o) })
-                  : undefined,
-                description: s.description,
-                placeholder: s.placeholder,
-                min: s.min,
-                max: s.max,
-                step: s.step
-              })),
-              project: [],
-              shared: []
-            },
-            files: (lp.assets || []).map(a => a.name),
-            enabled: lp.enabled !== false,
-            isLegacy: true
-          });
-        }
-      }
-    } catch (_) {}
     return list;
   },
 
@@ -2088,11 +2036,9 @@ export const Runtime = {
     }
     const glob = (Runtime._store['__global__'] && Runtime._store['__global__'][meta.id]) || {};
     const sharedVals = (Runtime._store['__shared__'] && Runtime._store['__shared__'][meta.id]) || {};
-    const legacyVals = meta.isLegacy ? loadParserSettingValues(meta.id) : {};
     const out: Record<string, any> = {};
     for (const s of meta.settings.global) {
-      const val = glob[s.key] !== undefined ? glob[s.key] : (legacyVals[s.key] !== undefined ? legacyVals[s.key] : s.default);
-      out[s.key] = val;
+      out[s.key] = glob[s.key] !== undefined ? glob[s.key] : s.default;
     }
     for (const s of meta.settings.shared) out[s.key] = sharedVals[s.key] !== undefined ? sharedVals[s.key] : s.default;
     return out;
@@ -2136,9 +2082,6 @@ export const Runtime = {
     Runtime._store['__global__'] = Runtime._store['__global__'] || {};
     Runtime._store['__global__'][pluginId] = { ...(Runtime._store['__global__'][pluginId] || {}), ...values };
     await host.storage.writePluginSettings(Runtime._store);
-    try {
-      saveParserSettingValues(pluginId, values);
-    } catch (_) {}
     Runtime._syncInstanceSettings(pluginId);
   },
 
@@ -2172,52 +2115,7 @@ export const Runtime = {
   async install(blob: Blob): Promise<PluginMeta | null> {
     const zip = await ZipReader.open(blob);
     if (!zip.has(MANIFEST_FILE)) {
-      // Paket parser custom legacy: parser.json atau *.json di root
-      const jsonEntryName = zip.has('parser.json')
-        ? 'parser.json'
-        : zip.names().find(n => !n.includes('/') && n.toLowerCase().endsWith('.json'));
-
-      if (jsonEntryName) {
-        const text = await zip.readText(jsonEntryName);
-        let parsed: any;
-        try {
-          parsed = JSON.parse(text);
-        } catch (_) {
-          throw new Error('File JSON di dalam ZIP bukan format JSON yang valid.');
-        }
-
-        const arr = normalizeParserPayload(parsed);
-        const { valid } = pickValidParsers(arr || []);
-        if (!arr || valid.length === 0) {
-          throw new Error('Tidak ada custom parser yang valid di dalam file ZIP.');
-        }
-
-        const assetMap: Record<string, string> = {};
-        for (const name of zip.names()) {
-          if (name.startsWith('assets/') && name.length > 7) {
-            const assetName = name.slice(7);
-            if (!assetName.includes('/') && assetName.length > 0) {
-              const bytes = await zip.readBytes(name);
-              assetMap[assetName] = bytesToBase64(bytes);
-            }
-          }
-        }
-
-        let lastId = '';
-        for (const p of valid) {
-          if (Object.keys(assetMap).length > 0) {
-            p.assets = Object.entries(assetMap).map(([name, dataBase64]) => ({ name, dataBase64 }));
-          }
-          lastId = p.id;
-          upsertCustomParser(p);
-        }
-
-        host.ui.onPluginsChanged();
-        host.ui.flash(`Parser custom "${valid.map(v => v.name).join(', ')}" dipasang.`);
-        return Runtime.getMeta(lastId);
-      }
-
-      throw new Error('Paket plugin tidak memiliki file "manifest.json" atau "parser.json".');
+      throw new Error('Paket plugin tidak memiliki file "manifest.json".');
     }
     if (!zip.has(ENTRY_FILE)) throw new Error('Paket plugin tidak memiliki file "plugin.js".');
 
@@ -2268,23 +2166,7 @@ export const Runtime = {
 
   async uninstall(id: string): Promise<boolean> {
     const p = Runtime._index.find(x => x.id === id);
-    if (!p) {
-      const legacy = loadCustomParsers().find(lp => lp.id === id);
-      if (legacy) {
-        const ok = await Dialogs.confirm({
-          title: 'Hapus custom parser',
-          bodyHtml: `<p class="hint m-0">Hapus custom parser "<strong>${esc(legacy.name)}</strong>" secara permanen?</p>`,
-          confirmLabel: 'Hapus',
-          danger: true
-        });
-        if (!ok) return false;
-        deleteCustomParser(id);
-        deleteParserSettingValues(id);
-        host.ui.onPluginsChanged();
-        return true;
-      }
-      return false;
-    }
+    if (!p) return false;
     const ok = await Dialogs.confirm({
       title: 'Hapus plugin',
       bodyHtml: `<p class="hint m-0">Hapus plugin "<strong>${esc(p.name)}</strong>" secara permanen?</p>`,
@@ -2319,17 +2201,7 @@ export const Runtime = {
       return true;
     }
     const p = Runtime._index.find(x => x.id === id);
-    if (!p) {
-      try {
-        const legacy = loadCustomParsers().find(lp => lp.id === id);
-        if (legacy) {
-          setCustomParserEnabled(id, enabled);
-          host.ui.onPluginsChanged();
-          return true;
-        }
-      } catch (_) {}
-      return false;
-    }
+    if (!p) return false;
     p.enabled = enabled;
     p.updatedAt = Date.now();
     await Runtime._saveIndex();
@@ -2356,14 +2228,7 @@ export const Runtime = {
 
   async exportPlugin(id: string): Promise<void> {
     const p = Runtime._index.find(x => x.id === id);
-    if (!p) {
-      const legacy = loadCustomParsers().find(lp => lp.id === id);
-      if (legacy) {
-        await exportParsersToZip(id);
-        return;
-      }
-      return;
-    }
+    if (!p) return;
     const blob = await host.storage.pluginZipFile(id);
     Runtime.download(blob, `${p.id}-v${p.version}.zip`);
   },
@@ -2444,9 +2309,6 @@ export const Runtime = {
     const found = Runtime._index.find(p => p.enabled === true && matchExt(p.extensions));
     if (found) return found;
 
-    const legacy = loadCustomParsers().find(lp => lp.enabled !== false && matchExt(lp.extensions));
-    if (legacy) return Runtime.getMeta(legacy.id);
-
     const builtin = Runtime.listMeta().find(p => p.isBuiltin && p.enabled !== false && matchExt(p.extensions));
     if (builtin) return builtin;
 
@@ -2471,9 +2333,6 @@ export const Runtime = {
       }
     }
 
-    const legacy = loadCustomParsers().find(lp => lp.enabled !== false && matchCustomParser(lp, '', head));
-    if (legacy) return Runtime.getMeta(legacy.id);
-
     return null;
   },
 
@@ -2484,11 +2343,6 @@ export const Runtime = {
       if (p.enabled !== true) continue;
       for (const e of (p.extensions || [])) exts.add(String(e).toLowerCase());
       if ((p.magic || []).length) magic = true;
-    }
-    for (const lp of loadCustomParsers()) {
-      if (lp.enabled === false) continue;
-      for (const e of (lp.extensions || [])) exts.add(String(e).toLowerCase());
-      if (lp.magic?.length) magic = true;
     }
     return { extensions: exts, magic };
   },
@@ -2628,27 +2482,6 @@ export const Runtime = {
       };
     }
 
-    if (meta.isLegacy) {
-      const lp = getCustomParser(meta.id);
-      if (!lp) throw new Error(`Custom parser lama "${meta.name}" tidak ditemukan.`);
-      const bytes = new Uint8Array(input.buffer);
-      const text = decodeArrayBuffer(bytes);
-      const entries = await runCustomParse(lp, {
-        fileName: input.fileName,
-        text,
-        bytes,
-        startLineNum: 1,
-        options: input.settings || {}
-      });
-      return {
-        lines: entries.map(e => ({
-          file: input.fileName,
-          name: e.name || null,
-          message: e.message || ''
-        }))
-      };
-    }
-
     const inst = await Runtime._ensureInstance(meta);
     if (!inst) throw new Error(`Plugin "${meta.name}" tidak aktif.`);
     if (!inst.hasExtract) throw new Error(`Plugin "${meta.name}" tidak mendukung extract.`);
@@ -2685,25 +2518,6 @@ export const Runtime = {
       }
       const text = outLines.join('\n');
       const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-      return { blob, fileName: input.fileName };
-    }
-
-    if (meta.isLegacy) {
-      const lp = getCustomParser(meta.id);
-      if (!lp) throw new Error(`Custom parser lama "${meta.name}" tidak ditemukan.`);
-      const bytes = input.buffer ? new Uint8Array(input.buffer) : new Uint8Array(0);
-      const text = decodeArrayBuffer(bytes);
-      const res = await runCustomSerialize(lp, {
-        fileName: input.fileName || 'export.txt',
-        text,
-        bytes,
-        startLineNum: 1,
-        lines: input.lines,
-        options: input.settings || {}
-      });
-      const blob = res.kind === 'bytes'
-        ? new Blob([res.content as unknown as BlobPart], { type: 'application/octet-stream' })
-        : new Blob([res.content as string], { type: 'text/plain;charset=utf-8' });
       return { blob, fileName: input.fileName };
     }
 
@@ -2822,19 +2636,16 @@ export const Runtime = {
   }
 };
 
-let currentFilter: 'all' | 'plugin' | 'parser' = 'all';
+let currentFilter: 'all' | 'plugin' = 'all';
 
 let uiEls: {
   pluginManagerModal?: HTMLElement;
   btnPluginRefresh?: HTMLElement;
   btnInstallPlugin?: HTMLElement;
-  btnCreateCustomParser?: HTMLElement;
   btnPluginFilterAll?: HTMLElement;
   btnPluginFilterPlugins?: HTMLElement;
-  btnPluginFilterParsers?: HTMLElement;
   pluginCountAll?: HTMLElement;
   pluginCountPlugins?: HTMLElement;
-  pluginCountParsers?: HTMLElement;
   pluginFileInput?: HTMLInputElement;
   pluginList?: HTMLElement;
   btnPluginManagerClose?: HTMLElement;
@@ -2851,13 +2662,10 @@ export const PluginUI = {
       pluginManagerModal: g('pluginManagerModal') || undefined,
       btnPluginRefresh: g('btnPluginRefresh') || undefined,
       btnInstallPlugin: g('btnInstallPlugin') || undefined,
-      btnCreateCustomParser: g('btnCreateCustomParser') || undefined,
       btnPluginFilterAll: g('btnPluginFilterAll') || undefined,
       btnPluginFilterPlugins: g('btnPluginFilterPlugins') || undefined,
-      btnPluginFilterParsers: g('btnPluginFilterParsers') || undefined,
       pluginCountAll: g('pluginCountAll') || undefined,
       pluginCountPlugins: g('pluginCountPlugins') || undefined,
-      pluginCountParsers: g('pluginCountParsers') || undefined,
       pluginFileInput: (g('pluginFileInput') as HTMLInputElement) || undefined,
       pluginList: g('pluginList') || undefined,
       btnPluginManagerClose: g('btnPluginManagerClose') || undefined,
@@ -2879,24 +2687,17 @@ export const PluginUI = {
       e.target.value = '';
     });
 
-    uiEls.btnCreateCustomParser?.addEventListener('click', () => {
-      openCustomParserEditor(null);
-    });
-
-    const setFilter = (f: 'all' | 'plugin' | 'parser') => {
+    const setFilter = (f: 'all' | 'plugin') => {
       currentFilter = f;
       const allBtn = uiEls.btnPluginFilterAll;
       const plugBtn = uiEls.btnPluginFilterPlugins;
-      const parsBtn = uiEls.btnPluginFilterParsers;
       if (allBtn) { allBtn.className = f === 'all' ? 'btn btn-xs btn-outline is-active' : 'btn btn-xs btn-ghost'; }
       if (plugBtn) { plugBtn.className = f === 'plugin' ? 'btn btn-xs btn-outline is-active' : 'btn btn-xs btn-ghost'; }
-      if (parsBtn) { parsBtn.className = f === 'parser' ? 'btn btn-xs btn-outline is-active' : 'btn btn-xs btn-ghost'; }
       PluginUI.renderList();
     };
 
     uiEls.btnPluginFilterAll?.addEventListener('click', () => setFilter('all'));
     uiEls.btnPluginFilterPlugins?.addEventListener('click', () => setFilter('plugin'));
-    uiEls.btnPluginFilterParsers?.addEventListener('click', () => setFilter('parser'));
 
     const list = uiEls.pluginList;
     if (list) {
@@ -2991,31 +2792,23 @@ export const PluginUI = {
     const container = uiEls.pluginList;
     if (!container) return;
     const allPlugins = Runtime.listMeta();
-    const pluginsCount = allPlugins.filter(p => !p.isLegacy && !p.isBuiltin).length;
-    const parsersCount = allPlugins.filter(p => !!p.isLegacy || !!p.isBuiltin).length;
+    const pluginsCount = allPlugins.filter(p => !p.isBuiltin).length;
 
     if (uiEls.pluginCountAll) uiEls.pluginCountAll.textContent = String(allPlugins.length);
     if (uiEls.pluginCountPlugins) uiEls.pluginCountPlugins.textContent = String(pluginsCount);
-    if (uiEls.pluginCountParsers) uiEls.pluginCountParsers.textContent = String(parsersCount);
 
-    const filtered = allPlugins.filter(p => {
-      if (currentFilter === 'plugin') return !p.isLegacy && !p.isBuiltin;
-      if (currentFilter === 'parser') return !!p.isLegacy || !!p.isBuiltin;
-      return true;
-    });
+    const filtered = allPlugins.filter(p => currentFilter === 'plugin' ? !p.isBuiltin : true);
 
     container.replaceChildren();
     if (!filtered.length) {
       const emptyLabel = currentFilter === 'plugin'
         ? 'Belum ada paket plugin (.zip) terpasang.'
-        : currentFilter === 'parser'
-        ? 'Belum ada script parser custom (JS/Python).'
-        : 'Belum ada plugin atau parser terpasang.';
+        : 'Belum ada plugin terpasang.';
       container.innerHTML = `
         <div class="plugin-empty">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h4.5a2.5 2.5 0 1 1 5 0H19v4.5a2.5 2.5 0 1 1 0 5V19h-4.5a2.5 2.5 0 1 0-5 0H5v-4.5a2.5 2.5 0 1 0 0-5z"/></svg>
           <span>${esc(emptyLabel)}</span>
-          <span class="plugin-empty-sub">Impor .zip atau klik "+ Tulis parser" untuk membuat parser baru.</span>
+          <span class="plugin-empty-sub">Impor paket .zip untuk menambah plugin baru.</span>
         </div>`;
       return;
     }
@@ -3043,8 +2836,6 @@ export const PluginUI = {
 
     const kindBadge = p.isBuiltin
       ? '<span class="plugin-badge" style="background:rgba(245,158,11,0.15);color:#f59e0b;font-weight:600;">Parser bawaan</span>'
-      : p.isLegacy
-      ? `<span class="plugin-badge" style="background:rgba(99,102,241,0.12);color:var(--primary,#6366f1);font-weight:600;">Parser script (${p.author || 'JS/Python'})</span>`
       : '<span class="plugin-badge" style="background:rgba(16,185,129,0.12);color:var(--success,#10b981);font-weight:600;">Paket plugin</span>';
 
     const parserBadge = (p.extensions?.length || p.magic?.length)
@@ -3075,7 +2866,7 @@ export const PluginUI = {
           </div>
           <div>
             <div class="plugin-detail-label">Informasi paket</div>
-            <div class="plugin-detail-kv"><span>Tipe</span><span>${p.isBuiltin ? 'Parser inti bawaan (CSTL Core)' : p.isLegacy ? 'Custom parser (legacy)' : 'CSTL Plugin v' + esc(String(p.api))}</span></div>
+            <div class="plugin-detail-kv"><span>Tipe</span><span>${p.isBuiltin ? 'Parser inti bawaan (CSTL Core)' : 'CSTL Plugin v' + esc(String(p.api))}</span></div>
             <div class="plugin-detail-kv"><span>Ukuran</span><span>${p.isBuiltin ? 'Built-in' : esc(humanBytes(p.size))}</span></div>
             <div class="plugin-detail-kv"><span>Dipasang</span><span>${esc(new Date(p.updatedAt || Date.now()).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span></div>
             ${p.fingerprint ? `<div class="plugin-detail-kv"><span>SHA-256</span></div><code style="font-size:10px;word-break:break-all;color:var(--muted);display:block;margin-top:4px;">${esc(p.fingerprint)}</code>` : ''}
@@ -3108,10 +2899,6 @@ export const PluginUI = {
           <span>Detail</span>
         </button>
         <span class="grow" style="flex:1;"></span>
-        ${p.isLegacy ? `<button type="button" class="btn btn-ghost btn-xs btn-plugin-edit" title="Edit script parser">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
-          <span>Edit</span>
-        </button>` : ''}
         ${lockConsent ? `<button type="button" class="btn btn-primary btn-xs btn-plugin-consent" title="Tinjau izin baru">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           <span>Setujui izin</span>
@@ -3142,20 +2929,8 @@ export const PluginUI = {
     });
     row.querySelector('.btn-plugin-consent')?.addEventListener('click', () => PluginUI.reviewConsent(p));
     row.querySelector('.btn-plugin-settings-global')?.addEventListener('click', () => PluginUI.openSettings(p, 'global'));
-    row.querySelector('.btn-plugin-edit')?.addEventListener('click', () => {
-      openCustomParserEditor(p.id);
-    });
     row.querySelector('.btn-plugin-export')?.addEventListener('click', () => Runtime.exportPlugin(p.id));
     row.querySelector('.btn-plugin-delete')?.addEventListener('click', async () => {
-      if (p.isLegacy) {
-        if (!await cstlConfirm(`Hapus custom parser "${p.name}"?`, { danger: true, title: 'Hapus parser' })) return;
-        deleteCustomParser(p.id);
-        deleteParserSettingValues(p.id);
-        await Runtime.sync();
-        PluginUI.renderList();
-        host.ui.flash(`Parser "${p.name}" dihapus.`);
-        return;
-      }
       await Runtime.uninstall(p.id);
       PluginUI.renderList();
       host.ui.loadDashboard?.();

@@ -16,8 +16,6 @@ import { flashHint } from './render';
 import { waitForLucaDataLoad, waitForCustomSourcesLoad, readCustomSourceFile, customLazySourceHas } from './project';
 import { getActiveEpubZip } from './epub-images';
 import { stringifyExportLinesAsync } from './storage-worker';
-import { getCustomParser, buildParserOptions } from './custom-parsers';
-import { runCustomSerialize } from './custom-parser-runner';
 import { saveOrDownloadBlob } from './download-helper';
 import type { Line } from './types';
 import { cstlConfirm } from './dialog';
@@ -356,7 +354,7 @@ export async function onExport(): Promise<void> {
     }
   } else {
     // Fallback generik: satu baris JSON per file, dipakai proyek JSON dan
-    // proyek parser custom yang tidak punya serialize() atau parser-nya hilang.
+    // proyek plugin parser yang plugin-nya hilang.
     const exportLinesAsJson = async (): Promise<void> => {
       const g = new Map<string, Line[]>();
       for (const l of state.lines) {
@@ -390,25 +388,19 @@ export async function onExport(): Promise<void> {
     };
 
     if (state.projectType === 'custom') {
-      const parser = getCustomParser(state.customParserId);
+      const parser = (window as any).CSTL?.plugins?.getMeta(state.customParserId);
       if (!parser) {
-        alert('Parser custom untuk proyek ini sudah tidak ada (terhapus). Ekspor memakai format JSON.');
+        alert('Plugin parser untuk proyek ini sudah tidak ada (terhapus). Ekspor memakai format JSON.');
         await exportLinesAsJson();
         return;
       }
       if (!parser.enabled) {
-        alert(`Parser "${parser.name}" sedang nonaktif. Ekspor memakai format JSON.\n\nAktifkan parser di menu Parser Custom untuk round-trip.`);
-        await exportLinesAsJson();
-        return;
-      }
-      const isPlugin = (parser as any).isPlugin || !(parser as any).serializeScript;
-      if (!isPlugin && !(parser as any).serializeScript?.trim()) {
-        flashHint(`Parser "${parser.name}" tidak punya serialize(), ekspor memakai format JSON.`);
+        alert(`Plugin parser "${parser.name}" sedang nonaktif. Ekspor memakai format JSON.\n\nAktifkan plugin di Plugin Manager untuk round-trip.`);
         await exportLinesAsJson();
         return;
       }
       try {
-        flashHint(`Mengekspor dengan parser "${parser.name}"...`, true);
+        flashHint(`Mengekspor dengan plugin parser "${parser.name}"...`, true);
         document.body.style.cursor = 'wait';
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         await waitForCustomSourcesLoad(exportProjectId);
@@ -417,7 +409,7 @@ export async function onExport(): Promise<void> {
         const g = new Map<string, Line[]>();
         for (const l of state.lines) {
           let groupKey = l.file;
-          if (isPlugin && l.file && l.file.includes('/')) {
+          if (l.file && l.file.includes('/')) {
             const prefix = l.file.split('/')[0];
             const hasExact = customLazySourceHas(l.file) || !!state.customRawBuffers[l.file] || (state.customRawFiles[l.file] ?? '') !== '';
             const hasPrefix = customLazySourceHas(prefix) || !!state.customRawBuffers[prefix] || (state.customRawFiles[prefix] ?? '') !== '';
@@ -457,68 +449,46 @@ export async function onExport(): Promise<void> {
             // sudah dilaporkan di atas; tetap lanjut dgn ctx kosong
           }
           const rawText = src.text ?? '';
-          const isPlugin = (parser as any).isPlugin || !(parser as any).serializeScript;
-          if (isPlugin) {
-            let pluginBuffer: ArrayBuffer;
-            if (src.bytes && src.bytes.byteLength > 0) {
-              pluginBuffer = src.bytes.buffer.slice(src.bytes.byteOffset, src.bytes.byteOffset + src.bytes.byteLength) as ArrayBuffer;
-            } else if (rawText) {
-              pluginBuffer = new TextEncoder().encode(rawText).buffer as ArrayBuffer;
-            } else {
-              pluginBuffer = new ArrayBuffer(0);
-            }
-
-            const packRes = await (window as any).CSTL.plugins.callPack(parser, {
-              fileName,
-              projectName: state.projectName || undefined,
-              buffer: pluginBuffer,
-              lines: lns.map(l => ({
-                line_num: l.line_num,
-                file: l.file,
-                name: l.name,
-                message: l.message,
-                trans_name: l.trans_name,
-                trans_message: l.trans_message,
-                character_name: l.trans_name || l.name,
-                text: (l.trans_message != null && l.trans_message !== '') ? l.trans_message : l.message,
-                translation: (l.trans_message != null && l.trans_message !== '') ? l.trans_message : (l.is_translated ? (l.trans_message ?? '') : undefined),
-                is_translated: isTranslated(l) || (l.trans_message != null && l.trans_message !== ''),
-                raw: l.custom_raw ?? null,
-                index: (l as any).custom_index ?? null,
-              })),
-              settings: buildParserOptions(parser)
-            });
-            let content: string | Uint8Array;
-            if (packRes.blob instanceof Blob) {
-              content = new Uint8Array(await packRes.blob.arrayBuffer());
-            } else if (packRes.buffer instanceof Uint8Array) {
-              content = packRes.buffer;
-            } else if (packRes.buffer instanceof ArrayBuffer) {
-              content = new Uint8Array(packRes.buffer);
-            } else {
-              content = String(packRes.content || '');
-            }
-            res.push({ fn: packRes.fileName || fileName, content });
+          let pluginBuffer: ArrayBuffer;
+          if (src.bytes && src.bytes.byteLength > 0) {
+            pluginBuffer = src.bytes.buffer.slice(src.bytes.byteOffset, src.bytes.byteOffset + src.bytes.byteLength) as ArrayBuffer;
+          } else if (rawText) {
+            pluginBuffer = new TextEncoder().encode(rawText).buffer as ArrayBuffer;
           } else {
-            const result = await runCustomSerialize(parser, {
-              fileName,
-              text: rawText,
-              bytes: src.bytes ?? (rawText ? new TextEncoder().encode(rawText) : new Uint8Array(0)),
-              startLineNum: lns.length > 0 ? lns[0].line_num : 1,
-              options: buildParserOptions(parser),
-              lines: lns.map(l => ({
-                line_num: l.line_num,
-                name: l.name,
-                message: l.message,
-                trans_name: l.trans_name,
-                trans_message: l.trans_message,
-                is_translated: isTranslated(l) || (l.trans_message != null && l.trans_message !== ''),
-                raw: l.custom_raw ?? null,
-                index: (l as any).custom_index ?? null,
-              })),
-            });
-            res.push({ fn: fileName, content: result.content });
+            pluginBuffer = new ArrayBuffer(0);
           }
+
+          const packRes = await (window as any).CSTL.plugins.callPack(parser, {
+            fileName,
+            projectName: state.projectName || undefined,
+            buffer: pluginBuffer,
+            lines: lns.map(l => ({
+              line_num: l.line_num,
+              file: l.file,
+              name: l.name,
+              message: l.message,
+              trans_name: l.trans_name,
+              trans_message: l.trans_message,
+              character_name: l.trans_name || l.name,
+              text: (l.trans_message != null && l.trans_message !== '') ? l.trans_message : l.message,
+              translation: (l.trans_message != null && l.trans_message !== '') ? l.trans_message : (l.is_translated ? (l.trans_message ?? '') : undefined),
+              is_translated: isTranslated(l) || (l.trans_message != null && l.trans_message !== ''),
+              raw: l.custom_raw ?? null,
+              index: (l as any).custom_index ?? null,
+            })),
+            settings: (window as any).CSTL?.plugins?.globalValuesFor(parser) || {}
+          });
+          let content: string | Uint8Array;
+          if (packRes.blob instanceof Blob) {
+            content = new Uint8Array(await packRes.blob.arrayBuffer());
+          } else if (packRes.buffer instanceof Uint8Array) {
+            content = packRes.buffer;
+          } else if (packRes.buffer instanceof ArrayBuffer) {
+            content = new Uint8Array(packRes.buffer);
+          } else {
+            content = String(packRes.content || '');
+          }
+          res.push({ fn: packRes.fileName || fileName, content });
           if (fileIdx % 2 === 1) await new Promise((r) => setTimeout(r, 0));
         }
         if (!exportStillActive()) return;
@@ -538,9 +508,9 @@ export async function onExport(): Promise<void> {
             await saveOrDownloadBlob(b, f.fn);
           }
         }
-        flashHint(`Ekspor dengan parser "${parser.name}" berhasil`);
+        flashHint(`Ekspor dengan plugin parser "${parser.name}" berhasil`);
       } catch (err: any) {
-        alert(`Gagal ekspor parser custom: ${err.message}\n\nMencoba ekspor JSON sebagai fallback...`);
+        alert(`Gagal ekspor plugin parser: ${err.message}\n\nMencoba ekspor JSON sebagai fallback...`);
         await exportLinesAsJson();
       } finally {
         document.body.style.cursor = 'default';

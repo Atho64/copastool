@@ -9,7 +9,7 @@ import {
 } from './project';
 import { flashHint, refreshAll } from './render';
 import { onCopyForAi } from './translate';
-import { updateCustomImportAccept } from './custom-parser-modal';
+import { updateCustomImportAccept } from './import-source';
 import jszipSource from 'jszip/dist/jszip.min.js?raw';
 import { cstlPrompt, cstlConfirm } from './dialog';
 import { escapeStoredNewlines } from './string-utils';

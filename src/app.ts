@@ -54,7 +54,7 @@ initGlobalDialogs();
 // shell, leaving the app unusable until Ctrl+Shift+R. Detect and repair it.
 
 /** Cache Storage buckets that hold downloaded data, not app assets. */
-const KEEP_CACHE_NAMES = new Set(['cstl-pyodide-v1', 'copastool-kuromoji-dict']);
+const KEEP_CACHE_NAMES = new Set(['copastool-kuromoji-dict']);
 
 async function invokeNative(command: string): Promise<any | null> {
   if (!isTauri()) return null;
@@ -87,8 +87,8 @@ async function purgeWebCaches(): Promise<boolean> {
   try {
     if (typeof caches !== 'undefined') {
       for (const key of await caches.keys()) {
-        // These hold downloaded runtime data (Pyodide ~10 MB, Kuromoji
-        // dictionary), not app-shell assets; re-downloading them is a real cost.
+        // This holds the Kuromoji dictionary, not app-shell assets;
+        // re-downloading it is a real cost.
         if (KEEP_CACHE_NAMES.has(key)) continue;
         try {
           if (await caches.delete(key)) changed = true;
