@@ -32,7 +32,7 @@ export interface ChatCompletionOptions {
    * Wait for a slot in the shared RPM limiter before sending. Set by the
    * automated pipelines (auto translate, agent translate, glossary, AI check,
    * subagents) so parallel batches respect the configured request rate.
-   * Interactive callers (agent chat, dictionary popup) leave it off.
+   * Interactive callers (agent chat) leave it off.
    */
   rateLimited?: boolean;
   /**

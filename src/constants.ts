@@ -463,8 +463,6 @@ AVAILABLE TOOLS:
 3. get_context(line_num, radius): Get surrounding lines (radius 1–20).
 4. get_glossary(): Get current project glossary terms.`;
 
-export const DEFAULT_DICTIONARY_PROMPT = 'Jelaskan arti kata atau frasa "{word}" sesuai konteks kalimat "{context}". Berikan: (1) bentuk kamus/dasar, (2) cara baca (hiragana & romaji), (3) kelas kata, (4) arti spesifik dalam konteks kalimat tersebut beserta nuansanya, dan (5) saran padanan terjemahan yang alami dalam bahasa Indonesia.';
-
 export const LEGACY_PROMPT_MIGRATIONS: { legacy: string; replacement: string }[] = [
   {
     legacy: `You are a visual novel translator. Translate into natural native {{targetLang}}, accurate and idiomatic.
@@ -1025,10 +1023,6 @@ TOOLS:
 3. get_context(line_num, radius): Get surrounding lines (radius 1-20).
 4. get_glossary(): Get current project glossary.`,
     replacement: DEFAULT_AGENT_PROMPT,
-  },
-  {
-    legacy: 'Jelaskan arti kata "{word}" dalam konteks kalimat "{context}". Berikan bentuk dasar, cara baca (hiragana/romaji), kelas kata, dan terjemahan/penjelasan singkat dalam bahasa Indonesia.',
-    replacement: DEFAULT_DICTIONARY_PROMPT,
   },
 ];
 /**

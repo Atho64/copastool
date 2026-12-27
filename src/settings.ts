@@ -11,7 +11,6 @@ import {
   DEFAULT_SUMMARY_PROMPT,
   getDefaultAiCheckSummaryPrompt,
   DEFAULT_LUCA_MC_DISPLAY_NAME,
-  DEFAULT_DICTIONARY_PROMPT,
 } from './constants';
 import { getDefaultPromptHeaderForFormat, normalizeAiTranslationFormat } from './ai-format';
 import { normalizeSelectionBatchSize } from './selection';
@@ -283,9 +282,6 @@ export function onOpenSettings(tabName: SettingsTabName = 'general'): void {
   if (ui.settingsShowFurigana) (ui.settingsShowFurigana as HTMLInputElement).checked = !!state.showFurigana;
   if (ui.settingsFuriganaType) (ui.settingsFuriganaType as HTMLSelectElement).value = state.furiganaType || 'hiragana';
   if (ui.settingsFontSize) (ui.settingsFontSize as HTMLInputElement).value = String(state.fontSize || 14);
-  if (ui.settingsEnableDictionary) (ui.settingsEnableDictionary as HTMLInputElement).checked = !!state.enableDictionary;
-  if (ui.settingsDictionaryEngine) (ui.settingsDictionaryEngine as HTMLSelectElement).value = state.dictionaryEngine || 'llm';
-  if (ui.settingsDictionaryPrompt) (ui.settingsDictionaryPrompt as HTMLTextAreaElement).value = state.dictionaryPrompt || DEFAULT_DICTIONARY_PROMPT;
   if (ui.settingsCheckKanaResidue) (ui.settingsCheckKanaResidue as HTMLInputElement).checked = !!state.checkKanaResidue;
   if (ui.settingsCheckSimilarity) {
     (ui.settingsCheckSimilarity as HTMLInputElement).checked = !!state.checkSimilarity;
@@ -357,9 +353,6 @@ export function onSavePromptSettings(): void {
   const disableEmptyLineValidation = !!((ui.settingsDisableEmptyLineValidation as HTMLInputElement)?.checked);
   const showFurigana = !!((ui.settingsShowFurigana as HTMLInputElement)?.checked);
   const fontSize = parseInt((ui.settingsFontSize as HTMLInputElement)?.value) || 14;
-  const enableDictionary = !!((ui.settingsEnableDictionary as HTMLInputElement)?.checked);
-  const dictionaryEngine = (ui.settingsDictionaryEngine as HTMLSelectElement)?.value === 'jisho' ? 'jisho' : 'llm';
-  const dictionaryPrompt = (ui.settingsDictionaryPrompt as HTMLTextAreaElement)?.value || DEFAULT_DICTIONARY_PROMPT;
   const checkKanaResidue = !!((ui.settingsCheckKanaResidue as HTMLInputElement)?.checked);
   const checkSimilarity = !!((ui.settingsCheckSimilarity as HTMLInputElement)?.checked);
   const simThresholdRaw = parseInt((ui.settingsSimilarityThreshold as HTMLInputElement)?.value);
@@ -410,9 +403,6 @@ export function onSavePromptSettings(): void {
   }
   state.fontSize = fontSize;
   document.documentElement.style.setProperty('--content-font-size', state.fontSize + 'px');
-  state.enableDictionary = enableDictionary;
-  state.dictionaryEngine = dictionaryEngine;
-  state.dictionaryPrompt = dictionaryPrompt;
   state.checkKanaResidue = checkKanaResidue;
   state.checkSimilarity = checkSimilarity;
   state.similarityThreshold = similarityThreshold;

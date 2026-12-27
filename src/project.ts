@@ -10,7 +10,6 @@ import {
   getDefaultAiCheckSummaryPrompt,
   DEFAULT_LUCA_MC_DISPLAY_NAME,
   DEFAULT_AI_TRANSLATION_FORMAT,
-  DEFAULT_DICTIONARY_PROMPT,
   DEFAULT_SELECTION_BATCH_SIZE, DEFAULT_GLOSSARY_BATCH_SIZE, DEFAULT_AI_CHECK_BATCH_SIZE,
   LEGACY_PROMPT_MIGRATIONS,
 } from './constants';
@@ -21,7 +20,6 @@ import { readEpubSourceForBackup, writeEpubSourceFromBackup, cloneExistingEpubSo
 import { resetSelectionHistory, switchWorkspaceTab, normalizeSelectionBatchSize } from './selection';
 import { normalizeLineDict, isIlustrasiLine } from './state';
 import { normalizeShortcutString } from './shortcuts';
-import { getDictHistory, setDictHistory } from './dictionary';
 import { applyProjectLoggingVisibility } from './logging';
 import { salvageJsonObject } from './json-repair';
 import { icon } from './icons';
@@ -209,7 +207,6 @@ export function getDefaultSettings(): Record<string, any> {
       if (parsed.agentPrompt) parsed.agentPrompt = migrateLegacyPrompt(parsed.agentPrompt, parsed.agentPrompt);
       if (parsed.summaryPrompt) parsed.summaryPrompt = migrateLegacyPrompt(parsed.summaryPrompt, parsed.summaryPrompt);
       if (parsed.aiCheckSummaryPrompt) parsed.aiCheckSummaryPrompt = migrateLegacyPrompt(parsed.aiCheckSummaryPrompt, parsed.aiCheckSummaryPrompt);
-      if (parsed.dictionaryPrompt) parsed.dictionaryPrompt = migrateLegacyPrompt(parsed.dictionaryPrompt, parsed.dictionaryPrompt);
       return parsed;
     }
   } catch (e) {}
@@ -234,9 +231,6 @@ export function getDefaultSettings(): Record<string, any> {
     showFurigana: false,
     furiganaType: 'hiragana',
     fontSize: 14,
-    enableDictionary: false,
-    dictionaryEngine: 'llm',
-    dictionaryPrompt: DEFAULT_DICTIONARY_PROMPT,
     checkKanaResidue: false,
     checkSimilarity: false,
     similarityThreshold: 70,
@@ -282,9 +276,6 @@ export function openDashboardSettings(): void {
   if (ui.dsShowFurigana) (ui.dsShowFurigana as HTMLInputElement).checked = !!d.showFurigana;
   if (ui.dsFuriganaType) (ui.dsFuriganaType as HTMLSelectElement).value = d.furiganaType || 'hiragana';
   if (ui.dsFontSize) (ui.dsFontSize as HTMLInputElement).value = String(d.fontSize || 14);
-  if (ui.dsEnableDictionary) (ui.dsEnableDictionary as HTMLInputElement).checked = !!d.enableDictionary;
-  if (ui.dsDictionaryEngine) (ui.dsDictionaryEngine as HTMLSelectElement).value = d.dictionaryEngine || 'llm';
-  if (ui.dsDictionaryPrompt) (ui.dsDictionaryPrompt as HTMLTextAreaElement).value = d.dictionaryPrompt || DEFAULT_DICTIONARY_PROMPT;
   if (ui.dsRegexFilter) (ui.dsRegexFilter as HTMLInputElement).value = d.regexFilter || '';
   if (ui.dsRegexFilterCase) (ui.dsRegexFilterCase as HTMLInputElement).checked = !!d.regexFilterCase;
   if (ui.dsDisableEmptyLineValidation) (ui.dsDisableEmptyLineValidation as HTMLInputElement).checked = !!d.disableEmptyLineValidation;
@@ -348,9 +339,6 @@ export function saveDashboardSettings(): void {
   if (ui.dsShowFurigana) d.showFurigana = !!(ui.dsShowFurigana as HTMLInputElement).checked;
   if (ui.dsFuriganaType) d.furiganaType = (ui.dsFuriganaType as HTMLSelectElement).value || 'hiragana';
   if (ui.dsFontSize) d.fontSize = parseInt((ui.dsFontSize as HTMLInputElement).value) || 14;
-  if (ui.dsEnableDictionary) d.enableDictionary = !!(ui.dsEnableDictionary as HTMLInputElement).checked;
-  if (ui.dsDictionaryEngine) d.dictionaryEngine = (ui.dsDictionaryEngine as HTMLSelectElement).value || 'llm';
-  if (ui.dsDictionaryPrompt) d.dictionaryPrompt = (ui.dsDictionaryPrompt as HTMLTextAreaElement).value || '';
   if (ui.dsRegexFilter) d.regexFilter = (ui.dsRegexFilter as HTMLInputElement).value || '';
   if (ui.dsRegexFilterCase) d.regexFilterCase = (ui.dsRegexFilterCase as HTMLInputElement).checked;
   if (ui.dsDisableEmptyLineValidation) d.disableEmptyLineValidation = !!(ui.dsDisableEmptyLineValidation as HTMLInputElement).checked;
@@ -1037,9 +1025,6 @@ export function buildProjectScaffold(
     show_furigana: !!d.showFurigana,
     furigana_type: d.furiganaType || 'hiragana',
     font_size: d.fontSize || 14,
-    enable_dictionary: !!d.enableDictionary,
-    dictionary_engine: d.dictionaryEngine || 'llm',
-    dictionary_prompt: d.dictionaryPrompt !== undefined ? d.dictionaryPrompt : DEFAULT_DICTIONARY_PROMPT,
     check_kana_residue: !!d.checkKanaResidue,
     check_similarity: !!d.checkSimilarity,
     similarity_threshold: (typeof d.similarityThreshold === 'number' ? d.similarityThreshold : 70) / 100,
@@ -1388,14 +1373,13 @@ function buildProjectPersistenceData(): Record<string, any> {
     enable_uncertain_marking: state.enableUncertainMarking,
     safe_tags_for_chatgpt: state.safeTagsForChatgpt, agent_max_turns: state.agentMaxTurns,
     show_furigana: state.showFurigana, furigana_type: state.furiganaType || 'hiragana',
-    font_size: state.fontSize, enable_dictionary: state.enableDictionary,
-    dictionary_engine: state.dictionaryEngine, dictionary_prompt: state.dictionaryPrompt,
+    font_size: state.fontSize,
     similarity_threshold: state.similarityThreshold,
     imported_files: state.importedFiles, file_order: state.fileOrder, lines: state.lines,
     prompt_header: state.aiInstructionHeader,
     ai_translation_format: state.aiTranslationFormat || DEFAULT_AI_TRANSLATION_FORMAT,
     glossary_prompt: state.glossaryPrompt, ai_check_prompt: state.aiCheckPrompt,
-    agent_prompt: state.agentPrompt, dict_history: getDictHistory(),
+    agent_prompt: state.agentPrompt,
     paste_area: (ui.pasteArea as HTMLTextAreaElement)?.value || '',
     paste_glossary_area: (ui.pasteGlossaryArea as HTMLTextAreaElement)?.value || '',
     paste_ai_check_area: (ui.pasteAiCheckArea as HTMLTextAreaElement)?.value || '',
@@ -1987,9 +1971,6 @@ export async function openProject(id: string, data: any): Promise<void> {
     });
   }
   state.showEpubImages = data.show_epub_images !== undefined ? !!data.show_epub_images : (getDefaultSettings().showEpubImages !== false);
-  state.enableDictionary = !!data.enable_dictionary;
-  state.dictionaryEngine = data.dictionary_engine === 'jisho' ? 'jisho' : 'llm';
-  state.dictionaryPrompt = migrateLegacyPrompt(data.dictionary_prompt, DEFAULT_DICTIONARY_PROMPT);
   state.fontSize = typeof data.font_size === 'number' ? data.font_size : 14;
   document.documentElement.style.setProperty('--content-font-size', state.fontSize + 'px');
   state.similarityThreshold = (typeof data.similarity_threshold === 'number' && data.similarity_threshold > 0 && data.similarity_threshold < 1)
@@ -2072,7 +2053,6 @@ export async function openProject(id: string, data: any): Promise<void> {
   if (ui.pasteGlossaryArea) (ui.pasteGlossaryArea as HTMLTextAreaElement).value = data.paste_glossary_area || '';
   if (ui.pasteAiCheckArea) (ui.pasteAiCheckArea as HTMLTextAreaElement).value = data.paste_ai_check_area || '';
   if (ui.aiCheckResults) (ui.aiCheckResults as HTMLElement).textContent = '';
-  setDictHistory(data.dict_history || []);
 
   // Raw sidecars are only needed for export and backup, and both await
   // waitForLucaDataLoad() / waitForCustomSourcesLoad() first, so do not block the workspace.
@@ -2279,9 +2259,6 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
       show_furigana: !!p.show_furigana,
       furigana_type: p.furigana_type || 'hiragana',
       font_size: typeof p.font_size === 'number' ? p.font_size : 14,
-      enable_dictionary: !!p.enable_dictionary,
-      dictionary_engine: p.dictionary_engine === 'jisho' ? 'jisho' : 'llm',
-      dictionary_prompt: migrateLegacyPrompt(p.dictionary_prompt, DEFAULT_DICTIONARY_PROMPT),
       similarity_threshold: (typeof p.similarity_threshold === 'number' && p.similarity_threshold > 0 && p.similarity_threshold < 1) ? p.similarity_threshold : 0.7,
       imported_files: p.imported_files || [], file_order: p.file_order || [],
       lines: (p.lines || []).map(normalizeLineDict),
@@ -2290,7 +2267,6 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
       glossary_prompt: migrateLegacyPrompt(p.glossary_prompt, DEFAULT_GLOSSARY_PROMPT),
       ai_check_prompt: migrateLegacyPrompt(p.ai_check_prompt, DEFAULT_AI_CHECK_PROMPT),
       agent_prompt: migrateLegacyPrompt(p.agent_prompt, DEFAULT_AGENT_PROMPT),
-      dict_history: p.dict_history || [],
       paste_area: p.paste_area || '', paste_glossary_area: p.paste_glossary_area || '',
       paste_ai_check_area: p.paste_ai_check_area || '', glossary_text: p.glossary_text || '',
       context_lines: p.context_lines !== undefined ? p.context_lines : 10,

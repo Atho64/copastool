@@ -560,19 +560,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Selesai. {n} pelanggaran pada {m} baris ({parts}).': 'Done. {n} violations across {m} lines ({parts}).',
   ' (Baris {n})': ' (Line {n})',
 
-  // ── Dictionary ──────────────────────────────────────────────────────────
-  'Gagal memuat riwayat kamus:': 'Failed to load the dictionary history:',
-  'Gagal menyimpan riwayat kamus:': 'Failed to save the dictionary history:',
-  'Yakin ingin menghapus semua riwayat kamus?': 'Delete the whole dictionary history?',
-  'Hapus Riwayat Kamus': 'Clear Dictionary History',
-  'Belum ada kata yang dicari.': 'No word has been looked up yet.',
-  'Memuat penjelasan...': 'Loading the definition...',
-  'Gagal memuat: {msg}': 'Failed to load: {msg}',
-  'Semua proxy Jisho gagal. Silakan gunakan mode AI/LLM atau coba lagi nanti.':
-    'Every Jisho proxy failed. Use the AI/LLM mode or try again later.',
-  'Kata tidak ditemukan di Jisho.': 'Word not found on Jisho.',
-  'Kata tidak ditemukan di kamus Inggris.': 'Word not found in the English dictionary.',
-
   // ── Live translator / TL mode ───────────────────────────────────────────
   'API Key CopasTool belum diatur. Buka Pengaturan API di CopasTool.':
     'The CopasTool API key is not set. Open API Settings in CopasTool.',

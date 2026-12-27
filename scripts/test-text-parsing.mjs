@@ -29,7 +29,6 @@ import {
   DEFAULT_GLOSSARY_PROMPT,
   DEFAULT_AI_CHECK_PROMPT,
   DEFAULT_AGENT_PROMPT,
-  DEFAULT_DICTIONARY_PROMPT,
   LEGACY_PROMPT_MIGRATIONS,
 } from '../src/constants.ts';
 
@@ -142,7 +141,6 @@ for (const [label, header] of allTranslationHeaders) {
 check(DEFAULT_GLOSSARY_PROMPT.includes('{{sourceLang}}') && DEFAULT_GLOSSARY_PROMPT.includes('{{targetLang}}'), 'DEFAULT_GLOSSARY_PROMPT interpolates language variables');
 check(DEFAULT_AI_CHECK_PROMPT.includes('confidence: high'), 'DEFAULT_AI_CHECK_PROMPT specifies confidence field');
 check(DEFAULT_AGENT_PROMPT.includes('"action":"commit"'), 'DEFAULT_AGENT_PROMPT specifies commit action');
-check(DEFAULT_DICTIONARY_PROMPT.includes('{word}') && DEFAULT_DICTIONARY_PROMPT.includes('{context}'), 'DEFAULT_DICTIONARY_PROMPT interpolates {word} and {context}');
 check(LEGACY_PROMPT_MIGRATIONS.length >= 20, 'LEGACY_PROMPT_MIGRATIONS covers all historical default prompts');
 for (const entry of LEGACY_PROMPT_MIGRATIONS) {
   check(Boolean(entry.legacy && entry.replacement && entry.legacy !== entry.replacement), 'every legacy prompt migration maps a non-empty legacy string to an updated replacement');

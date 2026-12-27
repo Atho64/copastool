@@ -134,9 +134,6 @@ export interface AppState {
   showFurigana: boolean;
   furiganaType: 'furigana' | 'hiragana' | 'katakana' | 'romaji';
   fontSize: number;
-  enableDictionary: boolean;
-  dictionaryEngine: 'llm' | 'jisho';
-  dictionaryPrompt: string;
   checkKanaResidue: boolean;
   checkSimilarity: boolean;
   similarityThreshold: number;
