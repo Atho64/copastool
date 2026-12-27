@@ -27,7 +27,6 @@ import { onOpenQa, onResetQa, runQaCheck, onRetranslateFlagged } from './qa';
 import { onOpenSettings, onSavePromptSettings, onOpenPromptsSettings, onOpenGlossarySettings, onSavePromptsSettings, onSaveGlossarySettings, initSettingsTabs } from './settings';
 import { onExport } from './export';
 import { Shortcuts } from './shortcuts';
-import { OpfsExplorer } from './opfs-explorer';
 import { cstlConfirm } from './dialog';
 import { onExtractEpubRubyNames } from './epub-ruby';
 import { openFileListModal, closeFileListModal, onAddFile, onDeleteSelectedFiles } from './file-list';
@@ -145,7 +144,6 @@ export function cacheElements(): void {
     'btnPluginManagerOpen', 'btnWorkspacePluginsOpen', 'pluginManagerModal', 'btnPluginRefresh', 'btnInstallPlugin', 'btnCreateCustomParser', 'btnPluginFilterAll', 'btnPluginFilterPlugins', 'btnPluginFilterParsers', 'pluginCountAll', 'pluginCountPlugins', 'pluginCountParsers', 'pluginFileInput', 'pluginList', 'btnPluginManagerClose', 'btnOpenPlugins', 'pluginMenu', 'pluginPanels', 'storageWarningBanner', 'storageWarningText',
     'btnShortcutsOpen', 'btnWorkspaceShortcutsOpen', 'shortcutModal', 'shortcutList', 'shortcutStatus', 'btnShortcutsResetAll', 'btnShortcutsClose',
     'settingsIncrementCheck', 'dsIncrementCheck',
-    'opfsExplorerModal', 'btnOpfsExplorerOpen', 'btnWorkspaceOpfsExplorerOpen', 'btnOpfsExplorerClose', 'btnOpfsRefresh', 'opfsCrumbs', 'opfsList', 'opfsEmpty', 'opfsEmptyText', 'opfsLoading',
     'btnTabSettingsGeneral', 'btnTabSettingsPrompts', 'btnTabSettingsGlossary', 'btnTabSettingsShortcuts', 'btnTabSettingsPlugins',
     'btnLunaHookerOpen', 'lunaHookerModal'
   ];
@@ -359,7 +357,7 @@ export function bindEvents(): void {
 
       const topModal = openModals[0];
       const closeBtn = topModal.querySelector<HTMLElement>(
-        '#btnSettingsCancel, #btnDashboardSettingsCancel, #btnDashboardPromptsCancel, #btnSettingsPromptsCancel, #btnSettingsGlossaryCancel, #btnAgentMemoryCancel, #btnLineCancel, #btnProofreadClose, #btnQaClose, #btnApiSettingsCancel, #btnTextReplacerClose, #btnCpClose, #btnFileListClose, #btnBookmarkClose, #btnImageLightboxClose, #btnOpfsExplorerClose, #btnPluginManagerClose, .btn-modal-close, .btn-modal-dismiss, .cstl-plugin-modal-close, [data-modal-close], .btn-close, .modal-close'
+        '#btnSettingsCancel, #btnDashboardSettingsCancel, #btnDashboardPromptsCancel, #btnSettingsPromptsCancel, #btnSettingsGlossaryCancel, #btnAgentMemoryCancel, #btnLineCancel, #btnProofreadClose, #btnQaClose, #btnApiSettingsCancel, #btnTextReplacerClose, #btnCpClose, #btnFileListClose, #btnBookmarkClose, #btnImageLightboxClose, #btnPluginManagerClose, .btn-modal-close, .btn-modal-dismiss, .cstl-plugin-modal-close, [data-modal-close], .btn-close, .modal-close'
       );
       if (closeBtn && !(closeBtn as HTMLButtonElement).disabled) {
         closeBtn.click();
@@ -1767,7 +1765,6 @@ export async function init(): Promise<void> {
   }
 
   Shortcuts.init();
-  OpfsExplorer.init();
 
   initGameEngineModal();
 

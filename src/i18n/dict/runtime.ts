@@ -466,19 +466,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Klik lalu tekan kombinasi tombol (Backspace menghapus, Escape batal)':
     'Click, then press the key combination (Backspace clears, Escape cancels)',
 
-  // ── OPFS explorer ───────────────────────────────────────────────────────
-  'Folder ini kosong.': 'This folder is empty.',
-  'Folder tidak ditemukan. Kembali ke root OPFS.': 'Folder not found. Returning to the OPFS root.',
-  'Gagal memuat daftar file: {msg}': 'Failed to load the file list: {msg}',
-  'Buka folder': 'Open folder',
-  'Hapus file/folder': 'Delete file/folder',
-  'Gagal mengunduh "{name}": {msg}': 'Failed to download "{name}": {msg}',
-  'Hapus "{name}" dari OPFS?\n\nPermanen, tidak bisa dibatalkan.':
-    'Delete "{name}" from OPFS?\n\nPermanent, cannot be undone.',
-  'Hapus File OPFS': 'Delete OPFS File',
-  'Gagal menghapus "{name}": {msg}': 'Failed to delete "{name}": {msg}',
-  'Gagal Menghapus': 'Delete Failed',
-
   // ── Folder backup / restore ─────────────────────────────────────────────
   'Folder Backup hanya tersedia di Chrome/Edge desktop. Di perangkat lain, pakai Backup Semua ZIP.':
     'Folder Backup is only available in desktop Chrome/Edge. On other devices, use Backup All ZIP.',

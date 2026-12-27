@@ -499,13 +499,6 @@ export const UI_EN: Record<string, string> = {
   'Daftar Bookmark (': 'Bookmark List (',
   'Hapus Semua': 'Clear All',
 
-  // ── OPFS explorer ───────────────────────────────────────────────────────
-  'Hati-hati: menghapus file atau folder sistem bisa membuat proyek tidak bisa dibuka. Hapus hanya file yang Anda kenali.':
-    'Careful: deleting system files or folders can make the project unopenable. Only delete files you recognize.',
-  'Belum ada file di OPFS.': 'No files in OPFS yet.',
-  'Memuat...': 'Loading...',
-  'Muat ulang daftar file': 'Reload the file list',
-
   // ── Plugin manager ──────────────────────────────────────────────────────
   'Kelola plugin (.zip) dan parser custom (JavaScript/Python) untuk membaca dan mengekspor format game visual novel.':
     'Manage plugins (.zip) and custom parsers (JavaScript/Python) for reading and exporting visual novel game formats.',
