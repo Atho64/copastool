@@ -3,7 +3,6 @@
 import type { AppState, UiCache, Line } from './types';
 import { escapeStoredNewlines } from './string-utils';
 import {
-  DEFAULT_LUCA_MC_DISPLAY_NAME,
   DEFAULT_PROMPT_HEADER,
   DEFAULT_AI_TRANSLATION_FORMAT,
   DEFAULT_GLOSSARY_PROMPT,
@@ -59,16 +58,9 @@ export const state: AppState = {
   epubSourceId: null,
   epubImages: [],
   showEpubImages: true,
-  lucaExportLang: 'en',
-  lucaProfile: 'summer-pockets-steam',
-  lucaMcDisplayName: DEFAULT_LUCA_MC_DISPLAY_NAME,
-  lucaRawFiles: {},
-  lucaRawBuffers: {},
   customParserId: null,
   customRawFiles: {},
   customRawBuffers: {},
-  gameEngineCacheDir: '',
-  gameEngineGameDir: '',
   lines: [],
   importedFiles: [],
   fileOrder: [],
@@ -215,28 +207,11 @@ export function normalizeLineDict(line: any): Line {
     trans_message: fastNormalizeText(line.trans_message, { preserveTrailingSpace: true }) || '',
     is_translated: Boolean(line.is_translated),
     ...(line.bookmarked != null ? { bookmarked: Boolean(line.bookmarked) } : {}),
-    ...(line.luca_jp != null ? { luca_jp: String(line.luca_jp) } : {}),
-    ...(line.luca_en != null ? { luca_en: String(line.luca_en) } : {}),
-    ...(line.luca_zh != null ? { luca_zh: String(line.luca_zh) } : {}),
     ...(line.ref_lang_1 != null ? { ref_lang_1: String(line.ref_lang_1) } : {}),
     ...(line.ref_lang_1_name != null ? { ref_lang_1_name: String(line.ref_lang_1_name) } : {}),
     ...(line.ref_lang_2 != null ? { ref_lang_2: String(line.ref_lang_2) } : {}),
     ...(line.ref_lang_2_name != null ? { ref_lang_2_name: String(line.ref_lang_2_name) } : {}),
   };
-  if (line.luca_command) normalized.luca_command = String(line.luca_command);
-  if (line.luca_choice_index != null) normalized.luca_choice_index = Number(line.luca_choice_index);
-  if (line.luca_choice_count != null) normalized.luca_choice_count = Number(line.luca_choice_count);
-  if (line.luca_pre != null) normalized.luca_pre = String(line.luca_pre);
-  if (line.luca_post != null) normalized.luca_post = String(line.luca_post);
-  if (line.luca_slot_index != null) normalized.luca_slot_index = Number(line.luca_slot_index);
-  if (line.luca_file != null) normalized.luca_file = String(line.luca_file);
-  if (line.luca_line_index != null) normalized.luca_line_index = Number(line.luca_line_index);
-  if (line.luca_raw_index != null) normalized.luca_raw_index = Number(line.luca_raw_index);
-  if (line.luca_raw != null) normalized.luca_raw = String(line.luca_raw);
-  if (line.luca_profile != null) normalized.luca_profile = String(line.luca_profile);
-  if (line.luca_heavy_quotes != null) normalized.luca_heavy_quotes = Boolean(line.luca_heavy_quotes);
-  if (line.luca_text_prefix != null) normalized.luca_text_prefix = String(line.luca_text_prefix);
-  if (line.luca_prefix_b64 != null) normalized.luca_prefix_b64 = String(line.luca_prefix_b64);
   if (line.epub_selector != null) normalized.epub_selector = String(line.epub_selector);
   if (line.epub_id != null) normalized.epub_id = String(line.epub_id);
   if (line.epub_img_src != null) normalized.epub_img_src = String(line.epub_img_src);

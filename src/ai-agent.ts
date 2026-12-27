@@ -647,8 +647,6 @@ function toggleSetting(settingName: string, value: any): string {
 const EDITABLE_LINE_FIELDS = new Set([
   'message', 'name', 'trans_message', 'trans_name', 'is_translated',
   'file', '_hidden', '_glossary_extracted', '_ai_checked',
-  // LucaSystem
-  'luca_command', 'luca_pre', 'luca_post', 'luca_text_prefix',
   // EPUB
   'epub_selector', 'epub_id',
 ]);
@@ -1718,7 +1716,7 @@ ${buildMemoryPromptSection()}
 | analyzeQuality(limit=20) | Masalah kualitas: belum terjemah, terlalu pendek, nama inkonsisten |
 | getProgressReport() | Progress per file |
 | applyTranslations(updates) | Terapkan terjemahan: [{num, trans_message, trans_name?}] |
-| editLine(line_num, fields) / editLines(updates) | Edit field baris (message, name, trans_message, trans_name, is_translated, file, _hidden, luca_*, epub_*) |
+| editLine(line_num, fields) / editLines(updates) | Edit field baris (message, name, trans_message, trans_name, is_translated, file, _hidden, epub_*) |
 | clearTranslations(line_nums) | Hapus terjemahan baris tertentu |
 | undoLastAction() / redoLastAction() | Batalkan / kembalikan aksi terakhir |
 | getGlossary() / editGlossary(new_glossary) | Baca / tulis glosarium |

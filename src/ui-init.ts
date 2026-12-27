@@ -38,11 +38,9 @@ import {
 import { loadApiSettings, onOpenApiSettings, onSaveApiSettings, onAutoTranslate, updateDelayPreview, onFetchModels, resolveReviewAction, onLoadProfile, onSaveProfile, onDeleteProfile, updateProfileButtonsState } from './auto-translate';
 import {
   onImportFileChange, onImportFolderChange, onImportZipChange, importAndroidFolder,
-  onImportLucaTxtChange, onImportLucaTxtFolderChange,
-  onImportCustomChange, onImportCustomFolderChange, importAndroidCustomFolder, importAndroidLucaTxtFolder,
+  onImportCustomChange, onImportCustomFolderChange, importAndroidCustomFolder,
   updateCustomImportAccept,
 } from './import-source';
-import { initGameEngineModal } from './game-engine-modal';
 import { getLang, setLang, onLangChange, type UiLang } from './i18n';
 import { handleTranslatedImport, onImportTranslatedFileChange, onImportTranslatedFolderChange } from './import-translated';
 import { isAndroidNativeApp, pickAndroidFolderFiles } from './android-files';
@@ -63,7 +61,6 @@ function standardPrompt(template: string, format: string): string {
   const kagikakko = template === 'kagikakko' || template === 'english-kagikakko';
   return getStandardPromptHeaderForFormat(format, english ? 'en' : 'id', kagikakko);
 }
-import { getLucaProfile, populateLucaExportSlotSelect, DEFAULT_LUCA_PROFILE } from './luca-engine';
 import { getMainScroller } from './state';
 import { applyProjectLoggingVisibility, appendProjectLog, updateStreamingLog, finishStreamingLog } from './logging';
 import './plugins';
@@ -95,9 +92,9 @@ export function cacheElements(): void {
     'btnUndo', 'btnRedo', 'nameTableBody', 'statusBar', 'importFileInput', 'importFolderInput', 'importTranslatedFileInput', 'importTranslatedFolderInput',
     'btnCopyNamesForAi', 'copyNameCount', 'pasteNameArea', 'btnApplyNameTranslations', 'btnResetNameTranslations',
     'glossaryPreviewWrap', 'glossaryPreviewText',
-    'importZipInput', 'importLucaTxtInput', 'importLucaTxtFolderInput', 'btnImportLucaTxt', 'btnImportLucaTxtFolder',
+    'importZipInput',
     'glossaryFileInput', 'settingsModal', 'settingsPromptInput', 'settingsGlossaryPromptInput', 'settingsAiCheckPromptInput', 'settingsAgentPromptInput', 'settingsEpubTagsInput', 'settingsShowEpubImages',
-    'settingsLucaWrap', 'settingsLucaProfileSelect', 'settingsLucaMcWrap', 'settingsLucaMcDisplayNameInput', 'settingsLucaExportLangWrap', 'settingsLucaExportLangSelect', 'settingsSourceLangSelect', 'settingsTargetLangSelect', 'settingsTranslationModeSelect', 'settingsRegexFilterInput', 'settingsRegexFilterCaseCheck', 'settingsRefLangWrap', 'settingsRefLang1Select', 'settingsRefLang2Select', 'btnImportRefLang1', 'btnImportRefLang2', 'btnImportRefLang1Folder', 'btnImportRefLang2Folder', 'btnClearRefLang1', 'btnClearRefLang2', 'refLang1Input', 'refLang2Input', 'refLang1FolderInput', 'refLang2FolderInput',
+     'settingsSourceLangSelect', 'settingsTargetLangSelect', 'settingsTranslationModeSelect', 'settingsRegexFilterInput', 'settingsRegexFilterCaseCheck', 'settingsRefLangWrap', 'settingsRefLang1Select', 'settingsRefLang2Select', 'btnImportRefLang1', 'btnImportRefLang2', 'btnImportRefLang1Folder', 'btnImportRefLang2Folder', 'btnClearRefLang1', 'btnClearRefLang2', 'refLang1Input', 'refLang2Input', 'refLang1FolderInput', 'refLang2FolderInput',
     'settingsDisableEmptyLineValidation', 'settingsShowFurigana', 'settingsFuriganaType', 'settingsFontSize', 'settingsAiCheckReviewMode', 'settingsAiTranslationFormatSelect', 'settingsGlossaryInput', 'settingsContextLinesInput', 'settingsSelectionBatchSizeInput', 'settingsGlossaryBatchSizeInput', 'settingsGlossaryInLoop', 'settingsAiCheckBatchSizeInput', 'settingsParallelBatchSizeInput', 'settingsSubagentWorkersInput', 'btnSettingsReset', 'btnSettingsGlossaryReset', 'btnSettingsAiCheckReset', 'btnSettingsAgentPromptReset', 'btnSettingsCancel', 'btnSettingsSave', 'lineEditorModal', 'lineEditorTitle',
     'btnDropdownSettings', 'dropdownSettingsMenu', 'btnSettingsGeneral', 'btnSettingsPrompts', 'btnSettingsGlossary', 'settingsPromptsModal', 'settingsGlossaryModal', 'btnSettingsPromptsCancel', 'btnSettingsPromptsSave', 'btnSettingsGlossaryCancel', 'btnSettingsGlossarySave', 'settingsEnableBackgroundChaining', 'settingsBackgroundInput', 'settingsSummaryPromptInput', 'btnSettingsSummaryPromptReset', 'settingsPromptTemplateSelect', 'btnSettingsClearBackground',
     'tabTranslate', 'tabGlossary', 'viewTranslate', 'viewGlossary', 'btnCopyForGlossaryAi', 'pasteGlossaryArea', 'btnSaveGlossary', 'btnImportGlossaryFile', 'btnExportGlossaryFile', 'copyGlossaryCount', 'btnDeleteTranslation', 'deleteTranslationCount', 'tabDelete', 'viewDelete',
@@ -110,7 +107,6 @@ export function cacheElements(): void {
     'vndbInput', 'btnImportVndbNames', 'vndbStatus',
     'btnExtractEpubRubyNames', 'epubRubyStatus', 'anilistInput', 'btnImportAnilistNames', 'anilistStatus',
     'lineOriginalView', 'lineNameWrap', 'lineNameInput', 'lineMessageInput', 'lineTranslatedCheck',
-    'lucaRefWrap', 'lineRefEnView', 'lineRefZhView',
     'jsonRefLang1Wrap', 'lineRefLang1Label', 'lineRefLang1View',
     'jsonRefLang2Wrap', 'lineRefLang2Label', 'lineRefLang2View',
     'btnLineCancel', 'btnLineSave', 'proofreadModal', 'proofreadSearchInput', 'proofreadScope',
@@ -551,11 +547,6 @@ export function bindEvents(): void {
     else (ui.importFolderInput as HTMLInputElement).click();
   });
   ui.btnImportZip?.addEventListener('click', () => (ui.importZipInput as HTMLInputElement).click());
-  ui.btnImportLucaTxt?.addEventListener('click', () => (ui.importLucaTxtInput as HTMLInputElement).click());
-  ui.btnImportLucaTxtFolder?.addEventListener('click', () => {
-    if (isAndroidNativeApp()) void importAndroidLucaTxtFolder();
-    else (ui.importLucaTxtFolderInput as HTMLInputElement).click();
-  });
   ui.btnImportCustom?.addEventListener('click', () => (ui.importCustomInput as HTMLInputElement).click());
   ui.btnImportCustomFolder?.addEventListener('click', () => {
     if (isAndroidNativeApp()) void importAndroidCustomFolder();
@@ -581,8 +572,6 @@ export function bindEvents(): void {
   ui.importFileInput?.addEventListener('change', onImportFileChange);
   ui.importFolderInput?.addEventListener('change', onImportFolderChange);
   ui.importZipInput?.addEventListener('change', onImportZipChange);
-  ui.importLucaTxtInput?.addEventListener('change', onImportLucaTxtChange);
-  ui.importLucaTxtFolderInput?.addEventListener('change', onImportLucaTxtFolderChange);
   ui.importCustomInput?.addEventListener('change', onImportCustomChange);
   ui.importCustomFolderInput?.addEventListener('change', onImportCustomFolderChange);
   ui.importTranslatedFileInput?.addEventListener('change', onImportTranslatedFileChange);
@@ -884,16 +873,6 @@ export function bindEvents(): void {
 if (ui.settingsCheckSimilarity) {
     ui.settingsCheckSimilarity.addEventListener('change', () => {
       (ui.settingsSimilarityThresholdWrap as HTMLElement).style.display = (ui.settingsCheckSimilarity as HTMLInputElement).checked ? 'flex' : 'none';
-    });
-  }
-
-  if (ui.settingsLucaProfileSelect) {
-    ui.settingsLucaProfileSelect.addEventListener('change', () => {
-      if (state.lines.length > 0) return;
-      const profileId = (ui.settingsLucaProfileSelect as HTMLSelectElement).value || DEFAULT_LUCA_PROFILE;
-      populateLucaExportSlotSelect(profileId);
-      const profile = getLucaProfile(profileId);
-      if (ui.settingsLucaMcWrap) (ui.settingsLucaMcWrap as HTMLElement).style.display = profile.nameAtFormat ? 'block' : 'none';
     });
   }
 
@@ -1745,8 +1724,6 @@ export async function init(): Promise<void> {
   }
 
   Shortcuts.init();
-
-  initGameEngineModal();
 
   // The Luna dialog initializes when it is opened.
   try {

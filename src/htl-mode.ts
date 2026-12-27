@@ -1,7 +1,8 @@
 // @module htl-mode.ts: HTL (Human Translation) mode toggle and reference language panel.
 
 import { state, ui } from './state';
-import { parseJsonFromFileObject, parseJsonEntries } from './luca-engine';
+import { parseAsync } from './storage-worker';
+import { decodeArrayBuffer } from './binary-utils';
 import { switchWorkspaceTab } from './selection';
 import { refreshAll, flashHint } from './render';
 import { queueAutoSave } from './project';
@@ -131,7 +132,7 @@ async function importRefJson(slot: number, file: File): Promise<void> {
     return alert('Impor file sumber JSON dulu sebelum impor referensi.');
   }
   try {
-    const json = await parseJsonFromFileObject(file);
+    const json = await parseAsync(decodeArrayBuffer(await file.arrayBuffer()));
     const applied = await applyRefJsonToLines(slot, json);
     refreshAll();
     queueAutoSave();
@@ -163,7 +164,7 @@ async function importRefJsonFolder(slot: number, files: File[]): Promise<void> {
     const targetFile = findProjectFileNameForRef(f);
     if (!targetFile) { unmatched.push(f.name); continue; }
     try {
-      const json = await parseJsonFromFileObject(f);
+      const json = await parseAsync(decodeArrayBuffer(await f.arrayBuffer()));
       if (!Array.isArray(json)) { errors.push(`${f.name}: bukan array JSON`); continue; }
       const targetLines = linesByFile.get(targetFile) || [];
       const limit = Math.min(json.length, targetLines.length);

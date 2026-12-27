@@ -14,7 +14,7 @@ const modules = {
   './string-utils': strings,
   './speaker-name': speakers,
   './selection': { getDisplayOrderedLines: () => modules['./state'].state.lines },
-  './luca-engine': { getLineDisplayName: line => line.name },
+  './line-label': { getLineDisplayName: line => line.name },
   './file-list': {},
   './download-helper': {},
   './increment': {},

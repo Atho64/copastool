@@ -3,7 +3,7 @@
 import { state, ui } from './state';
 import { isTranslated, isIlustrasiLine } from './state';
 import { unescapeStoredNewlines, escapeStoredNewlines, applyReplaceRules, stripLeakedAiSections } from './string-utils';
-import { getLineDisplayName, formatLineLabel } from './luca-engine';
+import { getLineDisplayName, formatLineLabel } from './line-label';
 import { rebuildDisplayState, renderPreviewRows, syncCheckboxUI, updateButtonStates, pushUndoSnapshot, refreshAll, flashHint } from './render';
 import { queueAutoSave } from './project';
 import { applyPromptVariables, buildContextLinesText } from './ai-format';

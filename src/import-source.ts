@@ -1,162 +1,17 @@
-// @module import-source.ts: import source files (JSON, EPUB, ZIP, LucaTxt)
+// @module import-source.ts: import source files (JSON, EPUB, ZIP)
 
 import { state, ui, getOpfsRoot } from './state';
 import { normalizeLineDict } from './state';
-import { decodeArrayBuffer, arrayBufferToBase64, splitBufferToLines } from './binary-utils';
-import { parseLucaTxt, getLucaProfile, getActiveLucaProfile, getLucaExportSlotOptions, normalizeLucaHeavyQuoteFields, clearLucaFileLineBytesCache, DEFAULT_LUCA_PROFILE } from './luca-engine';
-import { WINDOWS_FILE_ORDER_COLLATOR } from './constants';
+import { decodeArrayBuffer, arrayBufferToBase64 } from './binary-utils';
 import { normalizeFileBaseName, windowsFileOrderCompare, getFileOrderPath } from './string-utils';
 import { refreshAll, flashHint, renumberLinesToDisplayOrder } from './render';
-import { queueAutoSave, saveLucaDataToOpfs, saveCustomSourcesToOpfs } from './project';
+import { queueAutoSave, saveCustomSourcesToOpfs } from './project';
 import { resetSelectionHistory } from './selection';
 import { resolveZipPath, preloadEpubImages } from './epub-images';
 import { isAndroidNativeApp, pickAndroidFolderFiles } from './android-files';
 import { parseJsonEntriesAsync } from './storage-worker';
 import type { Line } from './types';
 
-const esc = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-export async function promptLucaProfileDialog(initialProfile: string): Promise<{ profileId: string; exportLang: string; mcName: string } | null> {
-  return new Promise((resolve) => {
-    const overlay = document.createElement('div');
-    overlay.className = 'modal-backdrop open';
-    overlay.style.zIndex = '3000';
-    
-    const profs = [
-      { id: 'summer-pockets-steam', label: 'Summer Pockets Steam (MESSAGE 4-slot)' },
-      { id: 'clannad-switch', label: 'CLANNAD Switch (MESSAGE JP+EN)' },
-      { id: 'tomoyo-switch', label: 'Tomoyo After Switch (MESSAGE voice+text)' },
-      { id: 'clannad-ss', label: 'CLANNAD Side Stories (MESSAGE_WAIT)' }
-    ];
-
-    overlay.innerHTML = `
-      <div class="modal" role="dialog" aria-modal="true" style="max-width: 480px;">
-        <div class="modal-head">
-          <h3 style="display: flex; align-items: center; gap: 8px;">
-            <svg class="lucide-icon text-luca" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>
-            Pilih Format Game Luca System
-          </h3>
-        </div>
-        <div class="modal-body" style="padding: 12px 2px;">
-          <p class="mb-3 text-muted text-sm">File skenario LucaSystem terdeteksi. Silakan tentukan game target untuk parsing perintah teks dengan akurat:</p>
-          <div class="flex-col gap-1 mb-3">
-            <label class="form-label" style="font-weight: 600;">Profil Game Luca</label>
-            <select id="modalPickerLucaProfile" class="text-input w-full">
-              ${profs.map(p => `<option value="${p.id}" ${p.id === initialProfile ? 'selected' : ''}>${p.label}</option>`).join('')}
-            </select>
-          </div>
-          <div class="flex-col gap-1 mb-3" id="modalPickerLucaLangRow">
-            <label class="form-label" style="font-weight: 600;">Slot Bahasa Ekspor</label>
-            <select id="modalPickerLucaLang" class="text-input w-full"></select>
-          </div>
-          <div class="flex-col gap-1 mb-2" id="modalPickerLucaMcRow" style="display: none;">
-            <label class="form-label" style="font-weight: 600;">Nama Protagonis (@nama di CLANNAD)</label>
-            <input id="modalPickerLucaMc" class="text-input w-full" type="text" value="${esc(state.lucaMcDisplayName || 'Tomoya')}" placeholder="Nama MC tampilan (mis. Tomoya)" />
-          </div>
-        </div>
-        <div class="modal-actions" style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px;">
-          <button type="button" class="btn btn-outline btn-picker-cancel">Batal</button>
-          <button type="button" class="btn btn-primary btn-picker-confirm">Mulai Impor</button>
-        </div>
-      </div>
-    `;
-
-    document.body.appendChild(overlay);
-
-    const selProfile = overlay.querySelector('#modalPickerLucaProfile') as HTMLSelectElement;
-    const selLang = overlay.querySelector('#modalPickerLucaLang') as HTMLSelectElement;
-    const rowLang = overlay.querySelector('#modalPickerLucaLangRow') as HTMLElement;
-    const inputMc = overlay.querySelector('#modalPickerLucaMc') as HTMLInputElement;
-    const rowMc = overlay.querySelector('#modalPickerLucaMcRow') as HTMLElement;
-
-    const updateUI = () => {
-      const pId = selProfile?.value || 'summer-pockets-steam';
-      const prof = getLucaProfile(pId);
-      if (rowMc) rowMc.style.display = prof.nameAtFormat ? '' : 'none';
-      if (selLang) {
-        const opts = getLucaExportSlotOptions(prof);
-        const cur = selLang.value || state.lucaExportLang || 'en';
-        selLang.replaceChildren();
-        for (const o of opts) {
-          const opt = document.createElement('option');
-          opt.value = o.value;
-          opt.textContent = o.label.replace('arg 3', 'Slot 2/3').replace('arg 4', 'Slot 3/4').replace('arg 2', 'Slot 2');
-          selLang.appendChild(opt);
-        }
-        const match = opts.find((o: any) => o.value === cur);
-        selLang.value = match ? cur : opts[0].value;
-        if (rowLang) rowLang.style.display = opts.length > 1 || prof.hasMultiLangRef ? '' : 'none';
-      }
-    };
-
-    selProfile?.addEventListener('change', updateUI);
-    updateUI();
-
-    const cleanup = () => {
-      overlay.classList.remove('open');
-      overlay.remove();
-    };
-
-    overlay.querySelector('.btn-picker-cancel')?.addEventListener('click', () => {
-      cleanup();
-      resolve(null);
-    });
-
-    overlay.querySelector('.btn-picker-confirm')?.addEventListener('click', () => {
-      const res = {
-        profileId: selProfile?.value || 'summer-pockets-steam',
-        exportLang: selLang?.value || 'en',
-        mcName: inputMc?.value.trim() || 'Tomoya'
-      };
-      cleanup();
-      resolve(res);
-    });
-  });
-}
-
-export async function handleImportLucaTxtLogic(files: FileList | File[]): Promise<void> {
-  const txtFiles = Array.from(files).filter(f => f.name.toLowerCase().endsWith('.txt'));
-  if (txtFiles.length === 0) {
-    flashHint('Tidak ada file .txt yang valid.', false);
-    return;
-  }
-
-  if (state.lines.length === 0) {
-    const picked = await promptLucaProfileDialog(state.lucaProfile || DEFAULT_LUCA_PROFILE);
-    if (!picked) {
-      flashHint('Impor Luca dibatalkan.', false);
-      return;
-    }
-    state.projectType = 'luca';
-    state.lucaProfile = picked.profileId;
-    state.lucaExportLang = picked.exportLang;
-    state.lucaMcDisplayName = picked.mcName;
-  } else if (state.projectType !== 'luca') {
-    throw new Error('Format LucaSystem tidak cocok dengan tipe proyek saat ini. Buat proyek baru untuk mengimpor skenario Luca.');
-  }
-
-  flashHint('Memproses file TXT... Mohon tunggu.', true);
-  document.body.style.cursor = 'wait';
-  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  const previousState = {
-    lines: state.lines,
-    importedFiles: [...state.importedFiles],
-    fileOrder: [...state.fileOrder],
-    selectedLines: [...state.selectedLines],
-    projectType: state.projectType,
-    lucaProfile: state.lucaProfile,
-    lucaRawFiles: { ...state.lucaRawFiles },
-    lucaRawBuffers: { ...state.lucaRawBuffers },
-  };
-  try {
-    let cur = state.lines.length > 0 ? state.lines.reduce((m, l) => l.line_num > m ? l.line_num : m, 0) + 1 : 1;
-    const existingFiles = new Set(state.importedFiles);
-    const skippedFiles: string[] = [];
-    const newLines: Line[] = [];
-
-    const sortedFiles = Array.from(files).sort((a, b) =>
-      windowsFileOrderCompare(getFileOrderPath(a), getFileOrderPath(b))
-    );
     for (const f of sortedFiles) {
       if (!f.name.toLowerCase().endsWith('.txt')) continue;
       const baseName = f.name;
@@ -165,72 +20,13 @@ export async function handleImportLucaTxtLogic(files: FileList | File[]): Promis
       const bytes = new Uint8Array(buf);
       const text = decodeArrayBuffer(bytes);
       if (!existingFiles.has(baseName)) {
-        state.lucaRawFiles[baseName] = text.split(/\r?\n/);
         state.lucaRawBuffers[baseName] = arrayBufferToBase64(buf);
-      }
       const parsed = parseLucaTxt(text, baseName, cur, state.lucaProfile, splitBufferToLines(bytes));
       if (parsed.length > 0) {
         existingFiles.add(baseName);
         for (let i = 0; i < parsed.length; i++) newLines.push(parsed[i]);
         cur += parsed.length;
-      }
       await new Promise(r => setTimeout(r, 0));
-    }
-
-    if (newLines.length > 0) {
-      clearLucaFileLineBytesCache();
-      state.lines = state.lines.concat(newLines);
-      state.importedFiles = Array.from(existingFiles);
-      renumberLinesToDisplayOrder();
-      state.selectedLines.clear();
-      resetSelectionHistory();
-      refreshAll();
-      if (state.currentProjectId) {
-        await saveLucaDataToOpfs(state.currentProjectId, {
-          lucaRawFiles: state.lucaRawFiles,
-          lucaRawBuffers: state.lucaRawBuffers,
-        });
-        queueAutoSave();
-      } else {
-        queueAutoSave();
-      }
-      let msg = `Berhasil impor ${newLines.length} baris (${getActiveLucaProfile().label}).`;
-      if (skippedFiles.length > 0) msg += ` (${skippedFiles.length} file duplikat diabaikan)`;
-      if (getActiveLucaProfile().id === 'tomoyo-switch') {
-        const withPrefix = newLines.filter((l) => l.luca_prefix_b64).length;
-        if (withPrefix > 0) {
-          msg += ` | Tomoyo: ${withPrefix} baris masih punya byte prefix di txt (dinormalisasi saat export).`;
-        } else {
-          msg += ' | Tomoyo: format decompile bersih (payload saja, siap diterjemahkan).';
-        }
-      }
-      flashHint(msg);
-    } else if (skippedFiles.length > 0) {
-      (ui.copyStatus as HTMLElement).classList.add('empty');
-      setTimeout(() => alert(`Gagal impor: File duplikat.\n${skippedFiles.join('\n')}`), 10);
-    } else {
-      flashHint('Tidak ada MESSAGE atau SELECT yang ditemukan dalam file TXT.');
-    }
-  } catch (err: any) {
-    state.lines = previousState.lines;
-    state.importedFiles = previousState.importedFiles;
-    state.fileOrder = previousState.fileOrder;
-    state.selectedLines.clear();
-    for (const lineNum of previousState.selectedLines) state.selectedLines.add(lineNum);
-    state.projectType = previousState.projectType;
-    state.lucaProfile = previousState.lucaProfile;
-    state.lucaRawFiles = previousState.lucaRawFiles;
-    state.lucaRawBuffers = previousState.lucaRawBuffers;
-    clearLucaFileLineBytesCache();
-    resetSelectionHistory();
-    refreshAll();
-    (ui.copyStatus as HTMLElement).classList.add('empty');
-    setTimeout(() => alert(`Terjadi kesalahan saat mengimpor TXT:\n${err.message}`), 10);
-  } finally {
-    document.body.style.cursor = 'default';
-  }
-}
-
 export async function handleImportLogic(filesObj: FileList | File[] | File, isZip = false): Promise<void> {
   flashHint('Memproses file... Mohon tunggu.', true);
   document.body.style.cursor = 'wait';
@@ -276,13 +72,13 @@ export async function handleImportLogic(filesObj: FileList | File[] | File, isZi
         const isEpub = f.name.toLowerCase().endsWith('.epub');
         const isJson = f.name.toLowerCase().endsWith('.json');
 
-        if (isJson && (state.projectType === 'luca' || state.projectType === 'epub' || state.lines.length > 0 && state.projectType !== 'json')) {
+        if (isJson && (state.projectType === 'epub' || state.lines.length > 0 && state.projectType !== 'json')) {
           alert('Format JSON tidak cocok dengan tipe proyek saat ini. Buat proyek JSON baru untuk mengimpor JSON.');
           continue;
         }
 
         if (isEpub) {
-          if (state.projectType === 'luca' || pendingEpubSourceId || lines.length > 0 || state.lines.length > 0 && state.projectType !== 'epub') {
+          if (pendingEpubSourceId || lines.length > 0 || state.lines.length > 0 && state.projectType !== 'epub') {
             alert('Format EPUB tidak cocok dengan tipe proyek saat ini. Buat proyek EPUB baru untuk mengimpor EPUB.');
             continue;
           }
@@ -527,11 +323,6 @@ export async function handleImportCustomLogic(files: FileList | File[]): Promise
       return;
     }
 
-    if (parser.id === 'builtin-lucasystem') {
-      await handleImportLucaTxtLogic(files);
-      return;
-    }
-
     if (state.lines.length > 0) {
       if (state.projectType !== 'custom') {
         throw new Error('Format plugin parser tidak cocok dengan tipe proyek saat ini. Buat proyek baru untuk memakai plugin parser.');
@@ -715,12 +506,6 @@ export async function importAndroidCustomFolder(): Promise<void> {
   if (files?.length) await handleImportCustomLogic(files);
 }
 
-export async function importAndroidLucaTxtFolder(): Promise<void> {
-  if (!isAndroidNativeApp()) return;
-  const files = await collectAndroidFolderFiles(['.txt'], 'Luca TXT');
-  if (files?.length) await handleImportLucaTxtLogic(files);
-}
-
 /** Android WebView does not implement the directory file-input behavior
  * consistently, so use the native SAF tree picker and build File objects from the
  * selected folder's supported source files. */
@@ -737,16 +522,3 @@ export async function onImportZipChange(ev: Event): Promise<void> {
   target.value = '';
 }
 
-export async function onImportLucaTxtChange(ev: Event): Promise<void> {
-  const target = ev.target as HTMLInputElement;
-  if (!target.files?.length) return;
-  await handleImportLucaTxtLogic(target.files);
-  target.value = '';
-}
-
-export async function onImportLucaTxtFolderChange(ev: Event): Promise<void> {
-  const target = ev.target as HTMLInputElement;
-  if (!target.files?.length) return;
-  await handleImportLucaTxtLogic(target.files);
-  target.value = '';
-}

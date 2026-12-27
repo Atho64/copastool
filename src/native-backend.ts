@@ -1,0 +1,1 @@
+import type { Line, QaMatch } from './types';

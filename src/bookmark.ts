@@ -3,7 +3,7 @@
 import { state, ui, getMainScroller } from './state';
 import { pushUndoSnapshot, openLineEditor, flashHint } from './render';
 import { openModal, closeModal, queueAutoSave } from './project';
-import { formatLineLabel } from './luca-engine';
+import { formatLineLabel } from './line-label';
 import { isTranslated } from './state';
 import type { Line } from './types';
 import { cstlConfirm } from './dialog';

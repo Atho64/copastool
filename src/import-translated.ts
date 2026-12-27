@@ -3,7 +3,7 @@
 import { state, ui } from './state';
 import { normalizeLineDict, isTranslated, isIlustrasiLine, getOpfsRoot } from './state';
 import { unescapeStoredNewlines, escapeStoredNewlines, normalizeFileBaseName, windowsFileOrderCompare, getFileOrderPath } from './string-utils';
-import { parseLucaTxt, getLucaProfile, getActiveLucaProfile, normalizeLucaHeavyQuoteFields, parseLucaTxtText, isQuotedLucaArg, unquoteLuca, splitLucaChoices, getLucaCommandRe, splitLucaArgs, parseJsonFromFileObject } from './luca-engine';
+import { parseAsync } from './storage-worker';
 import { WINDOWS_FILE_ORDER_COLLATOR } from './constants';
 import { decodeArrayBuffer } from './binary-utils';
 import { refreshAll, flashHint, pushUndoSnapshot } from './render';
@@ -141,90 +141,6 @@ export function collectTranslatedJsonUpdates(pathOrName: string, jsonArray: any[
   };
 }
 
-export function collectTranslatedLucaTxtUpdates(pathOrName: string, fileText: string, fileMatchMap: Map<string, string | null>, groupedLines: Map<string, Line[]>, usedFiles: Set<string>): any {
-  if (state.projectType !== 'luca') return { status: 'unsupported', path: pathOrName, updates: [] };
-  const target = findTranslatedImportTarget(pathOrName, fileMatchMap, groupedLines);
-  if (target.ambiguous) return { status: 'ambiguous', path: pathOrName, updates: [] };
-  if (!target.fileName) return { status: 'unmatched', path: pathOrName, updates: [] };
-  if (usedFiles.has(target.fileName)) return { status: 'duplicate', path: pathOrName, updates: [] };
-  usedFiles.add(target.fileName);
-
-  const lines = target.lines || [];
-  const targetLineMap = new Map<string, Line>();
-  for (const line of lines) {
-    const command = line.luca_command || 'MESSAGE';
-    const choiceIndex = line.luca_choice_index != null ? line.luca_choice_index : '';
-    targetLineMap.set(`${line.luca_raw_index}|${command}|${choiceIndex}`, line);
-  }
-
-  const profile = getActiveLucaProfile();
-  const exportLang = state.lucaExportLang || 'en';
-  const rawLines = String(fileText || '').split(/\r?\n/);
-  const commandRe = getLucaCommandRe(profile);
-  const updates: any[] = [];
-  let importedRows = 0;
-  const unmatchedRows: number[] = [];
-
-  for (let rawIndex = 0; rawIndex < rawLines.length; rawIndex++) {
-    const raw = rawLines[rawIndex];
-    const commandMatch = raw.match(commandRe);
-    if (!commandMatch) continue;
-    const command = commandMatch[1].toUpperCase();
-    const parenStart = raw.indexOf('(');
-    const parenEnd = raw.lastIndexOf(')');
-    if (parenStart === -1 || parenEnd === -1) continue;
-    const args = splitLucaArgs(raw.slice(parenStart + 1, parenEnd));
-
-    if (command === 'MESSAGE' || command === 'MESSAGE_WAIT') {
-      if (args.length < profile.messageMinArgs) continue;
-      if (profile.messageRequiresQuotedSlot != null && !isQuotedLucaArg(args[profile.messageRequiresQuotedSlot])) continue;
-      const sourceText = parseLucaTxtText(unquoteLuca(args[profile.messageSourceSlot]));
-      if (!sourceText.text && !sourceText.name) continue;
-      const slotIndex = profile.messageExportSlot(exportLang);
-      const { name, text } = parseLucaTxtText(unquoteLuca(args[slotIndex]));
-      const message = normalizeTranslatedImportValue(text);
-      if (!message && !state.disableEmptyLineValidation) continue;
-      importedRows++;
-      const line = targetLineMap.get(`${rawIndex}|${command}|`) ||
-        lines.find(row => row.luca_raw_index === rawIndex && row.luca_command !== 'SELECT');
-      if (!line) {
-        unmatchedRows.push(rawIndex + 1);
-        continue;
-      }
-      if (isSameAsOriginal(message, line.message) && !isPunctuationOnlyMessage(message)) continue;
-      const normName = normalizeTranslatedImportValue(name);
-      const useName = isSameAsOriginal(normName, line.name) ? null : normName;
-      updates.push({ line, name: useName, message, hasNameValue: !!useName });
-    } else if (command === 'SELECT') {
-      if (profile.skipSelect || args.length < profile.selectMinArgs) continue;
-      const slotIndex = profile.selectExportSlot(exportLang);
-      const choices = splitLucaChoices(unquoteLuca(args[slotIndex]));
-      for (let choiceIndex = 0; choiceIndex < choices.length; choiceIndex++) {
-        const message = normalizeTranslatedImportValue(choices[choiceIndex]);
-        if (!message && !state.disableEmptyLineValidation) continue;
-        importedRows++;
-        const line = targetLineMap.get(`${rawIndex}|SELECT|${choiceIndex}`);
-        if (!line) {
-          unmatchedRows.push(rawIndex + 1);
-          continue;
-        }
-        if (isSameAsOriginal(message, line.message) && !isPunctuationOnlyMessage(message)) continue;
-        updates.push({ line, name: null, message, hasNameValue: false });
-      }
-    }
-  }
-
-  return {
-    status: 'matched',
-    path: pathOrName,
-    fileName: target.fileName,
-    updates,
-    importedRows,
-    projectRows: lines.length,
-    unmatchedRows,
-  };
-}
-
 export async function collectTranslatedEpubUpdates(file: File): Promise<any> {
   if (state.projectType !== 'epub') return { status: 'unsupported', path: file.name, updates: [] };
   if (!(window as any).JSZip) throw new Error('JSZip tidak tersedia untuk membaca EPUB.');
@@ -285,25 +201,21 @@ export async function handleTranslatedImport(filesObj: FileList | File[]): Promi
           if (!(window as any).JSZip) throw new Error('JSZip tidak tersedia untuk membaca ZIP.');
           const zip = await (window as any).JSZip.loadAsync(file);
           const names = Object.keys(zip.files)
-            .filter(n => /\.(json|txt)$/i.test(n))
+            .filter(n => /\.json$/i.test(n))
             .sort(windowsFileOrderCompare);
           for (const name of names) {
             const content = decodeArrayBuffer(await zip.file(name).async('uint8array'));
-            const result = name.toLowerCase().endsWith('.txt')
-              ? collectTranslatedLucaTxtUpdates(name, content, fileMatchMap, groupedLines, usedFiles)
-              : collectTranslatedJsonUpdates(name, JSON.parse(content), fileMatchMap, groupedLines, usedFiles);
+            const result = collectTranslatedJsonUpdates(name, JSON.parse(content), fileMatchMap, groupedLines, usedFiles);
             if (result.status === 'matched') {
               matchedFiles++;
               for(let _i=0; _i<result.updates.length; _i++) allUpdates.push(result.updates[_i]);
               if (result.importedRows !== result.projectRows) warnings.push(`${name}: jumlah baris ${result.importedRows}/${result.projectRows}.`);
-              if (result.unmatchedRows?.length) warnings.push(`${name}: ${result.unmatchedRows.length} baris TXT tidak cocok dengan proyek.`);
             } else if (result.status === 'ambiguous') warnings.push(`${name}: nama file ambigu, dilewati.`);
             else if (result.status === 'duplicate') warnings.push(`${name}: target file sudah diimpor dari file lain, dilewati.`);
-            else if (result.status === 'unsupported') warnings.push(`${name}: hanya bisa diimpor ke proyek TXT LucaSystem.`);
             else warnings.push(`${name}: tidak cocok dengan file proyek, dilewati.`);
           }
         } else if (lowerName.endsWith('.json')) {
-          const json = await parseJsonFromFileObject(file);
+          const json = await parseAsync(decodeArrayBuffer(await file.arrayBuffer()));
           const result = collectTranslatedJsonUpdates(path, json, fileMatchMap, groupedLines, usedFiles);
           if (result.status === 'matched') {
             matchedFiles++;
@@ -311,18 +223,6 @@ export async function handleTranslatedImport(filesObj: FileList | File[]): Promi
             if (result.importedRows !== result.projectRows) warnings.push(`${path}: jumlah baris ${result.importedRows}/${result.projectRows}.`);
           } else if (result.status === 'ambiguous') warnings.push(`${path}: nama file ambigu, dilewati.`);
           else if (result.status === 'duplicate') warnings.push(`${path}: target file sudah diimpor dari file lain, dilewati.`);
-          else warnings.push(`${path}: tidak cocok dengan file proyek, dilewati.`);
-        } else if (lowerName.endsWith('.txt')) {
-          const text = decodeArrayBuffer(await file.arrayBuffer());
-          const result = collectTranslatedLucaTxtUpdates(path, text, fileMatchMap, groupedLines, usedFiles);
-          if (result.status === 'matched') {
-            matchedFiles++;
-            for(let _i=0; _i<result.updates.length; _i++) allUpdates.push(result.updates[_i]);
-            if (result.importedRows !== result.projectRows) warnings.push(`${path}: jumlah baris ${result.importedRows}/${result.projectRows}.`);
-            if (result.unmatchedRows?.length) warnings.push(`${path}: ${result.unmatchedRows.length} baris TXT tidak cocok dengan proyek.`);
-          } else if (result.status === 'ambiguous') warnings.push(`${path}: nama file ambigu, dilewati.`);
-          else if (result.status === 'duplicate') warnings.push(`${path}: target file sudah diimpor dari file lain, dilewati.`);
-          else if (result.status === 'unsupported') warnings.push(`${path}: hanya bisa diimpor ke proyek TXT LucaSystem.`);
           else warnings.push(`${path}: tidak cocok dengan file proyek, dilewati.`);
         } else if (lowerName.endsWith('.epub')) {
           const result = await collectTranslatedEpubUpdates(file);

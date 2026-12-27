@@ -8,12 +8,6 @@ import type {
   PluginPackInput, PluginPackOutput, PluginHostBridge
 } from './plugin-types';
 import { state, ui } from './state';
-import { DEFAULT_LUCA_MC_DISPLAY_NAME } from './constants';
-import {
-  parseLucaTxt, getLucaProfile, getActiveLucaProfile,
-  buildLucaExportText, DEFAULT_LUCA_PROFILE, getLucaExportSlotOptions
-} from './luca-engine';
-import { decodeArrayBuffer, splitBufferToLines } from './binary-utils';
 import { saveOrDownloadBlob } from './download-helper';
 import { cstlPrompt, cstlConfirm } from './dialog';
 
@@ -1777,61 +1771,6 @@ const WasmRunner = {
   }
 };
 
-export const BUILTIN_LUCASYSTEM_META: PluginMeta = {
-  schema: INDEX_SCHEMA,
-  id: 'builtin-lucasystem',
-  name: 'Luca System (Key / Visual Arts)',
-  version: '1.0.0 (Bawaan)',
-  author: 'CSTL Core',
-  description: 'Parser bawaan untuk skrip skenario engine Luca System (.txt) seperti Summer Pockets Steam, CLANNAD Switch, Tomoyo After Switch, dan CLANNAD Side Stories.',
-  api: 1,
-  permissions: ['project', 'workspace', 'clipboard', 'files', 'downloads'],
-  granted: ['project', 'workspace', 'clipboard', 'files', 'downloads'],
-  extensions: ['.txt'],
-  magic: [],
-  ui: null,
-  settings: {
-    global: [
-      {
-        key: 'lucaProfile',
-        label: 'Profil game Luca',
-        type: 'select',
-        default: 'summer-pockets-steam',
-        options: [
-          { value: 'summer-pockets-steam', label: 'Summer Pockets Steam (SP Steam)' },
-          { value: 'clannad-switch', label: 'CLANNAD Switch' },
-          { value: 'tomoyo-switch', label: 'Tomoyo After Switch' },
-          { value: 'clannad-ss', label: 'CLANNAD Side Stories' }
-        ],
-        description: 'Pilih format penanganan perintah MESSAGE dan SELECT sesuai game target.'
-      },
-      {
-        key: 'lucaExportLang',
-        label: 'Slot bahasa ekspor',
-        type: 'select',
-        default: 'en',
-        options: [
-          { value: 'en', label: 'English (Slot 2/3)' },
-          { value: 'zh', label: 'Chinese / 中文 (Slot 3/4)' }
-        ],
-        description: 'Posisi slot teks terjemahan yang dituju saat mengekspor file.'
-      },
-      {
-        key: 'lucaMcDisplayName',
-        label: 'Nama protagonis (CLANNAD / MC)',
-        type: 'string',
-        default: 'Tomoya',
-        description: 'Nama yang digunakan saat menemukan placeholder @nama karakter utama.'
-      }
-    ],
-    project: [],
-    shared: []
-  },
-  files: [],
-  enabled: true,
-  isBuiltin: true
-};
-
 export const Runtime = {
   _index: [] as PluginMeta[],
   _store: {} as Record<string, any>,
@@ -1994,13 +1933,7 @@ export const Runtime = {
   },
 
   listMeta(): PluginMeta[] {
-    const list = [...Runtime._index];
-    const lucaEnabled = localStorage.getItem('cstl_builtin_lucasystem_enabled') !== 'false';
-    list.unshift({
-      ...BUILTIN_LUCASYSTEM_META,
-      enabled: lucaEnabled
-    });
-    return list;
+    return [...Runtime._index];
   },
 
   getMeta(id: string | null | undefined): PluginMeta | null {
@@ -2009,13 +1942,6 @@ export const Runtime = {
   },
 
   valuesFor(meta: PluginMeta): Record<string, any> {
-    if (meta.id === 'builtin-lucasystem') {
-      return {
-        lucaProfile: state.lucaProfile || DEFAULT_LUCA_PROFILE,
-        lucaExportLang: state.lucaExportLang || 'en',
-        lucaMcDisplayName: state.lucaMcDisplayName || DEFAULT_LUCA_MC_DISPLAY_NAME
-      };
-    }
     const pid = host.state.projectId();
     const projStore = (pid && Runtime._store[pid]) || {};
     const pVals = projStore[meta.id] || {};
@@ -2027,13 +1953,6 @@ export const Runtime = {
   },
 
   globalValuesFor(meta: PluginMeta): Record<string, any> {
-    if (meta.id === 'builtin-lucasystem') {
-      return {
-        lucaProfile: state.lucaProfile || DEFAULT_LUCA_PROFILE,
-        lucaExportLang: state.lucaExportLang || 'en',
-        lucaMcDisplayName: state.lucaMcDisplayName || DEFAULT_LUCA_MC_DISPLAY_NAME
-      };
-    }
     const glob = (Runtime._store['__global__'] && Runtime._store['__global__'][meta.id]) || {};
     const sharedVals = (Runtime._store['__shared__'] && Runtime._store['__shared__'][meta.id]) || {};
     const out: Record<string, any> = {};
@@ -2195,11 +2114,6 @@ export const Runtime = {
   },
 
   async setEnabled(id: string, enabled: boolean): Promise<boolean> {
-    if (id === 'builtin-lucasystem') {
-      localStorage.setItem('cstl_builtin_lucasystem_enabled', enabled ? 'true' : 'false');
-      host.ui.onPluginsChanged();
-      return true;
-    }
     const p = Runtime._index.find(x => x.id === id);
     if (!p) return false;
     p.enabled = enabled;
@@ -2309,9 +2223,6 @@ export const Runtime = {
     const found = Runtime._index.find(p => p.enabled === true && matchExt(p.extensions));
     if (found) return found;
 
-    const builtin = Runtime.listMeta().find(p => p.isBuiltin && p.enabled !== false && matchExt(p.extensions));
-    if (builtin) return builtin;
-
     return null;
   },
 
@@ -2337,7 +2248,7 @@ export const Runtime = {
   },
 
   activeParserInfo(): { extensions: Set<string>; magic: boolean } {
-    const exts = new Set(['.json', '.epub', '.copas', '.cstl', '.txt']);
+    const exts = new Set(['.json', '.epub', '.copas', '.cstl']);
     let magic = false;
     for (const p of Runtime._index) {
       if (p.enabled !== true) continue;
@@ -2466,22 +2377,6 @@ export const Runtime = {
   },
 
   async callExtract(meta: PluginMeta, input: PluginExtractInput): Promise<PluginExtractOutput> {
-    if (meta.id === 'builtin-lucasystem') {
-      const bytes = input.buffer instanceof Uint8Array ? input.buffer : new Uint8Array(input.buffer);
-      const text = decodeArrayBuffer(bytes);
-      const profileId = input.settings?.lucaProfile || state.lucaProfile || DEFAULT_LUCA_PROFILE;
-      const parsed = parseLucaTxt(text, input.fileName, 1, profileId, splitBufferToLines(bytes));
-      return {
-        lines: parsed.map(l => ({
-          file: input.fileName,
-          name: l.name || null,
-          message: l.message || '',
-          raw: l.luca_raw || null,
-          index: l.line_num
-        }))
-      };
-    }
-
     const inst = await Runtime._ensureInstance(meta);
     if (!inst) throw new Error(`Plugin "${meta.name}" tidak aktif.`);
     if (!inst.hasExtract) throw new Error(`Plugin "${meta.name}" tidak mendukung extract.`);
@@ -2508,19 +2403,6 @@ export const Runtime = {
   },
 
   async callPack(meta: PluginMeta, input: PluginPackInput): Promise<PluginPackOutput> {
-    if (meta.id === 'builtin-lucasystem') {
-      const profile = getLucaProfile(input.settings?.lucaProfile || state.lucaProfile || DEFAULT_LUCA_PROFILE);
-      const exportLang = input.settings?.lucaExportLang || state.lucaExportLang || 'en';
-      const lines = input.lines || [];
-      const outLines: string[] = [];
-      for (const l of lines) {
-        outLines.push(buildLucaExportText(l as any));
-      }
-      const text = outLines.join('\n');
-      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-      return { blob, fileName: input.fileName };
-    }
-
     const inst = await Runtime._ensureInstance(meta);
     if (!inst) throw new Error(`Plugin "${meta.name}" tidak aktif.`);
     if (!inst.hasPack) throw new Error(`Plugin "${meta.name}" tidak mendukung pack.`);
@@ -2636,16 +2518,10 @@ export const Runtime = {
   }
 };
 
-let currentFilter: 'all' | 'plugin' = 'all';
-
 let uiEls: {
   pluginManagerModal?: HTMLElement;
   btnPluginRefresh?: HTMLElement;
   btnInstallPlugin?: HTMLElement;
-  btnPluginFilterAll?: HTMLElement;
-  btnPluginFilterPlugins?: HTMLElement;
-  pluginCountAll?: HTMLElement;
-  pluginCountPlugins?: HTMLElement;
   pluginFileInput?: HTMLInputElement;
   pluginList?: HTMLElement;
   btnPluginManagerClose?: HTMLElement;
@@ -2662,10 +2538,6 @@ export const PluginUI = {
       pluginManagerModal: g('pluginManagerModal') || undefined,
       btnPluginRefresh: g('btnPluginRefresh') || undefined,
       btnInstallPlugin: g('btnInstallPlugin') || undefined,
-      btnPluginFilterAll: g('btnPluginFilterAll') || undefined,
-      btnPluginFilterPlugins: g('btnPluginFilterPlugins') || undefined,
-      pluginCountAll: g('pluginCountAll') || undefined,
-      pluginCountPlugins: g('pluginCountPlugins') || undefined,
       pluginFileInput: (g('pluginFileInput') as HTMLInputElement) || undefined,
       pluginList: g('pluginList') || undefined,
       btnPluginManagerClose: g('btnPluginManagerClose') || undefined,
@@ -2686,18 +2558,6 @@ export const PluginUI = {
       await PluginUI.installFlow(e.target.files[0]);
       e.target.value = '';
     });
-
-    const setFilter = (f: 'all' | 'plugin') => {
-      currentFilter = f;
-      const allBtn = uiEls.btnPluginFilterAll;
-      const plugBtn = uiEls.btnPluginFilterPlugins;
-      if (allBtn) { allBtn.className = f === 'all' ? 'btn btn-xs btn-outline is-active' : 'btn btn-xs btn-ghost'; }
-      if (plugBtn) { plugBtn.className = f === 'plugin' ? 'btn btn-xs btn-outline is-active' : 'btn btn-xs btn-ghost'; }
-      PluginUI.renderList();
-    };
-
-    uiEls.btnPluginFilterAll?.addEventListener('click', () => setFilter('all'));
-    uiEls.btnPluginFilterPlugins?.addEventListener('click', () => setFilter('plugin'));
 
     const list = uiEls.pluginList;
     if (list) {
@@ -2792,28 +2652,18 @@ export const PluginUI = {
     const container = uiEls.pluginList;
     if (!container) return;
     const allPlugins = Runtime.listMeta();
-    const pluginsCount = allPlugins.filter(p => !p.isBuiltin).length;
-
-    if (uiEls.pluginCountAll) uiEls.pluginCountAll.textContent = String(allPlugins.length);
-    if (uiEls.pluginCountPlugins) uiEls.pluginCountPlugins.textContent = String(pluginsCount);
-
-    const filtered = allPlugins.filter(p => currentFilter === 'plugin' ? !p.isBuiltin : true);
-
     container.replaceChildren();
-    if (!filtered.length) {
-      const emptyLabel = currentFilter === 'plugin'
-        ? 'Belum ada paket plugin (.zip) terpasang.'
-        : 'Belum ada plugin terpasang.';
+    if (!allPlugins.length) {
       container.innerHTML = `
         <div class="plugin-empty">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h4.5a2.5 2.5 0 1 1 5 0H19v4.5a2.5 2.5 0 1 1 0 5V19h-4.5a2.5 2.5 0 1 0-5 0H5v-4.5a2.5 2.5 0 1 0 0-5z"/></svg>
-          <span>${esc(emptyLabel)}</span>
+          <span>Belum ada paket plugin (.zip) terpasang.</span>
           <span class="plugin-empty-sub">Impor paket .zip untuk menambah plugin baru.</span>
         </div>`;
       return;
     }
     const frag = document.createDocumentFragment();
-    for (const p of filtered) frag.appendChild(PluginUI.buildCard(p));
+    for (const p of allPlugins) frag.appendChild(PluginUI.buildCard(p));
     container.appendChild(frag);
   },
 
@@ -2834,9 +2684,7 @@ export const PluginUI = {
       return `<span class="plugin-badge plugin-badge-perm" title="${esc(info.desc)}">${permSvg(perm, 11)} ${esc(shortName)}<span class="plugin-badge-x">·</span></span>`;
     }).join('');
 
-    const kindBadge = p.isBuiltin
-      ? '<span class="plugin-badge" style="background:rgba(245,158,11,0.15);color:#f59e0b;font-weight:600;">Parser bawaan</span>'
-      : '<span class="plugin-badge" style="background:rgba(16,185,129,0.12);color:var(--success,#10b981);font-weight:600;">Paket plugin</span>';
+    const kindBadge = '<span class="plugin-badge" style="background:rgba(16,185,129,0.12);color:var(--success,#10b981);font-weight:600;">Paket plugin</span>';
 
     const parserBadge = (p.extensions?.length || p.magic?.length)
       ? `<span class="plugin-badge plugin-badge-parser" title="Menangani import/export format khusus">Format ${esc(p.extensions.join(' '))}${p.magic?.length ? ' +magic' : ''}</span>`
@@ -2866,8 +2714,8 @@ export const PluginUI = {
           </div>
           <div>
             <div class="plugin-detail-label">Informasi paket</div>
-            <div class="plugin-detail-kv"><span>Tipe</span><span>${p.isBuiltin ? 'Parser inti bawaan (CSTL Core)' : 'CSTL Plugin v' + esc(String(p.api))}</span></div>
-            <div class="plugin-detail-kv"><span>Ukuran</span><span>${p.isBuiltin ? 'Built-in' : esc(humanBytes(p.size))}</span></div>
+            <div class="plugin-detail-kv"><span>Tipe</span><span>CSTL Plugin v${esc(String(p.api))}</span></div>
+            <div class="plugin-detail-kv"><span>Ukuran</span><span>${esc(humanBytes(p.size))}</span></div>
             <div class="plugin-detail-kv"><span>Dipasang</span><span>${esc(new Date(p.updatedAt || Date.now()).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span></div>
             ${p.fingerprint ? `<div class="plugin-detail-kv"><span>SHA-256</span></div><code style="font-size:10px;word-break:break-all;color:var(--muted);display:block;margin-top:4px;">${esc(p.fingerprint)}</code>` : ''}
             ${p.files.length ? `<div class="plugin-detail-label" style="margin-top:10px;">File paket (${p.files.length})</div><div style="font-size:11px;color:var(--muted);">${p.files.map(f => `<div>${esc(f)}</div>`).join('')}</div>` : ''}
@@ -2907,14 +2755,14 @@ export const PluginUI = {
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span>Setelan</span>
         </button>` : ''}
-        ${p.isBuiltin ? '' : `<button type="button" class="btn btn-ghost btn-xs btn-plugin-export" title="Unduh paket .zip">
+        <button type="button" class="btn btn-ghost btn-xs btn-plugin-export" title="Unduh paket .zip">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span>Export</span>
-        </button>`}
-        ${p.isBuiltin ? '' : `<button type="button" class="btn btn-ghost btn-xs btn-plugin-delete" title="Hapus plugin/parser" style="color:var(--danger,#f87171);">
+        </button>
+        <button type="button" class="btn btn-ghost btn-xs btn-plugin-delete" title="Hapus plugin" style="color:var(--danger,#f87171);">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
           <span>Hapus</span>
-        </button>`}
+        </button>
       </div>
       ${detail}`;
 
@@ -2950,8 +2798,7 @@ export const PluginUI = {
 
     const projectSettingsPlugins = activePlugins.filter(p =>
       p.settings.project.length > 0 ||
-      p.settings.shared.length > 0 ||
-      (p.id === 'builtin-lucasystem' && (state.projectType === 'luca' || state.lines.length === 0))
+      p.settings.shared.length > 0
     );
 
     let html = '';
@@ -3106,52 +2953,6 @@ export const PluginUI = {
       for (const s of sharedFields) form.appendChild(buildFieldRow(s, sharedMerged));
     }
 
-    if (meta.id === 'builtin-lucasystem') {
-      const profileSel = form.querySelector('[name="lucaProfile"]') as HTMLSelectElement | null;
-      const langSel = form.querySelector('[name="lucaExportLang"]') as HTMLSelectElement | null;
-      const mcInput = form.querySelector('[name="lucaMcDisplayName"]') as HTMLInputElement | null;
-      const mcRow = mcInput?.closest('.settings-section') as HTMLElement | null;
-      const langRow = langSel?.closest('.settings-section') as HTMLElement | null;
-
-      const updateLucaUI = () => {
-        const profId = profileSel?.value || 'summer-pockets-steam';
-        const prof = getLucaProfile(profId);
-
-        // Protagonist name only applies to @name profiles (e.g. CLANNAD)
-        if (mcRow) {
-          mcRow.style.display = prof.nameAtFormat ? '' : 'none';
-        }
-
-        if (langSel) {
-          const opts = getLucaExportSlotOptions(prof);
-          const curVal = langSel.value;
-          langSel.replaceChildren();
-          for (const o of opts) {
-            const optEl = document.createElement('option');
-            optEl.value = o.value;
-            optEl.textContent = o.label.replace('arg 3', 'Slot 2/3').replace('arg 4', 'Slot 3/4').replace('arg 2', 'Slot 2');
-            langSel.appendChild(optEl);
-          }
-          const match = opts.find((o: any) => o.value === curVal);
-          langSel.value = match ? curVal : opts[0].value;
-          if (langRow) {
-            langRow.style.display = opts.length > 1 || prof.hasMultiLangRef ? '' : 'none';
-          }
-        }
-      };
-
-      profileSel?.addEventListener('change', updateLucaUI);
-      updateLucaUI();
-
-      if (profileSel && state.lines.length > 0) {
-        profileSel.disabled = true;
-        const note = document.createElement('div');
-        note.className = 'text-muted text-xs mt-1';
-        note.textContent = 'Profil dikunci karena project sudah memiliki baris.';
-        profileSel.closest('.settings-section')?.appendChild(note);
-      }
-    }
-
     document.querySelectorAll('.plugin-settings-overlay').forEach(el => el.remove());
 
     const overlay = document.createElement('div');
@@ -3187,10 +2988,6 @@ export const PluginUI = {
         if (s.type === 'boolean') el.checked = !!s.default;
         else el.value = s.default !== undefined ? String(s.default) : '';
       }
-      if (meta.id === 'builtin-lucasystem') {
-        const profileSel = form.querySelector('[name="lucaProfile"]') as HTMLSelectElement | null;
-        profileSel?.dispatchEvent(new Event('change'));
-      }
     });
 
     overlay.querySelector('.btn-cancel')?.addEventListener('click', close);
@@ -3220,15 +3017,6 @@ export const PluginUI = {
         if (scope === 'global') await Runtime._setGlobalValues(meta.id, ownVals);
         else await Runtime._setValues(meta.id, ownVals);
 
-        if (meta.id === 'builtin-lucasystem') {
-          if (ownVals.lucaProfile) state.lucaProfile = ownVals.lucaProfile;
-          if (ownVals.lucaExportLang) state.lucaExportLang = ownVals.lucaExportLang;
-          if (ownVals.lucaMcDisplayName) state.lucaMcDisplayName = ownVals.lucaMcDisplayName;
-          if (ui.settingsLucaProfileSelect) (ui.settingsLucaProfileSelect as HTMLSelectElement).value = state.lucaProfile;
-          if (ui.settingsLucaExportLangSelect) (ui.settingsLucaExportLangSelect as HTMLSelectElement).value = state.lucaExportLang;
-          if (ui.settingsLucaMcDisplayNameInput) (ui.settingsLucaMcDisplayNameInput as HTMLInputElement).value = state.lucaMcDisplayName;
-          Promise.resolve(ProjectModule).then(m => m.queueAutoSave());
-        }
       }
       if (hasShared) {
         await Runtime._setSharedValues(meta.id, readValues(sharedFields));

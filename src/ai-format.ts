@@ -9,7 +9,7 @@ import {
   DEFAULT_PROMPT_HEADER_STANDARD_ID, DEFAULT_PROMPT_HEADER_STANDARD_EN, DEFAULT_PROMPT_HEADER,
 } from './constants';
 import { unescapeStoredNewlines, escapeStoredNewlines, escapeXml, stripPlaintextFences, stripScrapedAiPreamble, applyReplaceRules, stripLeakedAiSections, stripDecorativeWrapping } from './string-utils';
-import { getLineDisplayName } from './luca-engine';
+import { getLineDisplayName } from './line-label';
 import { isTranslated, isIlustrasiLine } from './state';
 import { getDisplayOrderedLines } from './selection';
 import { isPlausibleSpeakerName } from './speaker-name';
@@ -95,9 +95,6 @@ export function getStandardPromptHeaderForFormat(format: string, language: 'id' 
 
 export function formatLineForAiExport(line: Line): string {
   const parts = [`[line ${line.line_num}]`];
-  if (String(line.luca_command || '').toUpperCase() === 'SELECT') {
-    parts.push('type: choice');
-  }
   let speaker = String(line.name || '').trim();
   speaker = applyReplaceRules(speaker, state.preReplaceRules, 'name') || speaker;
   if (speaker) parts.push(`speaker: ${speaker}`);
@@ -109,9 +106,6 @@ export function formatLineForAiExport(line: Line): string {
 
 export function formatLineForAiExportXml(line: Line): string {
   const attrs = [`num="${line.line_num}"`];
-  if (String(line.luca_command || '').toUpperCase() === 'SELECT') {
-    attrs.push('type="choice"');
-  }
   let speaker = String(line.name || '').trim();
   speaker = applyReplaceRules(speaker, state.preReplaceRules, 'name') || speaker;
   if (speaker) attrs.push(`speaker="${escapeXml(speaker)}"`);
@@ -136,9 +130,6 @@ export function formatLineForAiExportJsonArray(line: Line): string {
 
 export function formatLineForAiExportJsonl(line: Line): string {
   const obj: Record<string, any> = { num: line.line_num };
-  if (String(line.luca_command || '').toUpperCase() === 'SELECT') {
-    obj.type = 'choice';
-  }
   let speaker = String(line.name || '').trim();
   speaker = applyReplaceRules(speaker, state.preReplaceRules, 'name') || speaker;
   if (speaker) obj.speaker = speaker;

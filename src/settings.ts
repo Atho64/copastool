@@ -10,7 +10,6 @@ import {
   DEFAULT_AGENT_PROMPT,
   DEFAULT_SUMMARY_PROMPT,
   getDefaultAiCheckSummaryPrompt,
-  DEFAULT_LUCA_MC_DISPLAY_NAME,
 } from './constants';
 import { getDefaultPromptHeaderForFormat, normalizeAiTranslationFormat } from './ai-format';
 import { normalizeSelectionBatchSize } from './selection';
@@ -19,7 +18,6 @@ import { renderGlossaryPreview } from './glossary';
 import { queueAutoSave, openModal, closeModal } from './project';
 import { applyHtlMode } from './htl-mode';
 import { prefillIncrement } from './increment';
-import { getActiveLucaProfile, populateLucaExportSlotSelect, DEFAULT_LUCA_PROFILE } from './luca-engine';
 import { clearFuriganaCache, initFurigana } from './furigana';
 import { Shortcuts } from './shortcuts';
 
@@ -196,60 +194,6 @@ export function initSettingsTabs(): void {
     (window as any).CSTL?.plugins?.openPluginManager?.();
   });
 
-  document.getElementById('settingsLucaProfileSelect')?.addEventListener('change', (e) => {
-    const profileId = (e.target as HTMLSelectElement).value;
-    populateLucaExportSlotSelect(profileId);
-    const active = getActiveLucaProfile();
-    const wrapMc = document.getElementById('settingsLucaMcWrap');
-    if (wrapMc) wrapMc.style.display = active.nameAtFormat ? 'block' : 'none';
-  });
-}
-
-export function populateLucaSettingsUI(): void {
-  const wrap = document.getElementById('settingsLucaWrap');
-  if (!wrap) return;
-  const showLuca = state.projectType !== 'epub';
-  wrap.style.display = showLuca ? '' : 'none';
-  if (!showLuca) return;
-  const selProfile = document.getElementById('settingsLucaProfileSelect') as HTMLSelectElement | null;
-  if (selProfile) {
-    selProfile.value = state.lucaProfile || DEFAULT_LUCA_PROFILE;
-    selProfile.disabled = state.lines.length > 0;
-  }
-  const active = getActiveLucaProfile();
-  const wrapMc = document.getElementById('settingsLucaMcWrap');
-  if (wrapMc) wrapMc.style.display = active.nameAtFormat ? 'block' : 'none';
-  const inputMc = document.getElementById('settingsLucaMcDisplayNameInput') as HTMLInputElement | null;
-  if (inputMc) {
-    inputMc.value = state.lucaMcDisplayName || '';
-  }
-  const wrapLang = document.getElementById('settingsLucaExportLangWrap');
-  if (wrapLang) wrapLang.style.display = 'flex';
-  const selLang = document.getElementById('settingsLucaExportLangSelect') as HTMLSelectElement | null;
-  if (selLang) {
-    const profileId = selProfile?.value || state.lucaProfile || DEFAULT_LUCA_PROFILE;
-    populateLucaExportSlotSelect(profileId);
-    const saved = state.lucaExportLang || 'en';
-    const options = active.exportSlotOptions || [];
-    selLang.value = options.some((o: any) => o.value === saved) ? saved : selLang.value;
-  }
-}
-
-export function saveLucaSettingsFromUI(): void {
-  const wrap = document.getElementById('settingsLucaWrap');
-  if (!wrap || wrap.style.display === 'none') return;
-  const selLang = document.getElementById('settingsLucaExportLangSelect') as HTMLSelectElement | null;
-  if (selLang) {
-    state.lucaExportLang = selLang.value || state.lucaExportLang || 'en';
-  }
-  const inputMc = document.getElementById('settingsLucaMcDisplayNameInput') as HTMLInputElement | null;
-  if (inputMc) {
-    state.lucaMcDisplayName = inputMc.value.trim() || DEFAULT_LUCA_MC_DISPLAY_NAME;
-  }
-  const selProfile = document.getElementById('settingsLucaProfileSelect') as HTMLSelectElement | null;
-  if (selProfile && state.lines.length === 0) {
-    state.lucaProfile = selProfile.value || DEFAULT_LUCA_PROFILE;
-  }
 }
 
 export function onOpenSettings(tabName: SettingsTabName = 'general'): void {
@@ -325,8 +269,6 @@ export function onOpenSettings(tabName: SettingsTabName = 'general'): void {
   if (ui.settingsEpubTagsInput) (ui.settingsEpubTagsInput as HTMLInputElement).value = state.epubTags || 'p';
   const showEpubCheckbox = (document.getElementById('settingsShowEpubImages') || ui.settingsShowEpubImages) as HTMLInputElement | null;
   if (showEpubCheckbox) showEpubCheckbox.checked = state.showEpubImages !== false;
-
-  populateLucaSettingsUI();
 
   switchSettingsTab(tabName);
   openModal(ui.settingsModal as HTMLElement);
@@ -438,8 +380,6 @@ export function onSavePromptSettings(): void {
   if (ui.settingsSelectionBatchSizeInput) (ui.settingsSelectionBatchSizeInput as HTMLInputElement).value = String(selectionBatchSize);
   if (ui.settingsGlossaryBatchSizeInput) (ui.settingsGlossaryBatchSizeInput as HTMLInputElement).value = String(glossaryBatchSize);
   if (ui.settingsAiCheckBatchSizeInput) (ui.settingsAiCheckBatchSizeInput as HTMLInputElement).value = String(aiCheckBatchSize);
-
-  saveLucaSettingsFromUI();
 
   if (ui.settingsPromptInput) state.aiInstructionHeader = (ui.settingsPromptInput as HTMLTextAreaElement).value.trim();
   if (ui.settingsGlossaryPromptInput) state.glossaryPrompt = (ui.settingsGlossaryPromptInput as HTMLTextAreaElement).value.trim();

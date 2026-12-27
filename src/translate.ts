@@ -31,10 +31,6 @@ function snapshotLine(l: any): any {
     _glossary_extracted: l._glossary_extracted,
     _ai_checked: l._ai_checked,
     _ai_confirmed: l._ai_confirmed,
-    luca_command: l.luca_command,
-    luca_pre: l.luca_pre,
-    luca_post: l.luca_post,
-    luca_text_prefix: l.luca_text_prefix,
     epub_selector: l.epub_selector,
     epub_id: l.epub_id,
     custom_raw: l.custom_raw,
@@ -43,7 +39,7 @@ function snapshotLine(l: any): any {
 }
 
 function restoreLineSnapshot(l: any, saved: any): void {
-  for (const key of ['file', 'name', 'message', 'trans_name', 'trans_message', 'is_translated', 'bookmarked', '_hidden', '_glossary_extracted', '_ai_checked', '_ai_confirmed', 'luca_command', 'luca_pre', 'luca_post', 'luca_text_prefix', 'epub_selector', 'epub_id', 'custom_raw', 'custom_index']) {
+  for (const key of ['file', 'name', 'message', 'trans_name', 'trans_message', 'is_translated', 'bookmarked', '_hidden', '_glossary_extracted', '_ai_checked', '_ai_confirmed', 'epub_selector', 'epub_id', 'custom_raw', 'custom_index']) {
     if (Object.prototype.hasOwnProperty.call(saved, key)) l[key] = saved[key];
   }
 }
@@ -321,7 +317,7 @@ function onApplyTranslationInternal(options: ApplyTranslationOptions = {}): void
     if (tN) {
       it.name = applyReplaceRules(it.name!, state.postReplaceRules, 'name');
     }
-    // Replace <br> back to literal \n (for Luca format) and apply postReplaceRules
+    // Replace <br> back to literal \n and apply postReplaceRules
     it.msg = applyReplaceRules(it.msg.replace(/<br>/gi, '\\n'), state.postReplaceRules, 'msg');
 
     if (!oN && tN) {

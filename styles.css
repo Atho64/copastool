@@ -621,12 +621,6 @@ input.dashboard-search-input,
   box-shadow: 0 2px 8px rgba(56, 189, 248, 0.25);
 }
 
-.badge-luca {
-  background: linear-gradient(135deg, #059669, #34d399);
-  color: #ffffff;
-  box-shadow: 0 2px 8px rgba(52, 211, 153, 0.25);
-}
-
 .badge-custom {
   background: linear-gradient(135deg, #b45309, #f59e0b);
   color: #ffffff;
@@ -807,7 +801,6 @@ input.dashboard-search-input,
   box-shadow: 0 2px 8px -2px rgba(14, 165, 233, 0.45);
 }
 .badge-json { background: linear-gradient(135deg, var(--success), #3a9a7d); }
-.badge-luca { background: linear-gradient(135deg, #3b82f6, #6366f1); }
 .badge-custom { background: linear-gradient(135deg, #b45309, #f59e0b); }
 
 .btn {
@@ -3109,16 +3102,8 @@ body {
 
 .text-danger { color: var(--danger) !important; }
 
-.text-luca {
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-}
-
-.luca-ref-label { font-size: 11px; font-weight: 500; color: var(--muted); }
-.luca-ref { background: rgba(0, 0, 0, 0.25) !important; color: var(--muted); border-color: transparent; border-radius: var(--radius-xs); padding: 6px 10px; font-size: 12px; }
+.ref-lang-label { font-size: 11px; font-weight: 500; color: var(--muted); }
+.ref-lang { background: rgba(0, 0, 0, 0.25) !important; color: var(--muted); border-color: transparent; border-radius: var(--radius-xs); padding: 6px 10px; font-size: 12px; }
 
 
 .dropdown-toggle { cursor: pointer; }
@@ -4709,25 +4694,6 @@ body.htl-mode .panel-left { flex: 1 !important; height: 100% !important; min-hei
   color: var(--primary, #c84e18);
 }
 
-
-.plugin-filters {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.plugin-filters .btn {
-  font-size: 11.5px;
-  padding: 3px 10px;
-  border-radius: var(--radius, 6px);
-}
-
-.plugin-filters .btn.is-active {
-  background: var(--surface-3, rgba(255, 255, 255, 0.12));
-  border-color: var(--primary, #c84e18);
-  color: var(--text, #f5f5f5);
-  font-weight: 600;
-}
 
 .plugin-list {
   display: flex;

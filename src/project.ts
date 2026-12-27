@@ -8,12 +8,10 @@ import {
   DEFAULT_AGENT_PROMPT, DEFAULT_SUMMARY_PROMPT, DEFAULT_SUMMARY_PROMPT_EN,
   DEFAULT_PROMPT_HEADER_AERA_SIMPLE, DEFAULT_SUMMARY_PROMPT_AERA_SIMPLE,
   getDefaultAiCheckSummaryPrompt,
-  DEFAULT_LUCA_MC_DISPLAY_NAME,
   DEFAULT_AI_TRANSLATION_FORMAT,
   DEFAULT_SELECTION_BATCH_SIZE, DEFAULT_GLOSSARY_BATCH_SIZE, DEFAULT_AI_CHECK_BATCH_SIZE,
   LEGACY_PROMPT_MIGRATIONS,
 } from './constants';
-import { DEFAULT_LUCA_PROFILE, clearLucaFileLineBytesCache, parseLucaTxt } from './luca-engine';
 import type { Line } from './types';
 import { normalizeAiTranslationFormat, getDefaultPromptHeaderForFormat, getStandardPromptHeaderForFormat } from './ai-format';
 import { readEpubSourceForBackup, writeEpubSourceFromBackup, cloneExistingEpubSource, bytesToBase64, base64ToBytes, decodeArrayBuffer } from './binary-utils';
@@ -53,61 +51,6 @@ export function getProjectSidecarId(id: string, suffix: string): string {
   if (id.endsWith(PROJECT_EXT)) return id.slice(0, -PROJECT_EXT.length) + suffix;
   if (id.endsWith(LEGACY_PROJECT_EXT)) return id.slice(0, -LEGACY_PROJECT_EXT.length) + suffix;
   return id + suffix;
-}
-
-// Backfill raw fields for saves written before luca_raw_index existed.
-function recoverLucaRawFields(): void {
-  if (state.projectType !== 'luca') return;
-  const needsRecovery = state.lines.some(l => l.luca_command && l.luca_raw_index == null);
-  if (!needsRecovery) return;
-
-  const existingByFile = new Map<string, Line[]>();
-  for (const l of state.lines) {
-    if (!existingByFile.has(l.file)) existingByFile.set(l.file, []);
-    existingByFile.get(l.file)!.push(l);
-  }
-
-  let recovered = 0;
-  for (const [fileName, fileLines] of existingByFile.entries()) {
-    const rawLinesArr = state.lucaRawFiles[fileName];
-    if (!rawLinesArr || !rawLinesArr.length) continue;
-
-    const freshLines = parseLucaTxt(rawLinesArr.join('\n'), fileName, 0, state.lucaProfile || DEFAULT_LUCA_PROFILE);
-    if (!freshLines.length) continue;
-
-    // Match MESSAGE/MESSAGE_WAIT positionally (nth in file = nth in fresh parse)
-    const existingMsg = fileLines.filter(l => l.luca_command === 'MESSAGE' || l.luca_command === 'MESSAGE_WAIT');
-    const freshMsg    = freshLines.filter(l => l.luca_command === 'MESSAGE' || l.luca_command === 'MESSAGE_WAIT');
-    for (let i = 0; i < existingMsg.length && i < freshMsg.length; i++) {
-      const ex = existingMsg[i], fr = freshMsg[i];
-      if (ex.luca_raw_index != null) continue;
-      ex.luca_raw_index   = fr.luca_raw_index;
-      ex.luca_raw         = fr.luca_raw;
-      ex.luca_profile     = fr.luca_profile;
-      ex.luca_heavy_quotes = fr.luca_heavy_quotes;
-      ex.luca_text_prefix = fr.luca_text_prefix;
-      ex.luca_prefix_b64  = fr.luca_prefix_b64;
-      ex.luca_pre         = fr.luca_pre;
-      recovered++;
-    }
-
-    const existingSelect = fileLines.filter(l => l.luca_command === 'SELECT');
-    const freshSelect    = freshLines.filter(l => l.luca_command === 'SELECT');
-    for (let i = 0; i < existingSelect.length && i < freshSelect.length; i++) {
-      const ex = existingSelect[i], fr = freshSelect[i];
-      if (ex.luca_raw_index != null) continue;
-      ex.luca_raw_index = fr.luca_raw_index;
-      ex.luca_raw       = fr.luca_raw;
-      ex.luca_profile   = fr.luca_profile;
-      ex.luca_pre       = fr.luca_pre;
-      recovered++;
-    }
-  }
-
-  if (recovered > 0) {
-    console.log(`[CSTL] Migrated luca raw fields for ${recovered} lines, queuing save.`);
-    queueAutoSave();
-  }
 }
 
 // Defer calls into the eagerly loaded render module until initialization ends.
@@ -848,9 +791,6 @@ export function renderDashboardProjects(): void {
     if (p.projectType === 'epub') {
       badgeClass = 'badge-epub';
       badgeText = 'EPUB';
-    } else if (p.projectType === 'luca') {
-      badgeClass = 'badge-luca';
-      badgeText = 'TXT LUCA';
     } else if (p.projectType === 'custom') {
       const parser = (window as any).CSTL?.plugins?.getMeta(p.customParserId);
       badgeClass = 'badge-custom';
@@ -985,10 +925,8 @@ export function buildProjectScaffold(
   return {
     version: APP_VERSION, projectName, projectType,
     translationMode: d.translationMode || 'ai',
-    jsonRefLang: '', epubTags: d.epubTags || 'p', epubSourceId: null, lucaExportLang: 'en',
-    luca_profile: DEFAULT_LUCA_PROFILE, luca_mc_display_name: DEFAULT_LUCA_MC_DISPLAY_NAME,
+    jsonRefLang: '', epubTags: d.epubTags || 'p', epubSourceId: null,
     custom_parser_id: null,
-    lucaRawFiles: {}, lucaRawBuffers: {},
     source_lang: d.sourceLang || 'Japanese',
     target_lang: d.targetLang || 'Indonesian',
     regex_filter: d.regexFilter || '',
@@ -1132,10 +1070,6 @@ export async function deleteProject(id: string, data: any): Promise<void> {
       try { await root.removeEntry(data.epubSourceId); } catch (_) {}
     }
     try {
-      const lucaId = getProjectSidecarId(id, '_luca.json');
-      await root.removeEntry(lucaId);
-    } catch (_) {}
-    try {
       const customId = getProjectSidecarId(id, '_custom_src.json');
       await root.removeEntry(customId);
     } catch (_) {}
@@ -1220,27 +1154,11 @@ export async function renameDashboardProject(id: string, oldName: string, data: 
 }
 
 /**
- * Build the full backup payload for one project: Luca sidecar and original EPUB
- * merged into one portable object. Returns null when the Luca sidecar is corrupt,
- * which means the caller must abort that project's backup.
+ * Build the full backup payload for one project: parser-plugin original sources
+ * and the original EPUB merged into one portable object.
  */
-export async function prepareProjectBackupData(data: any, id: string): Promise<Record<string, any> | null> {
+export async function prepareProjectBackupData(data: any, id: string): Promise<Record<string, any>> {
   const backupData = JSON.parse(JSON.stringify(data));
-  if (backupData.projectType === 'luca') {
-    const lucaData = await loadLucaDataFromOpfs(id);
-    if (!lucaData) {
-      const sidecarExists = await (async () => {
-        try { const root = await getOpfsRoot(); await root.getFileHandle(getProjectSidecarId(id, '_luca.json')); return true; } catch { return false; }
-      })();
-      if (sidecarExists) {
-        alert('Backup Luca dibatalkan: sidecar corrupt dan tidak dapat dibaca.');
-        return null;
-      }
-    } else {
-      backupData.lucaRawFiles = lucaData.lucaRawFiles || {};
-      backupData.lucaRawBuffers = lucaData.lucaRawBuffers || {};
-    }
-  }
   if (backupData.projectType === 'epub' && backupData.epubSourceId) {
     try {
       backupData.epub_source = await readEpubSourceForBackup(backupData.epubSourceId);
@@ -1248,8 +1166,8 @@ export async function prepareProjectBackupData(data: any, id: string): Promise<R
       alert(`Backup dibuat tanpa file EPUB asli.\n\n${err.message}`);
     }
   }
-  // Plugin-parser original source sidecar: missing sidecar only means empty
-  // original sources, so unlike Luca this never aborts the backup.
+  // Plugin-parser original source sidecar: a missing sidecar only means empty
+  // original sources.
   if (backupData.projectType === 'custom') {
     const customData = await loadCustomSourcesFromOpfs(id);
     if (customData) {
@@ -1326,9 +1244,6 @@ function buildProjectPersistenceData(): Record<string, any> {
     translationMode: state.translationMode || 'ai', jsonRefLang: state.jsonRefLang || '',
     epubTags: state.epubTags, epubSourceId: state.epubSourceId,
     epub_images: state.epubImages,
-    lucaExportLang: state.lucaExportLang,
-    luca_profile: state.lucaProfile || DEFAULT_LUCA_PROFILE,
-    luca_mc_display_name: state.lucaMcDisplayName || DEFAULT_LUCA_MC_DISPLAY_NAME,
     custom_parser_id: state.customParserId,
     regex_filter: state.regexFilter, regex_filter_case: state.regexFilterCase, pre_replace_rules: state.preReplaceRules,
     post_replace_rules: state.postReplaceRules,
@@ -1377,8 +1292,6 @@ function buildProjectPersistenceData(): Record<string, any> {
     show_epub_images: state.showEpubImages === true,
     increment_enabled: state.incrementEnabled === true,
     proofread_settings: getProofreadSettings(),
-    gameEngineCacheDir: state.gameEngineCacheDir || '',
-    gameEngineGameDir: state.gameEngineGameDir || '',
   };
 }
 
@@ -1414,9 +1327,6 @@ export async function backupAllProjectsAsZip(): Promise<void> {
       flashHint(`Membackup proyek ${index + 1}/${projects.length}: ${p.name}`, true);
       const data = await fetchProjectData(p.id);
       const backupData = await prepareProjectBackupData(data, p.id);
-      if (!backupData) {
-        throw new Error(`Data mentah Luca untuk proyek "${p.name}" tidak dapat dibaca: sidecar corrupt, backup semua dibatalkan.`);
-      }
       const safeName = String(p.name || p.id).replace(/[^a-z0-9._-]/gi, '_').toLowerCase();
       const baseEntryName = `${safeName}_backup${PROJECT_EXT}`;
       let entryName = baseEntryName;
@@ -1554,39 +1464,8 @@ export async function saveProjectToOpfs(id: string, dataObj: any): Promise<void>
     throw err;
   }
 }
-export async function saveLucaDataToOpfs(id: string, lucaData: any): Promise<void> {
-  const serialized = await stringifyAsync(lucaData);
-  const root = await getOpfsRoot();
-  const lucaId = getProjectSidecarId(id, '_luca.json');
-  const fileHandle = await root.getFileHandle(lucaId, { create: true });
-  const writable = await fileHandle.createWritable();
-  try {
-    await writable.write(serialized);
-    await writable.close();
-  } catch (err: any) {
-    try { await writable.abort(); } catch (_) {}
-    if (err?.name === 'QuotaExceededError') {
-      alert('Penyimpanan browser penuh. Lakukan backup/ekspor proyek lalu bersihkan file yang tidak diperlukan.');
-    }
-    throw err;
-  }
-}
-
-export async function loadLucaDataFromOpfs(id: string): Promise<any> {
-  try {
-    const root = await getOpfsRoot();
-    const lucaId = getProjectSidecarId(id, '_luca.json');
-    const fileHandle = await root.getFileHandle(lucaId);
-    const file = await fileHandle.getFile();
-    const text = await file.text();
-    return JSON.parse(text);
-  } catch (_) {
-    return null;
-  }
-}
-
 /**
- * Sidecar sumber custom (pola sidecar Luca, biar file proyek utama tetap ramping), dua format:
+ * Sidecar sumber custom (biar file proyek utama tetap ramping), dua format:
  * - LAMA: satu JSON `_custom_src.json` {customRawFiles: {nama: teks}, customRawBuffers: {nama: base64}}.
  * - BARU (v2): direktori `_custom_src/` berisi satu file biner mentah per entri +
  *   `_custom_src_index.json` ringan. Tanpa base64 dan tanpa string raksasa, jadi aman
@@ -1736,14 +1615,6 @@ let activeAutoSavePromise: Promise<void> | null = null;
 let projectRevision = 0;
 let isClosingProject = false;
 let projectLoadGeneration = 0;
-let activeLucaDataProjectId: string | null = null;
-let activeLucaDataLoad: Promise<void> = Promise.resolve();
-
-export function waitForLucaDataLoad(projectId: string | null = state.currentProjectId): Promise<void> {
-  if (!projectId || projectId !== activeLucaDataProjectId) return Promise.resolve();
-  return activeLucaDataLoad;
-}
-
 let activeCustomDataProjectId: string | null = null;
 let activeCustomDataLoad: Promise<void> = Promise.resolve();
 /** Sumber lazy (format sidecar v2): daftar file + pembaca per-file dari OPFS. */
@@ -1848,14 +1719,6 @@ export async function openProject(id: string, data: any): Promise<void> {
   state.jsonRefLang = data.jsonRefLang || '';
   state.epubTags = data.epubTags || 'p';
   state.epubSourceId = data.epubSourceId || null;
-  state.lucaExportLang = data.lucaExportLang || 'en';
-  state.lucaProfile = data.luca_profile || DEFAULT_LUCA_PROFILE;
-  state.lucaMcDisplayName = data.luca_mc_display_name || DEFAULT_LUCA_MC_DISPLAY_NAME;
-  // Load Luca sidecar before rendering or recovering legacy raw fields. The
-  // generation guard prevents a slower previous project from touching state.
-  state.lucaRawFiles = {};
-  state.lucaRawBuffers = {};
-  clearLucaFileLineBytesCache();
   // Parser-plugin sidecar, same guard. LAZY v2: proyek besar tidak memuat semua file
   // asli ke memori; state menyimpan lazy source dan ekspor membaca per-file.
   state.customParserId = data.custom_parser_id || null;
@@ -1879,36 +1742,6 @@ export async function openProject(id: string, data: any): Promise<void> {
   })() : Promise.resolve();
   activeCustomDataProjectId = id;
   activeCustomDataLoad = customDataLoad;
-
-  const isLuca = data.projectType === 'luca' || (Array.isArray(data.imported_files) && data.imported_files.some((f: any) => typeof f === 'string' && f.endsWith('.txt')));
-  const lucaDataLoad = isLuca ? (async () => {
-    const lucaData = await loadLucaDataFromOpfs(id);
-    if (!isCurrentLoad()) return;
-    if (lucaData) {
-      state.lucaRawFiles = lucaData.lucaRawFiles || {};
-      state.lucaRawBuffers = lucaData.lucaRawBuffers || {};
-      return;
-    }
-
-    const hasEmbeddedLucaData = (data.lucaRawFiles && Object.keys(data.lucaRawFiles).length > 0)
-      || (data.lucaRawBuffers && Object.keys(data.lucaRawBuffers).length > 0);
-    if (!hasEmbeddedLucaData) return;
-
-    // Migrate old format: move the raw data to its own sidecar file.
-    state.lucaRawFiles = data.lucaRawFiles || {};
-    state.lucaRawBuffers = data.lucaRawBuffers || {};
-    try {
-      await saveLucaDataToOpfs(id, { lucaRawFiles: state.lucaRawFiles, lucaRawBuffers: state.lucaRawBuffers });
-      if (isCurrentLoad()) queueAutoSave();
-    } catch (err) {
-      console.error('Failed to migrate Luca project data', err);
-      if (isCurrentLoad()) flashHint('Gagal memigrasikan data mentah Luca ke storage.');
-    }
-  })() : Promise.resolve();
-  activeLucaDataProjectId = id;
-  activeLucaDataLoad = lucaDataLoad;
-  state.gameEngineCacheDir = data.gameEngineCacheDir || '';
-  state.gameEngineGameDir = data.gameEngineGameDir || '';
   state.regexFilter = data.regex_filter || '';
   state.regexFilterCase = !!data.regex_filter_case;
   state.preReplaceRules = data.pre_replace_rules || '';
@@ -2024,15 +1857,8 @@ export async function openProject(id: string, data: any): Promise<void> {
   if (ui.aiCheckResults) (ui.aiCheckResults as HTMLElement).textContent = '';
 
   // Raw sidecars are only needed for export and backup, and both await
-  // waitForLucaDataLoad() / waitForCustomSourcesLoad() first, so do not block the workspace.
-  void Promise.all([lucaDataLoad, customDataLoad])
-    .then(() => {
-      if (!isCurrentLoad()) return;
-      // Legacy recovery needs the loaded raw sidecar and every other project
-      // setting ready before it queues a save.
-      recoverLucaRawFields();
-    })
-    .catch(err => console.error('[CSTL] Sidecar load failed:', err));
+  // waitForCustomSourcesLoad() first, so do not block the workspace.
+  void customDataLoad.catch(err => console.error('[CSTL] Sidecar load failed:', err));
 
   if (!isCurrentLoad()) {
     // A newer open superseded this one, so release the lock it will never use.
@@ -2190,13 +2016,11 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
         }
       }
     }
-    // Keep every field autosave supports; large Luca/EPUB payloads stay in sidecars.
+    // Keep every field autosave supports; large EPUB/parser payloads stay in sidecars.
     const safeData: Record<string, any> = typeof structuredClone === 'function'
       ? structuredClone(p)
       : JSON.parse(JSON.stringify(p));
     delete safeData.epub_source;
-    delete safeData.lucaRawFiles;
-    delete safeData.lucaRawBuffers;
     delete safeData.customRawFiles;
     delete safeData.customRawBuffers;
     Object.assign(safeData, {
@@ -2204,9 +2028,6 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
       source_lang: p.source_lang || 'Japanese', target_lang: p.target_lang || 'Indonesian',
       translationMode: p.translationMode || 'ai', jsonRefLang: p.jsonRefLang || '',
       epubTags: p.epubTags || 'p', epubSourceId: restoredEpubSourceId,
-      lucaExportLang: p.lucaExportLang || 'en',
-      luca_profile: p.luca_profile || DEFAULT_LUCA_PROFILE,
-      luca_mc_display_name: p.luca_mc_display_name || DEFAULT_LUCA_MC_DISPLAY_NAME,
       custom_parser_id: p.custom_parser_id || null,
       updatedAt: Date.now(), regex_filter: p.regex_filter || '',
       pre_replace_rules: p.pre_replace_rules || '', post_replace_rules: p.post_replace_rules || '',
@@ -2250,10 +2071,6 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
       proofread_settings: p.proofread_settings || {},
     });
     await saveProjectToOpfs(id, safeData);
-    if ((p.lucaRawFiles && Object.keys(p.lucaRawFiles).length > 0)
-      || (p.lucaRawBuffers && Object.keys(p.lucaRawBuffers).length > 0)) {
-      await saveLucaDataToOpfs(id, { lucaRawFiles: p.lucaRawFiles || {}, lucaRawBuffers: p.lucaRawBuffers || {} });
-    }
     if ((p.customRawFiles && Object.keys(p.customRawFiles).length > 0)
       || (p.customRawBuffers && Object.keys(p.customRawBuffers).length > 0)) {
       await saveCustomSourcesToOpfs(id, { customRawFiles: p.customRawFiles || {}, customRawBuffers: p.customRawBuffers || {} });
@@ -2270,7 +2087,6 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
       const root = await getOpfsRoot();
       if (restoreProjectId) {
         try { await root.removeEntry(restoreProjectId); } catch (_) {}
-        try { await root.removeEntry(getProjectSidecarId(restoreProjectId, '_luca.json')); } catch (_) {}
         try { await root.removeEntry(getProjectSidecarId(restoreProjectId, '_custom_src.json')); } catch (_) {}
       }
       if (createdEpubSourceId) {

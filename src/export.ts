@@ -1,19 +1,13 @@
-// @module export.ts: project export for JSON, EPUB, and LucaTxt formats.
+// @module export.ts: project export for JSON, EPUB, and parser-plugin formats.
 
 import { state, ui } from './state';
 import { isTranslated, isIlustrasiLine } from './state';
 import { unescapeStoredNewlines } from './string-utils';
-import {
-  buildLucaExportText, applyLucaMessageExport, applyLucaSelectExport,
-  getLucaFileLineBytes, patchMessageQuotedArgBytes, normalizeTomoyoMessageLineBytes,
-  splitLucaArgs, getActiveLucaProfile,
-  countTomoyoBadEmbeddedPrefixes, buildTomoyoQuotedArgBytes, normalizeTomoyoMessageLinesInArray,
-} from './luca-engine';
 import { buildSafeFileNameGlossary as buildSafeFileName } from './glossary';
 import { joinLinesToBuffer, latin1BytesToString } from './binary-utils';
-import { WINDOWS_FILE_ORDER_COLLATOR, APP_VERSION } from './constants';
+import { WINDOWS_FILE_ORDER_COLLATOR } from './constants';
 import { flashHint } from './render';
-import { waitForLucaDataLoad, waitForCustomSourcesLoad, readCustomSourceFile, customLazySourceHas } from './project';
+import { waitForCustomSourcesLoad, readCustomSourceFile, customLazySourceHas } from './project';
 import { getActiveEpubZip } from './epub-images';
 import { stringifyExportLinesAsync } from './storage-worker';
 import { saveOrDownloadBlob } from './download-helper';
@@ -200,155 +194,6 @@ export async function onExport(): Promise<void> {
       flashHint('EPUB berhasil diekspor');
     } catch (err: any) {
       alert('Gagal mengekspor EPUB: ' + err.message);
-    } finally {
-      document.body.style.cursor = 'default';
-    }
-  } else if (state.projectType === 'luca') {
-    try {
-      await waitForLucaDataLoad(exportProjectId);
-      if (state.currentProjectId !== exportProjectId) return;
-      flashHint('Mengekspor TXT Luca...', true);
-      document.body.style.cursor = 'wait';
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-
-      const profile = getActiveLucaProfile();
-      const exportLang = state.lucaExportLang || 'en';
-      if (profile.id === 'tomoyo-switch') {
-        const missingBuffers = state.importedFiles.filter((f) => !state.lucaRawBuffers[f]);
-        if (missingBuffers.length > 0) {
-          alert(
-            'Tomoyo export butuh impor ulang folder decompile lucksystem (SCRIPT.PAK\\*.txt) ' +
-            'agar CSTL menyimpan raw buffer per file.\n\n' +
-            `CSTL ${APP_VERSION} | raw buffer hilang: ${missingBuffers.length} file`
-          );
-          return;
-        }
-        const exportSlot = profile.messageExportSlot(exportLang);
-        const badEmbeddedPrefix = countTomoyoBadEmbeddedPrefixes(exportSlot);
-        if (badEmbeddedPrefix > 0) {
-          const messageCount = state.lines.filter((l) => l.luca_command === 'MESSAGE' || l.luca_command === 'MESSAGE_WAIT').length;
-          alert(
-            'Tomoyo txt masih berisi byte prefix (c1 ff / U+FFFD) di dalam tanda kutip. ' +
-            'Itu format decompile lucksystem lama, bukan decompiled_clean yang sudah diperbaiki.\n\n' +
-            `CSTL ${APP_VERSION} | baris bermasalah: ${badEmbeddedPrefix}/${messageCount}\n` +
-            'Jalankan ulang script decompile dengan lucksystem terbaru, atau strip_tomoyo_prefix.py.'
-          );
-          return;
-        }
-      }
-      const g = new Map<string, Line[]>();
-      for (const l of state.lines) {
-        if (!g.has(l.file)) g.set(l.file, []);
-        g.get(l.file)!.push(l);
-      }
-      const useBinaryTomoyo = profile.id === 'tomoyo-switch';
-      const entries = Array.from(g.entries());
-      const res: any[] = [];
-      for (let fileIdx = 0; fileIdx < entries.length; fileIdx++) {
-        if (!exportStillActive()) return;
-        const [fileName, lns] = entries[fileIdx];
-        const rawLines = state.lucaRawFiles[fileName] ? [...state.lucaRawFiles[fileName]] : [];
-        const outLines = rawLines.length > 0 ? [...rawLines] : [];
-        const hasRawLines = outLines.length > 0;
-        const cachedLineBytes = useBinaryTomoyo ? getLucaFileLineBytes(fileName) : null;
-        const rawLineBytes = cachedLineBytes ? cachedLineBytes.map(line => new Uint8Array(line.buffer as ArrayBuffer)) : null;
-        const outLineBytes = rawLineBytes ? rawLineBytes.map(line => new Uint8Array(line.buffer as ArrayBuffer)) as any[] : null;
-        const handledSelectRows = new Set<string | number>();
-
-        for (const l of lns) {
-          if (!l.luca_raw) continue;
-          const sourceRawLine = (hasRawLines && l.luca_raw_index != null && rawLines[l.luca_raw_index])
-            ? rawLines[l.luca_raw_index]
-            : l.luca_raw;
-          const parenStart = sourceRawLine.indexOf('(');
-          const parenEnd = sourceRawLine.lastIndexOf(')');
-          if (parenStart === -1 || parenEnd === -1) continue;
-          const args = splitLucaArgs(sourceRawLine.slice(parenStart + 1, parenEnd));
-
-          if (l.luca_command === 'SELECT') {
-            const selectKey = l.luca_raw_index != null ? l.luca_raw_index : l.luca_raw;
-            if (handledSelectRows.has(selectKey)) continue;
-            handledSelectRows.add(selectKey);
-            const patched = applyLucaSelectExport(
-              profile,
-              args,
-              lns.filter(row => row.luca_command === 'SELECT' && row.luca_raw_index === l.luca_raw_index)
-                .sort((a, b) => (a.luca_choice_index || 0) - (b.luca_choice_index || 0)),
-              exportLang
-            );
-            if (!patched) continue;
-            const newRaw = l.luca_raw.slice(0, parenStart + 1) + patched.join(', ') + l.luca_raw.slice(parenEnd);
-            if (hasRawLines && l.luca_raw_index != null && l.luca_raw_index < outLines.length) {
-              outLines[l.luca_raw_index] = newRaw;
-            }
-            continue;
-          }
-
-          if (!isTranslated(l)) continue;
-
-          if (useBinaryTomoyo && outLineBytes && l.luca_command === 'MESSAGE' && l.luca_raw_index != null && l.luca_raw_index < outLineBytes.length) {
-            const slot = profile.messageExportSlot(exportLang);
-            outLineBytes[l.luca_raw_index] = patchMessageQuotedArgBytes(
-              outLineBytes[l.luca_raw_index] as unknown as Uint8Array<ArrayBuffer>,
-              slot,
-              buildTomoyoQuotedArgBytes(l)
-            ) as unknown as Uint8Array<ArrayBufferLike>;
-            continue;
-          }
-
-          const patched = applyLucaMessageExport(profile, args, l, exportLang, sourceRawLine);
-          if (!patched) continue;
-          const newRaw = sourceRawLine.slice(0, parenStart + 1) + patched.join(', ') + sourceRawLine.slice(parenEnd);
-          if (hasRawLines && l.luca_raw_index != null && l.luca_raw_index < outLines.length) {
-            outLines[l.luca_raw_index] = newRaw;
-          }
-        }
-
-        const exportSlot = profile.messageExportSlot(exportLang);
-        if (useBinaryTomoyo) normalizeTomoyoMessageLinesInArray(outLines, exportSlot);
-
-        if (useBinaryTomoyo && outLineBytes) {
-          for (let i = 0; i < outLineBytes.length; i++) {
-            if (/\bMESSAGE(?:_WAIT)?\s*\(/i.test(latin1BytesToString(outLineBytes[i]))) {
-              outLineBytes[i] = normalizeTomoyoMessageLineBytes(outLineBytes[i] as unknown as Uint8Array<ArrayBuffer>, exportSlot) as unknown as Uint8Array<ArrayBufferLike>;
-            }
-          }
-          for (let i = 0; i < outLines.length; i++) {
-            if (outLines[i] !== rawLines[i]) {
-              outLineBytes[i] = new TextEncoder().encode(outLines[i]);
-            }
-          }
-          res.push({
-            fn: fileName,
-            content: joinLinesToBuffer(outLineBytes),
-            binary: true,
-          });
-        } else {
-          res.push({
-            fn: fileName,
-            content: outLines.join('\n'),
-            binary: false,
-          });
-        }
-        if (fileIdx % 2 === 1) await new Promise((r) => setTimeout(r, 0));
-      }
-      if (!exportStillActive()) return;
-      if ((window as any).JSZip && res.length > 1) {
-        const zip = new (window as any).JSZip();
-        res.forEach(f => zip.file(`SCRIPT.PAK/${f.fn}`, f.content));
-        const b = await zip.generateAsync({ type: 'blob' });
-        if (!exportStillActive()) return;
-        const safeName = state.projectName.replace(/[<>:"\/\\|?*]/g, '_').trim() || 'export';
-        await saveOrDownloadBlob(b, `${safeName}_luca_export.zip`);
-        flashHint('ZIP Luca berhasil diekspor');
-      } else {
-        for (const f of res) {
-          if (!exportStillActive()) return;
-          const b = new Blob([f.content], { type: f.binary ? 'application/octet-stream' : 'text/plain;charset=utf-8' });
-          await saveOrDownloadBlob(b, f.fn);
-        }
-        flashHint('TXT Luca berhasil diekspor');
-      }
     } finally {
       document.body.style.cursor = 'default';
     }

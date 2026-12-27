@@ -6,12 +6,11 @@ import * as BookmarkModule from './bookmark';
 import { state, ui, getMainScroller, incrementHintToken, getHintToken } from './state';
 import { isTranslated, isIlustrasiLine, EPUB_ILUSTRASI_MARKER } from './state';
 import { APP_VERSION, MAX_UNDO_STEPS } from './constants';
-import { formatLineLabel, getLineDisplayName, getActiveLucaProfile } from './luca-engine';
+import { formatLineLabel, getLineDisplayName } from './line-label';
 import { isSelectableForActiveTab, recordSelectionHistory } from './selection';
 import { openModal, closeModal } from './project';
 import { getTranslationPastePlaceholder } from './ai-format';
 import { getActiveLineEditorLineNum, setActiveLineEditorLineNum } from './state';
-import { isClannadProtagonistToken, parseLucaTxtText, resolveLucaDisplayName } from './luca-engine';
 import { getFileDisplayOrder } from './file-list';
 import { getEpubImageBlobUrl, getEpubImagesForFile, preloadEpubImages, loadEpubImage, openImageLightbox } from './epub-images';
 import { escapeStoredNewlines } from './string-utils';
@@ -400,12 +399,6 @@ export function renderMainRow(rowData: DisplayRow, recycledRow?: HTMLElement): H
 
     const contentWrap = document.createElement('div');
     contentWrap.className = 'text-content';
-    if (line.luca_command === 'SELECT') {
-      const metaDiv = document.createElement('div');
-      metaDiv.className = 'file-meta';
-      metaDiv.textContent = `SELECT choice ${(line.luca_choice_index || 0) + 1}`;
-      contentWrap.appendChild(metaDiv);
-    }
     const origDiv = document.createElement('div');
     origDiv.className = 'original';
     const rawOrig = formatLineLabel(line);
@@ -610,7 +603,6 @@ export function updateStatusBar(): void {
   let modeText = '-';
   if (state.importedFiles.length > 0) {
     if (state.projectType === 'epub') modeText = 'EPUB';
-    else if (state.projectType === 'luca') modeText = `TXT LUCA (${getActiveLucaProfile().shortLabel})`;
     else if (state.projectType === 'custom') {
       const parser = (window as any).CSTL?.plugins?.getMeta(state.customParserId);
       const parserName = parser?.name.trim();
@@ -695,10 +687,6 @@ export function snapshotLine(l: Line) {
     _glossary_extracted: l._glossary_extracted,
     _ai_checked: l._ai_checked,
     _ai_confirmed: l._ai_confirmed,
-    luca_command: l.luca_command,
-    luca_pre: l.luca_pre,
-    luca_post: l.luca_post,
-    luca_text_prefix: l.luca_text_prefix,
     epub_selector: l.epub_selector,
     epub_id: l.epub_id,
     custom_raw: l.custom_raw,
@@ -874,58 +862,16 @@ export function openLineEditor(num: number): void {
   if (!l) return;
   setActiveLineEditorLineNum(num);
   try { (window as any).CSTL?.plugins?.runHooksSync?.('lineOpen', num, l); } catch (_) {}
-  (ui.lineEditorTitle as HTMLElement).textContent = l.luca_command === 'SELECT'
-    ? `Edit Baris ${num} - Select Choice ${(l.luca_choice_index || 0) + 1}`
-    : `Edit Baris ${num}`;
+  (ui.lineEditorTitle as HTMLElement).textContent = `Edit Baris ${num}`;
   const displayName = getLineDisplayName(l);
   (ui.lineOriginalView as HTMLInputElement).value = displayName ? `${displayName}: ${l.message}` : `${l.message}`;
-  const hideMcName = isClannadProtagonistToken(l.name) && getActiveLucaProfile().nameAtFormat;
-  (ui.lineNameWrap as HTMLElement).style.display = l.name && !hideMcName ? 'block' : 'none';
-  (ui.lineNameInput as HTMLInputElement).value = l.name && !hideMcName ? (l.trans_name || '') : '';
-  if (l.name && !hideMcName) (ui.lineNameInput as HTMLInputElement).placeholder = l.name;
+  (ui.lineNameWrap as HTMLElement).style.display = l.name ? 'block' : 'none';
+  (ui.lineNameInput as HTMLInputElement).value = l.name ? (l.trans_name || '') : '';
+  if (l.name) (ui.lineNameInput as HTMLInputElement).placeholder = l.name;
   // Jangan trim di sini: apa yang tampil harus sama dengan yang disimpan,
   // termasuk spasi di akhir kalimat yang sengaja ditulis user.
   (ui.lineMessageInput as HTMLTextAreaElement).value = l.trans_message || '';
   (ui.lineTranslatedCheck as HTMLInputElement).checked = isTranslated(l);
-  // LucaSystem reference languages
-  if (state.projectType === 'luca' && (l.luca_en || l.luca_zh || l.luca_jp)) {
-    const profile = getActiveLucaProfile();
-    if (profile.hasMultiLangRef) {
-      if (l.luca_command === 'SELECT') {
-        (ui.lineRefEnView as HTMLInputElement).value = l.luca_en || '';
-        (ui.lineRefZhView as HTMLInputElement).value = l.luca_zh || '';
-      } else {
-        const { name: enName, text: enText } = parseLucaTxtText(l.luca_en || '');
-        const { name: zhName, text: zhText } = parseLucaTxtText(l.luca_zh || '');
-        (ui.lineRefEnView as HTMLInputElement).value = enName ? `${enName}: ${enText}` : enText;
-        (ui.lineRefZhView as HTMLInputElement).value = zhName ? `${zhName}: ${zhText}` : zhText;
-      }
-      (ui.lucaRefWrap as HTMLElement).style.display = 'block';
-    } else if (l.luca_command === 'SELECT') {
-      const showEnRef = profile.selectSourceSlot === profile.selectJpSlot;
-      if (showEnRef) {
-        (ui.lineRefEnView as HTMLInputElement).value = l.luca_en || '';
-        (ui.lineRefZhView as HTMLInputElement).value = '';
-        (ui.lucaRefWrap as HTMLElement).style.display = (ui.lineRefEnView as HTMLInputElement).value ? 'block' : 'none';
-        if ((ui.lineRefZhView as HTMLInputElement).parentElement) (ui.lineRefZhView as HTMLInputElement).parentElement!.style.display = 'none';
-      } else {
-        (ui.lineRefEnView as HTMLInputElement).value = l.luca_jp || '';
-        (ui.lineRefZhView as HTMLInputElement).value = '';
-        (ui.lucaRefWrap as HTMLElement).style.display = (ui.lineRefEnView as HTMLInputElement).value ? 'block' : 'none';
-        if ((ui.lineRefZhView as HTMLInputElement).parentElement) (ui.lineRefZhView as HTMLInputElement).parentElement!.style.display = 'none';
-      }
-    } else if (profile.storeEnSlot != null && profile.messageSourceSlot === profile.storeJpSlot) {
-      const enRef = parseLucaTxtText(l.luca_en || '');
-      const enName = resolveLucaDisplayName(enRef.name, profile.id);
-      (ui.lineRefEnView as HTMLInputElement).value = enName ? `${enName}: ${enRef.text}` : enRef.text;
-      (ui.lineRefZhView as HTMLInputElement).value = '';
-      (ui.lucaRefWrap as HTMLElement).style.display = (ui.lineRefEnView as HTMLInputElement).value ? 'block' : 'none';
-    } else {
-      (ui.lucaRefWrap as HTMLElement).style.display = 'none';
-    }
-  } else {
-    (ui.lucaRefWrap as HTMLElement).style.display = 'none';
-  }
   // JSON ref languages
   const hasRef1 = l.ref_lang_1 != null;
   const hasRef2 = l.ref_lang_2 != null;
@@ -966,13 +912,12 @@ export function onSaveLineEditor(): void {
   const m = escapeStoredNewlines((ui.lineMessageInput as HTMLTextAreaElement).value, { preserveTrailingSpace: true });
   if ((ui.lineTranslatedCheck as HTMLInputElement).checked && !m && !state.disableEmptyLineValidation && !ilustrasi) return alert('Gagal: Pesan terjemahan kosong.');
   let n: string | null = null;
-  const hideMcName = isClannadProtagonistToken(l.name) && getActiveLucaProfile().nameAtFormat;
-  if (l.name && !hideMcName) n = escapeStoredNewlines((ui.lineNameInput as HTMLInputElement).value);
+  if (l.name) n = escapeStoredNewlines((ui.lineNameInput as HTMLInputElement).value);
   pushUndoSnapshot(true, [l.line_num]);
   const before = { trans_message: l.trans_message, trans_name: l.trans_name, is_translated: l.is_translated };
   l.trans_message = m || ((ui.lineTranslatedCheck as HTMLInputElement).checked && (state.disableEmptyLineValidation || ilustrasi) ? '' : null);
   l.is_translated = !!((ui.lineTranslatedCheck as HTMLInputElement).checked && (m || state.disableEmptyLineValidation || ilustrasi));
-  if (l.name && !hideMcName) l.trans_name = n || null;
+  if (l.name) l.trans_name = n || null;
   try { (window as any).CSTL?.plugins?.runHooksSync?.('lineSave', l.line_num, l, before); } catch (_) {}
   closeModal(ui.lineEditorModal as HTMLElement);
   updateEditedLine(l);

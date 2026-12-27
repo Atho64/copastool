@@ -1112,8 +1112,6 @@ Rules:
 // sourced from the single source of truth: package.json -> "version".
 declare const __APP_VERSION__: string;
 export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'v0.1.6';
-export const DEFAULT_LUCA_MC_DISPLAY_NAME = 'Tomoya';
-export const CLANNAD_PROTAGONIST_TOKENS = new Set(['＊Ｂ', '＊B', '＊Ａ', '＊A', '*B', '*A']);
 export const MAX_UNDO_STEPS = 10;
 export const DEFAULT_SELECTION_BATCH_SIZE = 100;
 export const DEFAULT_GLOSSARY_BATCH_SIZE = 500;

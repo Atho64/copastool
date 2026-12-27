@@ -611,14 +611,10 @@ name = "copas-tool"
 version = "0.1.15"
 dependencies = [
  "base64 0.22.1",
- "emote-psb",
- "flate2",
  "futures-util",
  "regex",
- "rfd 0.15.4",
  "serde",
  "serde_json",
- "sha1",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
@@ -627,7 +623,6 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "url",
- "walkdir",
  "windows-sys 0.59.0",
  "zip",
 ]

@@ -14,21 +14,6 @@ export interface Line {
   _ai_checked?: boolean;
   _ai_confirmed?: boolean;
 
-  luca_command?: string;
-  luca_choice_index?: number;
-  luca_choice_count?: number;
-  luca_pre?: string;
-  luca_post?: string;
-  luca_slot_index?: number;
-  luca_file?: string;
-  luca_line_index?: number;
-  luca_raw_index?: number;
-  luca_prefix_b64?: string;
-  luca_heavy_quotes?: boolean;
-  luca_text_prefix?: string | null;
-  luca_raw?: string;
-  luca_profile?: string;
-
   ref_lang_1?: string | null;
   ref_lang_1_name?: string | null;
   ref_lang_2?: string | null;
@@ -37,10 +22,6 @@ export interface Line {
   epub_selector?: string;
   epub_id?: string;
   epub_img_src?: string;
-
-  luca_jp?: string;
-  luca_en?: string;
-  luca_zh?: string;
 
   /** Original snippet captured at import, handed back to serialize() at export
    *  (patch-style round-trip). */
@@ -114,21 +95,12 @@ export interface AppState {
   epubSourceId: string | null;
   epubImages: EpubImageAsset[];
   showEpubImages: boolean;
-  lucaExportLang: string;
-  lucaProfile: string;
-  lucaMcDisplayName: string;
-  lucaRawFiles: Record<string, string[]>;
-  lucaRawBuffers: Record<string, string>;
   /** Active parser plugin id when projectType === 'custom' */
   customParserId: string | null;
   /** Original decoded text per file for parser-plugin round-trip export */
   customRawFiles: Record<string, string>;
   /** Original file bytes (base64) per file for parser-plugin round-trip export */
   customRawBuffers: Record<string, string>;
-  /** Game engine cache directory for patch export */
-  gameEngineCacheDir?: string;
-  /** Game executable directory */
-  gameEngineGameDir?: string;
   lines: Line[];
   importedFiles: string[];
   fileOrder: string[];
@@ -224,10 +196,6 @@ export interface PartialLineSnapshot {
   _glossary_extracted?: boolean;
   _ai_checked?: boolean;
   _ai_confirmed?: boolean;
-  luca_command?: string;
-  luca_pre?: string;
-  luca_post?: string;
-  luca_text_prefix?: string | null;
   epub_selector?: string;
   epub_id?: string;
 }

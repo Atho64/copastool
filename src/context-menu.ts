@@ -3,7 +3,7 @@
 import * as RenderModule from './render';
 import { state, isTranslated } from './state';
 import { isAndroidPlatform } from './platform';
-import { formatLineLabel } from './luca-engine';
+import { formatLineLabel } from './line-label';
 import { isSelectableForActiveTab, recordSelectionHistory } from './selection';
 import { writeClipboardText, readClipboardText } from './native-clipboard';
 import { flashHint, updateButtonStates } from './render';

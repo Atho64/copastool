@@ -46,8 +46,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Ubah nama proyek': 'Rename project',
   'Nama proyek...': 'Project name...',
   'Gagal mengubah nama proyek: ': 'Failed to rename the project: ',
-  'Backup Luca dibatalkan: sidecar corrupt dan tidak dapat dibaca.':
-    'Luca backup cancelled: the sidecar is corrupt and unreadable.',
   'JSZip tidak tersedia untuk backup proyek besar.': 'JSZip is unavailable for large project backups.',
   'JSZip tidak tersedia.': 'JSZip is unavailable.',
   'Belum ada proyek untuk dibackup.': 'No project to back up yet.',
@@ -56,8 +54,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Backup semua ZIP': 'Backup All ZIP',
   'Menyiapkan backup semua proyek...': 'Preparing to back up all projects...',
   'Membackup proyek {i}/{total}: {name}': 'Backing up project {i}/{total}: {name}',
-  'Data mentah Luca untuk proyek "{name}" tidak dapat dibaca: sidecar corrupt, backup semua dibatalkan.':
-    'The raw Luca data for project "{name}" cannot be read: the sidecar is corrupt, so the full backup was cancelled.',
   'Backup semua proyek selesai.': 'All projects backed up.',
   'Gagal membuat backup ZIP: ': 'Failed to create the backup ZIP: ',
   'Penyimpanan browser penuh. Lakukan backup/ekspor proyek lalu bersihkan file yang tidak diperlukan.':
@@ -65,7 +61,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Gagal menyimpan ke storage.': 'Failed to save to storage.',
   'Proyek ini sedang terbuka di tab/jendela lain. Tutup dulu di sana untuk menghindari kehilangan data.':
     'This project is open in another tab/window. Close it there first to avoid losing data.',
-  'Gagal memigrasikan data mentah Luca ke storage.': 'Failed to migrate the raw Luca data into storage.',
   'Furigana gagal dimuat: {x}': 'Furigana failed to load: {x}',
   'Gagal menyimpan proyek terakhir.\n\nBuka kembali proyek tersebut dan lakukan backup manual.\n\n':
     'Failed to save the last project.\n\nReopen that project and make a manual backup.\n\n',
@@ -86,19 +81,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'File EPUB tidak dapat diakses.': 'The EPUB file is not accessible.',
   'EPUB berhasil diekspor': 'EPUB exported successfully',
   'Gagal mengekspor EPUB: ': 'Failed to export the EPUB: ',
-  'Tomoyo export butuh impor ulang folder decompile lucksystem (SCRIPT.PAK\\*.txt) ':
-    'Tomoyo export needs the lucksystem decompile folder (SCRIPT.PAK\\*.txt) to be re-imported ',
-  'agar CSTL menyimpan raw buffer per file.\n\n': 'so CSTL can keep a raw buffer per file.\n\n',
-  'Tomoyo txt masih berisi byte prefix (c1 ff / U+FFFD) di dalam tanda kutip. ':
-    'The Tomoyo txt still contains prefix bytes (c1 ff / U+FFFD) inside the quotes. ',
-  'Itu format decompile lucksystem lama, bukan decompiled_clean yang sudah diperbaiki.\n\n':
-    'That is the old lucksystem decompile format, not the fixed decompiled_clean output.\n\n',
-  'CSTL {v} | baris bermasalah: {n}/{total}\n':
-    'CSTL {v} | affected lines: {n}/{total}\n',
-  'Jalankan ulang script decompile dengan lucksystem terbaru, atau strip_tomoyo_prefix.py.':
-    'Re-run the decompile script with the latest lucksystem, or strip_tomoyo_prefix.py.',
-  'ZIP Luca berhasil diekspor': 'Luca ZIP exported successfully',
-  'TXT Luca berhasil diekspor': 'Luca TXT exported successfully',
   'Plugin parser untuk proyek ini sudah tidak ada (terhapus). Ekspor memakai format JSON.':
     'The plugin parser for this project no longer exists (it was deleted). Export uses the JSON format.',
   'Plugin parser "{name}" sedang nonaktif. Ekspor memakai format JSON.\n\nAktifkan plugin di Plugin Manager untuk round-trip.':
@@ -258,21 +240,7 @@ export const RUNTIME_EN: Record<string, string> = {
   'Menu konteks': 'Context menu',
 
   // ── Import ──────────────────────────────────────────────────────────────
-  'Tidak ada file .txt yang valid.': 'No valid .txt files.',
-  'File skenario LucaSystem terdeteksi. Silakan tentukan game target untuk parsing perintah teks dengan akurat:':
-    'LucaSystem scenario file detected. Choose the target game so text commands are parsed accurately:',
-  'Slot Bahasa Ekspor': 'Export Language Slot',
-  'Nama Protagonis (@nama di CLANNAD)': 'Protagonist Name (@name in CLANNAD)',
-  'Format LucaSystem tidak cocok dengan tipe proyek saat ini. Buat proyek baru untuk mengimpor skenario Luca.':
-    'The LucaSystem format does not match the current project type. Create a new project to import a Luca scenario.',
-  'Memproses file TXT... Mohon tunggu.': 'Processing TXT files... Please wait.',
-  'Berhasil impor {n} baris ({profile}).': 'Imported {n} lines ({profile}).',
-  ' | Tomoyo: {n} baris masih punya byte prefix di txt (dinormalisasi saat export).':
-    ' | Tomoyo: {n} lines still contain prefix bytes in the txt (normalized on export).',
   'Gagal impor: File duplikat.\n{files}': 'Import failed: duplicate files.\n{files}',
-  'Tidak ada MESSAGE atau SELECT yang ditemukan dalam file TXT.':
-    'No MESSAGE or SELECT entries were found in the TXT file.',
-  'Terjadi kesalahan saat mengimpor TXT:\n{msg}': 'An error occurred while importing the TXT:\n{msg}',
   'Memproses file... Mohon tunggu.': 'Processing files... Please wait.',
   'Format ZIP/JSON tidak cocok dengan tipe proyek saat ini. Buat proyek JSON baru untuk mengimpor file JSON.':
     'The ZIP/JSON format does not match the current project type. Create a new JSON project to import JSON files.',
@@ -645,12 +613,9 @@ export const RUNTIME_EN: Record<string, string> = {
   'Memproses file terjemahan... Mohon tunggu.': 'Processing the translation files... Please wait.',
   'JSZip tidak tersedia untuk membaca ZIP.': 'JSZip is unavailable for reading the ZIP.',
   '{name}: jumlah baris {a}/{b}.': '{name}: line count {a}/{b}.',
-  '{name}: {n} baris TXT tidak cocok dengan proyek.': '{name}: {n} TXT lines do not match the project.',
   '{name}: nama file ambigu, dilewati.': '{name}: ambiguous file name, skipped.',
   '{name}: target file sudah diimpor dari file lain, dilewati.':
     '{name}: the target file was already imported from another file, skipped.',
-  '{name}: hanya bisa diimpor ke proyek TXT LucaSystem.':
-    '{name}: can only be imported into a LucaSystem TXT project.',
   '{name}: tidak cocok dengan file proyek, dilewati.':
     '{name}: does not match any project file, skipped.',
   '{name}: {n} file EPUB proyek tidak ditemukan di EPUB terjemahan.':
@@ -754,44 +719,6 @@ export const RUNTIME_EN: Record<string, string> = {
     'This APK version does not support Auto Copas yet. Update the app first.',
   'Perintah {name} tidak selesai dalam {s}s.': 'The {name} command did not finish within {s}s.',
   '{name} gagal.': '{name} failed.',
-
-  // ── Game engine modal ───────────────────────────────────────────────────
-  'Izinkan akses semua file, lalu pilih folder game lagi.':
-    'Allow access to all files, then pick the game folder again.',
-  'Folder ini tidak bisa dipetakan ke path. Pilih folder di penyimpanan internal atau kartu SD.':
-    'This folder cannot be mapped to a path. Pick a folder on internal storage or the SD card.',
-  'Folder Android dipilih, tetapi pemindaian SAF belum tersedia.':
-    'An Android folder was picked, but SAF scanning is not available yet.',
-  'Gagal memilih folder game: ': 'Failed to pick the game folder: ',
-  'Pilih folder game terlebih dahulu.': 'Pick a game folder first.',
-  'Daftar arsip dan folder skenario diperbarui.': 'The archive and scenario folder list was refreshed.',
-  'Memindai folder game dan mendeteksi engine...': 'Scanning the game folder and detecting the engine...',
-  'Salin volume patch ke folder game': 'Copy the patch volume into the game folder',
-  'Pasang {name} ke folder game': 'Install {name} into the game folder',
-  'Tidak ada berkas .exe otomatis terdeteksi': 'No .exe file was detected automatically',
-  'Pilih executable game lewat tombol "Pilih Manual (.exe)".':
-    'Pick the game executable with the "Select Manually (.exe)" button.',
-  'Folder Skenario': 'Scenario Folder',
-  'Tidak ada arsip atau folder skenario yang terdeteksi':
-    'No scenario archive or folder was detected',
-  'Pilihan Kustom': 'Custom Selection',
-  'Gagal memilih file executable: ': 'Failed to pick the executable file: ',
-  'Pilih berkas executable (.exe) game di Tab 1.': 'Pick the game executable (.exe) in Tab 1.',
-  'Gagal menjalankan game: ': 'Failed to launch the game: ',
-  'Folder Kustom: {name}': 'Custom folder: {name}',
-  'Folder terpilih: {name}': 'Selected folder: {name}',
-  'Gagal memilih folder: ': 'Failed to pick the folder: ',
-  'Gagal memilih arsip: ': 'Failed to pick the archive: ',
-  'Folder cache belum ditentukan.': 'The cache folder is not set yet.',
-  'Gagal membuka folder cache: ': 'Failed to open the cache folder: ',
-  'Skenario belum diekstrak. Lakukan ekstraksi di Tab 2.':
-    'The scenario has not been extracted yet. Extract it in Tab 2.',
-  'Gagal membuka folder staging: ': 'Failed to open the staging folder: ',
-  'Pilih folder game terlebih dahulu di Tab 1.': 'Pick the game folder in Tab 1 first.',
-  'Memuat baris dialog ke editor...': 'Loading dialogue lines into the editor...',
-  '{n} baris skenario dimuat ke CopasTool.': '{n} scenario lines loaded into CopasTool.',
-  'Belum ada skenario yang dimuat di CopasTool. Lakukan ekstraksi terlebih dahulu di Tab 2.':
-    'No scenario is loaded in CopasTool yet. Extract it in Tab 2 first.',
 
   // ── Plugin manager / consent ────────────────────────────────────────────
   'Sumber paket tidak valid.': 'Invalid package source.',
@@ -916,15 +843,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'runWasm melebihi batas waktu {n} ms; eksekusi dibatalkan.':
     'runWasm exceeded the {n} ms limit; execution cancelled.',
   'runWasm gagal.': 'runWasm failed.',
-  'Parser bawaan untuk skrip skenario engine Luca System (.txt) seperti Summer Pockets Steam, CLANNAD Switch, Tomoyo After Switch, dan CLANNAD Side Stories.':
-    'Built-in parser for Luca System engine scenario scripts (.txt) such as Summer Pockets Steam, CLANNAD Switch, Tomoyo After Switch, and CLANNAD Side Stories.',
-  'Pilih format penanganan perintah MESSAGE dan SELECT sesuai game target.':
-    'Pick how MESSAGE and SELECT commands are handled for the target game.',
-  'Posisi slot teks terjemahan yang dituju saat mengekspor file.':
-    'The translation text slot targeted when exporting files.',
-  'Nama protagonis (CLANNAD / MC)': 'Protagonist name (CLANNAD / MC)',
-  'Nama yang digunakan saat menemukan placeholder @nama karakter utama.':
-    'The name used to find the @main-character placeholder.',
   'Paket plugin tidak memiliki file "manifest.json".':
     'The plugin package has no "manifest.json" file.',
   'Paket plugin tidak memiliki file "plugin.js".': 'The plugin package has no "plugin.js" file.',
@@ -946,7 +864,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Gagal memasang plugin': 'Failed to install the plugin',
   'Izin untuk plugin "{name}" disetujui.': 'Permissions for plugin "{name}" approved.',
   'Belum ada paket plugin (.zip) terpasang.': 'No plugin package (.zip) installed yet.',
-  'Belum ada plugin terpasang.': 'No plugin installed yet.',
   'Izin belum disetujui: ': 'Permissions not approved: ',
   'Izin baru · {n}': 'New permissions · {n}',
   'Menyediakan panel UI': 'Provides a UI panel',
@@ -963,7 +880,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Versi baru meminta izin yang belum disetujui; plugin nonaktif sampai kamu menyetujuinya.':
     'The new version requests permissions that are not approved; the plugin stays disabled until you approve them.',
   'Tinjau izin baru': 'Review the new permissions',
-  'Hapus plugin/parser': 'Delete plugin/parser',
   'Pengaturan plugin': 'Plugin settings',
   'Plugin ini tidak memiliki setelan yang dapat dikonfigurasi.':
     'This plugin has no configurable settings.',
@@ -971,8 +887,6 @@ export const RUNTIME_EN: Record<string, string> = {
     'Open a project first to change project settings.',
   'Setelan bersama (global & semua project)': 'Shared settings (global & every project)',
   'Simpan setelan': 'Save settings',
-  'Profil dikunci karena project sudah memiliki baris.':
-    'The profile is locked because the project already has lines.',
 
   // ── Tutorial ────────────────────────────────────────────────────────────
   'Mulai dari dashboard': 'Start from the dashboard',
