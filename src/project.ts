@@ -2116,9 +2116,6 @@ export async function closeProject(): Promise<void> {
 
 export function finishClose(): void {
   try { (window as any).CSTL?.plugins?.onProjectClosed(); } catch (_) {}
-  if (ui.immersiveView?.classList.contains('open')) {
-    import('./immersive').then(m => m.Immersive.closeIfOpen()).catch(() => {});
-  }
   releaseProjectLock(state.currentProjectId);
   state.currentProjectId = null;
   state.projectLoggingEnabled = false;

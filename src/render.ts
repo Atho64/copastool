@@ -635,9 +635,6 @@ export function refreshAll(): void {
   renderPreviewRows();
   renderNameTable();
   updateStatusBar();
-  if (ui.immersiveView?.classList.contains('open')) {
-    import('./immersive').then(m => m.syncImmersiveAfterRefresh()).catch(() => {});
-  }
   Promise.resolve(BookmarkModule).then(m => m.updateBookmarkBadge()).catch(() => {});
   (ui.btnUndo as HTMLButtonElement).disabled = state.undoStack.length === 0;
   if (ui.btnRedo) (ui.btnRedo as HTMLButtonElement).disabled = state.redoStack.length === 0;
@@ -810,7 +807,6 @@ function _runUpdateButtonStates(): void {
   setDisabled('btnProofread', !hasData);
   setDisabled('btnQaCheck', !hasData);
   setDisabled('btnFileList', !hasData);
-  setDisabled('btnImmersiveOpen', !hasData);
   setDisabled('btnImportTranslatedFile', !hasData);
   setDisabled('btnImportTranslatedFolder', !hasData);
   setDisabled('btnSelectAll', !hasData);

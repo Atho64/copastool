@@ -55,7 +55,6 @@ export const UI_EN: Record<string, string> = {
   'Daftar File': 'File List',
   'Daftar Bookmark': 'Bookmark List',
   'Validasi QC': 'QC Validation',
-  'Mode Immersif': 'Immersive Mode',
   'Setting': 'Settings',
   'Pengaturan Proyek': 'Project Settings',
   'Backup proyek (Ctrl+S)': 'Back up the project (Ctrl+S)',
@@ -193,6 +192,7 @@ export const UI_EN: Record<string, string> = {
   'Chat baru: percakapan baru tiap X batch (0 = tidak pernah, 1 = tiap batch). Thinking: DeepSeek pakai tombol Pikir Mendalam/DeepThink, Gemini pakai varian Thinking/Penalaran di pemilih model. Diterapkan tiap batch sebelum kirim; target lain mengabaikannya.':
     'New chat: a new conversation every X batches (0 = never, 1 = every batch). Thinking: DeepSeek uses the DeepThink toggle, Gemini uses the Thinking/Reasoning model variant. Applied before every batch; other targets ignore it.',
   'Preferensi & Tema': 'Preferences & Theme',
+  'Tema': 'Theme',
   'Tema Warna (Color Palette)': 'Color Palette',
   'Tag Target EPUB': 'EPUB Target Tag',
   'Tampilkan preview gambar/ilustrasi di proyek EPUB':
@@ -473,22 +473,8 @@ export const UI_EN: Record<string, string> = {
   'Daftar File Proyek': 'Project File List',
   'Tambah File': 'Add File',
 
-  // ── Immersive view ──────────────────────────────────────────────────────
-  'Ukuran Huruf': 'Font Size',
-  'Lebar Teks': 'Text Width',
-  'Sempit': 'Narrow',
-  'Sedang': 'Medium',
-  'Lebar': 'Wide',
-  'Tema': 'Theme',
-  'Gelap': 'Dark',
-  'Terang': 'Light',
-  'Terjemahan (klik untuk teks asli)': 'Translation (click for the original text)',
-  'Tampilan Teks': 'Text Display',
-  'Sembunyikan header': 'Hide the header',
-  'Tutup (Escape)': 'Close (Escape)',
-  'Perkecil': 'Smaller',
-  'Perbesar': 'Larger',
-  'Tampilkan header': 'Show the header',
+  // ── Bookmark modal ──────────────────────────────────────────────────────
+  // (Bookmark labels kept below.)
   'Cari bookmark (no baris, nama file, atau isi teks)...':
     'Search bookmarks (line number, file name, or text content)...',
   'Hapus semua bookmark di proyek ini': 'Delete every bookmark in this project',

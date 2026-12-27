@@ -139,7 +139,6 @@ export function cacheElements(): void {
     'btnFileList', 'fileListModal', 'fileListContainer', 'btnFileListAdd', 'btnFileListDelete', 'btnFileListClose',
     'btnToolbarBookmark', 'toolbarBookmarkBadge', 'btnLineBookmark',
     'bookmarkModal', 'bookmarkModalCount', 'btnBookmarkModalCloseIcon', 'bookmarkSearchInput', 'btnClearAllBookmarks', 'bookmarkListContainer', 'btnBookmarkClose',
-    'btnImmersiveOpen', 'immersiveView', 'immersiveBar', 'immersiveViewport', 'immersiveContainer', 'btnImmersiveMode', 'immersiveTitle', 'btnImmersiveClose', 'btnImmersiveStyle', 'immersiveStylePanel', 'btnImmersiveFontDown', 'immersiveFontValue', 'btnImmersiveFontUp', 'immersiveWidthGroup', 'immersiveThemeGroup', 'btnHideImmersiveHeader', 'btnShowImmersiveHeader', 'btnImmersiveBookmarks', 'immersiveBookmarkCount', 'immersiveBookmarkPanel', 'immersiveBookmarkList',
     'imageLightboxModal', 'imageLightboxImg', 'btnImageLightboxClose',
     'btnPluginManagerOpen', 'btnWorkspacePluginsOpen', 'pluginManagerModal', 'btnPluginRefresh', 'btnInstallPlugin', 'btnCreateCustomParser', 'btnPluginFilterAll', 'btnPluginFilterPlugins', 'btnPluginFilterParsers', 'pluginCountAll', 'pluginCountPlugins', 'pluginCountParsers', 'pluginFileInput', 'pluginList', 'btnPluginManagerClose', 'btnOpenPlugins', 'pluginMenu', 'pluginPanels', 'storageWarningBanner', 'storageWarningText',
     'btnShortcutsOpen', 'btnWorkspaceShortcutsOpen', 'shortcutModal', 'shortcutList', 'shortcutStatus', 'btnShortcutsResetAll', 'btnShortcutsClose',
@@ -386,12 +385,6 @@ export function bindEvents(): void {
       return;
     }
 
-    // The immersive reader goes last; its own handler closes panels first.
-    if (ui.immersiveView?.classList.contains('open')) {
-      void import('./immersive').then(m => m.Immersive.close());
-      e.preventDefault();
-      return;
-    }
   });
   window.addEventListener('resize', () => {
     document.querySelectorAll('.dropdown-content.show').forEach(el => el.classList.remove('show'));
@@ -1062,7 +1055,6 @@ if (ui.settingsCheckSimilarity) {
   });
 
   ui.btnFileList?.addEventListener('click', () => openFileListModal());
-  ui.btnImmersiveOpen?.addEventListener('click', () => import('./immersive').then(m => m.Immersive.open()));
   ui.btnLunaHookerOpen?.addEventListener('click', () => {
     if (isAndroidPlatform()) return;
     void import('./luna-modal').then(m => m.lunaModal.open());

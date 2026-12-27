@@ -20,7 +20,6 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet"></noscript>
   <link rel="stylesheet" href="./styles.css?v=28" />
-  <link rel="stylesheet" href="./src/immersive.css" />
 
   <script type="module" src="./src/app.ts"></script>
 </head>
@@ -203,7 +202,6 @@
             <button id="btnFileList" class="dropdown-item" disabled><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13h4"/><path d="M10 17h4"/></svg><span>Daftar File</span></button>
             <button id="btnQaCheck" class="dropdown-item" disabled><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg><span>Validasi QC</span></button>
             <button id="btnTextReplacer" class="dropdown-item"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg><span>Text Replacer</span></button>
-            <button id="btnImmersiveOpen" class="dropdown-item" disabled><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg><span>Mode Immersif</span></button>
             <button id="btnLunaHookerOpen" class="dropdown-item"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="15" x="2" y="4" rx="2"/><polyline points="8 20 12 20 16 20"/></svg><span>Luna Hooker &amp; VN Overlay</span></button>
             <hr class="dropdown-divider">
           </div>
@@ -1940,79 +1938,6 @@
       <div class="modal-actions mt-3">
         <span class="grow"></span>
         <button id="btnFileListClose" class="btn btn-primary">Tutup</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Immersive Reading Mode (fullscreen reader, not a modal) -->
-  <div id="immersiveView" class="theme-dark is-medium" role="dialog" aria-modal="true" aria-label="Mode Immersif">
-    <div class="immersive-shell">
-      <div id="immersiveBar" class="immersive-bar">
-        <button id="btnImmersiveMode" class="immersive-mode-btn" type="button" aria-pressed="true" title="Terjemahan (klik untuk teks asli)">
-          <svg class="immersive-mode-icon icon-original" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
-          <svg class="immersive-mode-icon icon-translation" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
-        </button>
-        <span id="immersiveTitle" class="immersive-title"></span>
-        <div class="immersive-bar-actions">
-          <button id="btnImmersiveStyle" class="immersive-icon-btn" type="button" title="Tampilan Teks" aria-expanded="false">
-            <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
-          </button>
-          <button id="btnImmersiveBookmarks" class="immersive-icon-btn" type="button" title="Bookmark" aria-expanded="false">
-            <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
-            <span id="immersiveBookmarkCount" class="im-bm-count">(0)</span>
-          </button>
-          <button id="btnHideImmersiveHeader" class="immersive-icon-btn" type="button" title="Sembunyikan header">
-            <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
-          </button>
-          <button id="btnImmersiveClose" class="immersive-icon-btn" type="button" title="Tutup (Escape)">
-            <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-          </button>
-        </div>
-
-        <div id="immersiveStylePanel" class="immersive-style-panel">
-          <div class="immersive-style-row">
-            <span class="immersive-style-label">Ukuran Huruf</span>
-            <span class="immersive-stepper">
-              <button id="btnImmersiveFontDown" type="button" title="Perkecil">−</button>
-              <span id="immersiveFontValue">19</span>
-              <button id="btnImmersiveFontUp" type="button" title="Perbesar">+</button>
-            </span>
-          </div>
-          <div class="immersive-style-row">
-            <span class="immersive-style-label">Lebar Teks</span>
-            <span id="immersiveWidthGroup" class="immersive-seg">
-              <span class="immersive-seg-thumb"></span>
-              <button class="immersive-seg-btn" type="button" data-width="narrow">Sempit</button>
-              <button class="immersive-seg-btn" type="button" data-width="medium">Sedang</button>
-              <button class="immersive-seg-btn" type="button" data-width="wide">Lebar</button>
-            </span>
-          </div>
-          <div class="immersive-style-row">
-            <span class="immersive-style-label">Tema</span>
-            <span id="immersiveThemeGroup" class="immersive-seg">
-              <span class="immersive-seg-thumb"></span>
-              <button class="immersive-seg-btn" type="button" data-theme="dark">Gelap</button>
-              <button class="immersive-seg-btn" type="button" data-theme="sepia">Sepia</button>
-              <button class="immersive-seg-btn" type="button" data-theme="light">Terang</button>
-            </span>
-          </div>
-        </div>
-
-        <div id="immersiveBookmarkPanel" class="immersive-bookmark-panel">
-          <div class="immersive-bookmark-head">
-            <span class="immersive-bookmark-title">Bookmark</span>
-            <span id="immersiveBookmarkPanelCount" class="immersive-bookmark-count">0</span>
-          </div>
-          <div id="immersiveBookmarkList" class="immersive-bookmark-list" data-i18n-skip-text></div>
-        </div>
-      </div>
-
-      <button id="btnShowImmersiveHeader" class="immersive-show-header" type="button" title="Tampilkan header">
-        <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
-      </button>
-
-      <div id="immersiveViewport" class="immersive-viewport" tabindex="-1">
-        <div id="immersiveContainer" class="immersive-container" data-i18n-skip-text></div>
       </div>
     </div>
   </div>

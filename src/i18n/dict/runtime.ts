@@ -451,7 +451,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Buka Plugin & Parser Manager': 'Open the Plugin & Parser Manager',
   'Buka Pengaturan Project': 'Open Project Settings',
   'Buka Daftar Bookmark': 'Open the Bookmark List',
-  'Buka Mode Immersif': 'Open Immersive Mode',
   'Pilih Semua Baris': 'Select All Lines',
   'Batal Pilih Baris': 'Clear Line Selection',
   'Pilih Rentang Baris': 'Select a Line Range',
@@ -613,11 +612,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'TL selesai #{n} ({engine})': 'TL done #{n} ({engine})',
   'Gagal TL: {msg}': 'TL failed: {msg}',
   'Teks tidak ditemukan di proyek': 'Text not found in the project',
-
-  // ── Immersive ───────────────────────────────────────────────────────────
-  'Teks Asli (klik untuk terjemahan)': 'Original Text (click for the translation)',
-  'Tidak ada baris untuk ditampilkan.': 'No lines to display.',
-  'Baris mungkin disembunyikan oleh filter.': 'The line may be hidden by the filter.',
 
   // ── Semi-auto Copas ─────────────────────────────────────────────────────
   'Tutup Bubble': 'Close Bubble',

@@ -61,11 +61,6 @@ export function toggleBookmark(lineNum: number, notify = true): void {
 
   updateBookmarkBadge();
 
-  // Keep the immersive reader in sync.
-  if (ui.immersiveView?.classList.contains('open')) {
-    import('./immersive').then(m => m.Immersive.syncBookmark(lineNum, !!line.bookmarked)).catch(() => {});
-  }
-
   const modal = ui.bookmarkModal as HTMLElement | undefined;
   if (modal && modal.classList.contains('open')) {
     const searchInput = document.getElementById('bookmarkSearchInput') as HTMLInputElement | null;
@@ -133,9 +128,6 @@ export async function clearAllBookmarks(): Promise<void> {
 
   updateBookmarkBadge();
   renderBookmarkList();
-  if (ui.immersiveView?.classList.contains('open')) {
-    import('./immersive').then(m => m.Immersive.syncAllBookmarks()).catch(() => {});
-  }
   queueAutoSave();
   flashHint('Semua bookmark dihapus.');
 }
