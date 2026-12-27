@@ -24,7 +24,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Membuka...': 'Opening...',
   'Buka project': 'Open project',
   'Gagal membuka proyek: ': 'Failed to open the project: ',
-  'Gagal membaca proyek untuk diekspor.': 'Failed to read the project for export.',
   'Masukkan nama proyek baru:': 'Enter a name for the new project:',
   'Buat proyek baru': 'New project',
   'Nama proyek baru...': 'New project name...',
@@ -496,40 +495,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Pulihkan dari Folder Backup': 'Restore from Backup Folder',
   '✓ Selesai': '✓ Done',
 
-  // ── Spreadsheet ─────────────────────────────────────────────────────────
-  'Tidak ada proyek yang sedang dibuka.': 'No project is open.',
-  'Gagal mengekspor ke spreadsheet: ': 'Failed to export to the spreadsheet: ',
-  'Sheet Lines kosong.': 'The Lines sheet is empty.',
-  'Kolom "message" tidak ditemukan, tidak ada baris yang diimpor.':
-    'The "message" column was not found, so no lines were imported.',
-  'Baris {n}: kolom extra bukan JSON valid, diabaikan.':
-    'Row {n}: the extra column is not valid JSON and was ignored.',
-  'Spreadsheet ini tidak punya sheet "{sheet}" (atau sheet mana pun dengan kolom "message"). ':
-    'This spreadsheet has no "{sheet}" sheet (or any sheet with a "message" column). ',
-  'Pastikan file diekspor dari CopasTool, atau tambahkan header kolom yang benar.':
-    'Make sure the file was exported from CopasTool, or add the correct column headers.',
-  'Sheet Info tidak ditemukan, pengaturan proyek memakai default.':
-    'The Info sheet was not found, so project settings use the defaults.',
-  '{n} baris, {m} entri glossary.': '{n} lines, {m} glossary entries.',
-  '{summary}\n\nImpor sebagai proyek baru?': '{summary}\n\nImport as a new project?',
-  'Buat Proyek Baru': 'Create New Project',
-  '{summary}\n\nProyek "{name}" sedang terbuka.\n': '{summary}\n\nThe project "{name}" is open.\n',
-  'Gabungkan terjemahan + glossary dari spreadsheet ke proyek ini?\n\n':
-    'Merge the translations + glossary from the spreadsheet into this project?\n\n',
-  '(Terjemahan dicocokkan per line_num + file. Baris baru ditambahkan. Teks asli tidak diubah.)':
-    '(Translations are matched by line_num + file. New lines are appended. Original text is untouched.)',
-  'Gabung ke Proyek Ini': 'Merge into This Project',
-  'Buat proyek BARU dari spreadsheet ini? Proyek yang sedang terbuka tidak akan diubah.':
-    'Create a NEW project from this spreadsheet? The open project will not be changed.',
-  'Spreadsheet tidak memuat baris yang bisa diimpor. Cek sheet Lines dan kolom "message".':
-    'The spreadsheet has no importable lines. Check the Lines sheet and the "message" column.',
-  'Terjemahan diperbarui: {n}\n': 'Translations updated: {n}\n',
-  'Baris baru: {n}\n': 'New lines: {n}\n',
-  'Glossary baru: {n}': 'New glossary entries: {n}',
-  'Proyek "{name}" dibuat dari spreadsheet.\n\n': 'Project "{name}" created from the spreadsheet.\n\n',
-  '\n\nCatatan: {n} peringatan saat impor.': '\n\nNote: {n} warnings during import.',
-  'Gagal mengimpor spreadsheet: ': 'Failed to import the spreadsheet: ',
-
   // ── Proofread ───────────────────────────────────────────────────────────
   'Tidak ada hasil pencarian.': 'No search results.',
   'Ditemukan {n} baris.': 'Found {n} lines.',
@@ -666,13 +631,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Teks Asli (klik untuk terjemahan)': 'Original Text (click for the translation)',
   'Tidak ada baris untuk ditampilkan.': 'No lines to display.',
   'Baris mungkin disembunyikan oleh filter.': 'The line may be hidden by the filter.',
-
-  // ── XLSX ────────────────────────────────────────────────────────────────
-  'Workbook kosong.': 'The workbook is empty.',
-  'File bukan spreadsheet XLSX yang valid (workbook.xml tidak ditemukan).':
-    'The file is not a valid XLSX spreadsheet (workbook.xml was not found).',
-  'Spreadsheet tidak memuat sheet apa pun.': 'The spreadsheet contains no sheet.',
-  'Spreadsheet tidak dikenali.': 'Unrecognized spreadsheet.',
 
   // ── Semi-auto Copas ─────────────────────────────────────────────────────
   'Tutup Bubble': 'Close Bubble',

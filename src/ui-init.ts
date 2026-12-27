@@ -57,7 +57,6 @@ import {
   backupCurrentProject, backupAllProjectsAsZip, flushAutoSaveNow,
 } from './project';
 import { isFolderBackupSupported, backupAllToFolder, openFolderRestorePicker } from './folder-backup';
-import { exportProjectToSpreadsheet, importSpreadsheetFile } from './spreadsheet';
 import { getStandardPromptHeaderForFormat } from './ai-format';
 import { overlayController } from './overlay-controller';
 
@@ -88,7 +87,7 @@ export function cacheElements(): void {
   const ids = [
     'dsUseDialogueTags', 'settingsUseDialogueTags',
     'dashboardView', 'workspaceView', 'projectList', 'projectFilterInput', 'projectSortSelect', 'projectCountBadge', 'btnNewProject', 'btnRestoreProject', 'btnBackupAllProjects', 'btnFolderBackup', 'btnFolderRestore',
-    'btnBackToDashboard', 'btnBackupProject', 'btnBatchPrev', 'btnBatchNext', 'projectNameDisplay', 'restoreProjectInput', 'spreadsheetInput', 'btnExportSpreadsheet', 'btnImportSpreadsheet', 'btnSpreadsheetImport', 'btnDropdownImport', 'dropdownImportMenu', 'btnDropdownImportOther', 'dropdownImportOtherMenu', 'btnImportFile', 'btnDropdownTools', 'dropdownToolsMenu',
+    'btnBackToDashboard', 'btnBackupProject', 'btnBatchPrev', 'btnBatchNext', 'projectNameDisplay', 'restoreProjectInput', 'btnDropdownImport', 'dropdownImportMenu', 'btnDropdownImportOther', 'dropdownImportOtherMenu', 'btnImportFile', 'btnDropdownTools', 'dropdownToolsMenu',
     'btnDropdownDashboardSettings', 'dropdownDashboardSettingsMenu', 'btnDashboardSettings', 'dashboardSettingsModal', 'btnDashboardSettingsSave', 'btnDashboardSettingsReset', 'paletteSelect', 'btnDashboardSettingsCancel', 'btnDashboardPrompts', 'dashboardPromptsModal', 'dpPromptInput', 'dpPromptTemplateSelect', 'dpGlossaryPromptInput', 'dpAiCheckPromptInput', 'dpAgentPromptInput', 'dpSummaryPromptInput', 'btnDashboardPromptsSave', 'btnDashboardPromptsReset', 'btnDashboardPromptsCancel',
     'dsSourceLang', 'dsTargetLang', 'dsTranslationMode', 'dsAiFormat', 'dsContextLines', 'dsContextLinesAfter', 'dsContextType', 'dsSelectionBatch', 'dsGlossaryBatch', 'dsAiCheckBatch', 'dsParallelBatch', 'dsSubagentWorkers', 'dsShowFurigana', 'dsFuriganaType', 'dsFontSize',  'dsRegexFilter', 'dsRegexFilterCase', 'dsDisableEmptyLineValidation', 'dsCheckKanaResidue', 'dsCheckSimilarity', 'dsSimilarityThreshold', 'dsSimilarityThresholdWrap', 'dsCheckLengthRatio', 'dsLengthRatioThreshold', 'dsLengthRatioWrap', 'dsCheckLinebreak', 'dsCheckLanguage', 'dsCheckPunctuation', 'dsCheckUntransName', 'dsIgnorePasteNames', 'dsEnableBackgroundChaining', 'dsEnableUncertainMarking', 'dsSafeTagsForChatgpt', 'dsAgentMaxTurns', 'dsEpubTags', 'dsShowEpubImages', 'dsEnableLogging',
     'btnImportFolder', 'btnImportZip', 'btnImportTranslatedFile', 'btnImportTranslatedFolder', 'btnExport', 'btnProofread',
@@ -433,20 +432,6 @@ export function bindEvents(): void {
   ui.btnBatchNext?.addEventListener('click', () => selectActiveWorkspaceBatch(1));
   ui.btnRestoreProject?.addEventListener('click', () => (ui.restoreProjectInput as HTMLInputElement).click());
   ui.restoreProjectInput?.addEventListener('change', onRestoreProject);
-  // Google Spreadsheet round-trip is manual in both directions (explicit user
-  // click + file pick), never automatic on project open.
-  ui.btnSpreadsheetImport?.addEventListener('click', () => (ui.spreadsheetInput as HTMLInputElement).click());
-  ui.spreadsheetInput?.addEventListener('change', async (ev: Event) => {
-    const input = ev.target as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
-    await importSpreadsheetFile(file);
-  });
-  ui.btnExportSpreadsheet?.addEventListener('click', () => { void exportProjectToSpreadsheet(); });
-  // The dashboard copy can only create new projects (closing a project clears
-  // currentProjectId), so merge is only reachable here, with a project open.
-  ui.btnImportSpreadsheet?.addEventListener('click', () => (ui.spreadsheetInput as HTMLInputElement).click());
   ui.btnImageLightboxClose?.addEventListener('click', () => {
     (ui.imageLightboxModal as HTMLElement | null)?.classList.remove('open');
   });

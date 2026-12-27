@@ -34,7 +34,6 @@ export const UI_EN: Record<string, string> = {
   'Cari project...': 'Search projects...',
   'Pengaturan & Backup Proyek': 'Project Settings & Backup',
   'Backup Semua (.zip)': 'Backup All (.zip)',
-  'Pulihkan dari Spreadsheet (.xlsx)': 'Restore from Spreadsheet (.xlsx)',
   'Backup ke Folder': 'Backup to Folder',
   'Pulihkan dari Folder': 'Restore from Folder',
 
@@ -57,10 +56,6 @@ export const UI_EN: Record<string, string> = {
   'Daftar Bookmark': 'Bookmark List',
   'Validasi QC': 'QC Validation',
   'Mode Immersif': 'Immersive Mode',
-  'Ekspor ke Spreadsheet': 'Export to Spreadsheet',
-  'Impor Spreadsheet ke Proyek Ini': 'Import Spreadsheet into This Project',
-  'Ekspor proyek ke Google Spreadsheet (.xlsx)': 'Export the project to a spreadsheet (.xlsx)',
-  'Gabung spreadsheet (.xlsx) ke proyek ini': 'Merge a spreadsheet (.xlsx) into this project',
   'Setting': 'Settings',
   'Pengaturan Proyek': 'Project Settings',
   'Backup proyek (Ctrl+S)': 'Back up the project (Ctrl+S)',
