@@ -14,11 +14,6 @@ export interface Line {
   _ai_checked?: boolean;
   _ai_confirmed?: boolean;
 
-  ref_lang_1?: string | null;
-  ref_lang_1_name?: string | null;
-  ref_lang_2?: string | null;
-  ref_lang_2_name?: string | null;
-
   epub_selector?: string;
   epub_id?: string;
   epub_img_src?: string;
@@ -74,14 +69,6 @@ export interface AppState {
   glossaryEngine: 'api' | 'copas';
   /** Engine for the AI Check Auto loop: HTTP API or Auto Copas (browser). */
   aiCheckEngine: 'api' | 'copas';
-  /** Engine for Live Translate (on-the-fly during gameplay): HTTP API or Auto Copas. */
-  liveTranslateEngine: 'api' | 'copas';
-  /**
-   * Look-ahead batch size for TL Mode: 1 translates only the hooked line, >1
-   * also translates the next (n-1) untranslated lines. Only meaningful for the
-   * Copas engine, where one round-trip is expensive.
-   */
-  liveBatchSize: number;
   /** AI chat site Auto Copas drives (Gemini/ChatGPT/DeepSeek/Arena). */
   copasTarget: 'gemini' | 'chatgpt' | 'deepseek' | 'arena';
   tavilyApiKey: string;
@@ -89,8 +76,6 @@ export interface AppState {
   currentProjectId: string | null;
   projectName: string;
   projectType: string;
-  translationMode: 'ai' | 'htl';
-  jsonRefLang: string;
   epubTags: string;
   epubSourceId: string | null;
   epubImages: EpubImageAsset[];
@@ -271,7 +256,6 @@ export interface DashboardProject {
   id: string;
   name: string;
   projectType: string;
-  translationMode: string;
   totalLines: number;
   translatedLines: number;
   fileCount: number;

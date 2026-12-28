@@ -30,11 +30,6 @@ import { Shortcuts } from './shortcuts';
 import { cstlConfirm } from './dialog';
 import { onExtractEpubRubyNames } from './epub-ruby';
 import { openFileListModal, closeFileListModal, onAddFile, onDeleteSelectedFiles } from './file-list';
-import {
-  onImportRefLang1, onImportRefLang2, onImportRefLang1Folder, onImportRefLang2Folder,
-  onRefLang1FileChange, onRefLang2FileChange, onRefLang1FolderChange, onRefLang2FolderChange,
-  onClearRefLang1, onClearRefLang2, applyHtlMode, refreshHtlPanels,
-} from './htl-mode';
 import { loadApiSettings, onOpenApiSettings, onSaveApiSettings, onAutoTranslate, updateDelayPreview, onFetchModels, resolveReviewAction, onLoadProfile, onSaveProfile, onDeleteProfile, updateProfileButtonsState } from './auto-translate';
 import {
   onImportFileChange, onImportFolderChange, onImportZipChange, importAndroidFolder,
@@ -54,7 +49,6 @@ import {
 } from './project';
 import { isFolderBackupSupported, backupAllToFolder, openFolderRestorePicker } from './folder-backup';
 import { getStandardPromptHeaderForFormat } from './ai-format';
-import { overlayController } from './overlay-controller';
 
 function standardPrompt(template: string, format: string): string {
   const english = template === 'english' || template === 'english-kagikakko';
@@ -68,7 +62,7 @@ import { createPluginHostBridge } from './plugin-host-bridge';
 import { ensureStoragePersistence, checkStorageQuota } from './project';
 import { isTauri } from './native-storage';
 import { initContextMenu } from './context-menu';
-import { syncPlatformFeatures, isAndroidPlatform } from './platform';
+import { syncPlatformFeatures } from './platform';
 
 function debounce(func: Function, wait: number) {
   let timeout: any;
@@ -94,7 +88,7 @@ export function cacheElements(): void {
     'glossaryPreviewWrap', 'glossaryPreviewText',
     'importZipInput',
     'glossaryFileInput', 'settingsModal', 'settingsPromptInput', 'settingsGlossaryPromptInput', 'settingsAiCheckPromptInput', 'settingsAgentPromptInput', 'settingsEpubTagsInput', 'settingsShowEpubImages',
-     'settingsSourceLangSelect', 'settingsTargetLangSelect', 'settingsTranslationModeSelect', 'settingsRegexFilterInput', 'settingsRegexFilterCaseCheck', 'settingsRefLangWrap', 'settingsRefLang1Select', 'settingsRefLang2Select', 'btnImportRefLang1', 'btnImportRefLang2', 'btnImportRefLang1Folder', 'btnImportRefLang2Folder', 'btnClearRefLang1', 'btnClearRefLang2', 'refLang1Input', 'refLang2Input', 'refLang1FolderInput', 'refLang2FolderInput',
+     'settingsSourceLangSelect', 'settingsTargetLangSelect', 'settingsRegexFilterInput', 'settingsRegexFilterCaseCheck',
     'settingsDisableEmptyLineValidation', 'settingsShowFurigana', 'settingsFuriganaType', 'settingsFontSize', 'settingsAiCheckReviewMode', 'settingsAiTranslationFormatSelect', 'settingsGlossaryInput', 'settingsContextLinesInput', 'settingsSelectionBatchSizeInput', 'settingsGlossaryBatchSizeInput', 'settingsGlossaryInLoop', 'settingsAiCheckBatchSizeInput', 'settingsParallelBatchSizeInput', 'settingsSubagentWorkersInput', 'btnSettingsReset', 'btnSettingsGlossaryReset', 'btnSettingsAiCheckReset', 'btnSettingsAgentPromptReset', 'btnSettingsCancel', 'btnSettingsSave', 'lineEditorModal', 'lineEditorTitle',
     'btnDropdownSettings', 'dropdownSettingsMenu', 'btnSettingsGeneral', 'btnSettingsPrompts', 'btnSettingsGlossary', 'settingsPromptsModal', 'settingsGlossaryModal', 'btnSettingsPromptsCancel', 'btnSettingsPromptsSave', 'btnSettingsGlossaryCancel', 'btnSettingsGlossarySave', 'settingsEnableBackgroundChaining', 'settingsBackgroundInput', 'settingsSummaryPromptInput', 'btnSettingsSummaryPromptReset', 'settingsPromptTemplateSelect', 'btnSettingsClearBackground',
     'tabTranslate', 'tabGlossary', 'viewTranslate', 'viewGlossary', 'btnCopyForGlossaryAi', 'pasteGlossaryArea', 'btnSaveGlossary', 'btnImportGlossaryFile', 'btnExportGlossaryFile', 'copyGlossaryCount', 'btnDeleteTranslation', 'deleteTranslationCount', 'tabDelete', 'viewDelete',
@@ -107,8 +101,6 @@ export function cacheElements(): void {
     'vndbInput', 'btnImportVndbNames', 'vndbStatus',
     'btnExtractEpubRubyNames', 'epubRubyStatus', 'anilistInput', 'btnImportAnilistNames', 'anilistStatus',
     'lineOriginalView', 'lineNameWrap', 'lineNameInput', 'lineMessageInput', 'lineTranslatedCheck',
-    'jsonRefLang1Wrap', 'lineRefLang1Label', 'lineRefLang1View',
-    'jsonRefLang2Wrap', 'lineRefLang2Label', 'lineRefLang2View',
     'btnLineCancel', 'btnLineSave', 'proofreadModal', 'proofreadSearchInput', 'proofreadScope',
     'proofreadRegexCheck', 'proofreadCaseCheck', 'proofreadExactCheck', 'proofreadTranslatedOnlyCheck',
     'btnProofreadReset', 'proofreadStatus', 'proofreadExclusionActions', 'btnProofreadIncludeAll', 'btnProofreadExcludeAll', 'proofreadContainer', 'btnProofreadClose',
@@ -129,8 +121,7 @@ export function cacheElements(): void {
     'btnPluginManagerOpen', 'btnWorkspacePluginsOpen', 'pluginManagerModal', 'btnPluginRefresh', 'btnInstallPlugin', 'btnPluginFilterAll', 'btnPluginFilterPlugins', 'pluginCountAll', 'pluginCountPlugins', 'pluginFileInput', 'pluginList', 'btnPluginManagerClose', 'btnOpenPlugins', 'pluginMenu', 'pluginPanels', 'storageWarningBanner', 'storageWarningText',
     'btnShortcutsOpen', 'btnWorkspaceShortcutsOpen', 'shortcutModal', 'shortcutList', 'shortcutStatus', 'btnShortcutsResetAll', 'btnShortcutsClose',
     'settingsIncrementCheck', 'dsIncrementCheck',
-    'btnTabSettingsGeneral', 'btnTabSettingsPrompts', 'btnTabSettingsGlossary', 'btnTabSettingsShortcuts', 'btnTabSettingsPlugins',
-    'btnLunaHookerOpen', 'lunaHookerModal'
+    'btnTabSettingsGeneral', 'btnTabSettingsPrompts', 'btnTabSettingsGlossary', 'btnTabSettingsShortcuts', 'btnTabSettingsPlugins'
   ];
   for (const id of ids) {
     ui[id] = document.getElementById(id);
@@ -598,17 +589,6 @@ export function bindEvents(): void {
   ui.btnExtractEpubRubyNames?.addEventListener('click', onExtractEpubRubyNames);
   ui.btnImportAnilistNames?.addEventListener('click', () => { void import('./vndb-anilist').then(m => m.onImportAnilistNames()); });
 
-  if (ui.btnImportRefLang1) ui.btnImportRefLang1.addEventListener('click', onImportRefLang1);
-  if (ui.btnImportRefLang2) ui.btnImportRefLang2.addEventListener('click', onImportRefLang2);
-  if (ui.btnImportRefLang1Folder) ui.btnImportRefLang1Folder.addEventListener('click', onImportRefLang1Folder);
-  if (ui.btnImportRefLang2Folder) ui.btnImportRefLang2Folder.addEventListener('click', onImportRefLang2Folder);
-  if (ui.refLang1Input) ui.refLang1Input.addEventListener('change', onRefLang1FileChange);
-  if (ui.refLang2Input) ui.refLang2Input.addEventListener('change', onRefLang2FileChange);
-  if (ui.refLang1FolderInput) ui.refLang1FolderInput.addEventListener('change', onRefLang1FolderChange);
-  if (ui.refLang2FolderInput) ui.refLang2FolderInput.addEventListener('change', onRefLang2FolderChange);
-  if (ui.btnClearRefLang1) ui.btnClearRefLang1.addEventListener('click', onClearRefLang1);
-  if (ui.btnClearRefLang2) ui.btnClearRefLang2.addEventListener('click', onClearRefLang2);
-
   ui.tabTranslate?.addEventListener('click', () => switchWorkspaceTab('translate'));
   ui.tabGlossary?.addEventListener('click', () => switchWorkspaceTab('glossary'));
   ui.tabAiCheck?.addEventListener('click', () => {
@@ -952,7 +932,7 @@ if (ui.settingsCheckSimilarity) {
   // Auto Copas (browser otomatis): engine selects, target picker, login.
   // Row visibility and select values live in auto-copas/ui.ts (syncCopasUi) so
   // loadApiSettings can re-run them after restoring saved settings on reload.
-  const copasTargetSelectIds = ['copasTargetSelectTranslate', 'copasTargetSelectGlossary', 'copasTargetSelectAiCheck', 'copasTargetSelectLive'];
+  const copasTargetSelectIds = ['copasTargetSelectTranslate', 'copasTargetSelectGlossary', 'copasTargetSelectAiCheck'];
   populateCopasTargetSelects();
   for (const id of copasTargetSelectIds) {
     const sel = document.getElementById(id) as HTMLSelectElement | null;
@@ -967,7 +947,7 @@ if (ui.settingsCheckSimilarity) {
       }
     });
   }
-  for (const btnId of ['btnCopasOpenBrowserTranslate', 'btnCopasOpenBrowserGlossary', 'btnCopasOpenBrowserAiCheck', 'btnCopasOpenBrowserLive']) {
+  for (const btnId of ['btnCopasOpenBrowserTranslate', 'btnCopasOpenBrowserGlossary', 'btnCopasOpenBrowserAiCheck']) {
     document.getElementById(btnId)?.addEventListener('click', () => {
       void import('./auto-copas/bridge').then(m => m.openCopasBrowser());
     });
@@ -983,13 +963,6 @@ if (ui.settingsCheckSimilarity) {
     state.aiCheckEngine = aiCheckEngineSelect.value === 'copas' ? 'copas' : 'api';
     import('./auto-translate').then(m => m.saveApiSettings());
     syncCopasUi();
-  });
-  const liveEngineSelect = document.getElementById('liveEngineSelect') as HTMLSelectElement | null;
-  liveEngineSelect?.addEventListener('change', () => {
-    state.liveTranslateEngine = liveEngineSelect.value === 'copas' ? 'copas' : 'api';
-    import('./auto-translate').then(m => m.saveApiSettings());
-    syncCopasUi();
-    void import('./luna-modal').then(m => m.refreshLunaTlBadge());
   });
   syncCopasUi();
   const repeatCheck = (ui.checkAutoRepeatOnFailure || document.getElementById('checkAutoRepeatOnFailure')) as HTMLInputElement | null;
@@ -1024,10 +997,6 @@ if (ui.settingsCheckSimilarity) {
   });
 
   ui.btnFileList?.addEventListener('click', () => openFileListModal());
-  ui.btnLunaHookerOpen?.addEventListener('click', () => {
-    if (isAndroidPlatform()) return;
-    void import('./luna-modal').then(m => m.lunaModal.open());
-  });
   ui.btnFileListClose?.addEventListener('click', () => closeFileListModal());
   ui.btnFileListAdd?.addEventListener('click', () => onAddFile());
   ui.btnFileListDelete?.addEventListener('click', () => onDeleteSelectedFiles());
@@ -1724,13 +1693,6 @@ export async function init(): Promise<void> {
   }
 
   Shortcuts.init();
-
-  // The Luna dialog initializes when it is opened.
-  try {
-    overlayController.init();
-  } catch (err) {
-    console.warn('[LunaHooker] Initialization error:', err);
-  }
 
   initMobileViewSwitcher();
 }

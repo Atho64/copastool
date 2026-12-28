@@ -16,14 +16,12 @@ import { normalizeSelectionBatchSize } from './selection';
 import { refreshAll, compileRegexFilter, flashHint } from './render';
 import { renderGlossaryPreview } from './glossary';
 import { queueAutoSave, openModal, closeModal } from './project';
-import { applyHtlMode } from './htl-mode';
 import { prefillIncrement } from './increment';
 import { clearFuriganaCache, initFurigana } from './furigana';
 import { Shortcuts } from './shortcuts';
 
 export type SettingsTabName = 'general' | 'prompts' | 'glossary' | 'shortcuts' | 'plugins';
 
-let settingsOpenToken = 0;
 let initializedSettingsTabs = new Set<SettingsTabName>();
 
 function initializeSettingsTab(tabName: SettingsTabName): void {
@@ -84,55 +82,6 @@ function initializeSettingsTab(tabName: SettingsTabName): void {
     (ui.settingsGlossaryInput as HTMLTextAreaElement).value = state.glossaryText || '';
   }
   initializedSettingsTabs.add(tabName);
-}
-
-function scheduleReferenceLanguageCounts(token: number, lines: typeof state.lines, projectId: typeof state.currentProjectId): void {
-  const updateCounts = () => {
-    const modal = ui.settingsModal as HTMLElement | undefined;
-    if (
-      token !== settingsOpenToken || !modal?.classList.contains('open') ||
-      state.lines !== lines || state.currentProjectId !== projectId
-    ) return;
-
-    let ref1Count = 0;
-    let ref2Count = 0;
-    for (const line of lines) {
-      if (line.ref_lang_1 != null) ref1Count++;
-      if (line.ref_lang_2 != null) ref2Count++;
-    }
-
-    const ref1Input = ui.settingsRefLang1Select as HTMLInputElement | undefined;
-    const ref2Input = ui.settingsRefLang2Select as HTMLInputElement | undefined;
-    if (ref1Input) ref1Input.value = ref1Count ? `Ada (${ref1Count} baris)` : '';
-    if (ref2Input) ref2Input.value = ref2Count ? `Ada (${ref2Count} baris)` : '';
-    if (ui.btnClearRefLang1) (ui.btnClearRefLang1 as HTMLButtonElement).disabled = ref1Count === 0;
-    if (ui.btnClearRefLang2) (ui.btnClearRefLang2 as HTMLButtonElement).disabled = ref2Count === 0;
-  };
-
-  const requestIdle = (window as any).requestIdleCallback as
-    | ((callback: () => void, options?: { timeout: number }) => number)
-    | undefined;
-  if (requestIdle) requestIdle(updateCounts, { timeout: 500 });
-  else window.setTimeout(updateCounts, 32);
-}
-
-export function updateReferenceLanguageCounts(): void {
-  const modal = ui.settingsModal as HTMLElement | undefined;
-  if (!modal || (!modal.classList.contains('open') && !modal.classList.contains('is-open'))) return;
-
-  let ref1Count = 0;
-  let ref2Count = 0;
-  for (const line of state.lines) {
-    if (line.ref_lang_1 != null) ref1Count++;
-    if (line.ref_lang_2 != null) ref2Count++;
-  }
-
-  const ref1Input = ui.settingsRefLang1Select as HTMLInputElement | undefined;
-  const ref2Input = ui.settingsRefLang2Select as HTMLInputElement | undefined;
-  if (ref1Input) ref1Input.value = ref1Count ? `Ada (${ref1Count} baris)` : '';
-  if (ref2Input) ref2Input.value = ref2Count ? `Ada (${ref2Count} baris)` : '';
-  if (ui.btnClearRefLang1) (ui.btnClearRefLang1 as HTMLButtonElement).disabled = ref1Count === 0;
-  if (ui.btnClearRefLang2) (ui.btnClearRefLang2 as HTMLButtonElement).disabled = ref2Count === 0;
 }
 
 export function switchSettingsTab(tabName: SettingsTabName): void {
@@ -197,30 +146,12 @@ export function initSettingsTabs(): void {
 }
 
 export function onOpenSettings(tabName: SettingsTabName = 'general'): void {
-  const openToken = ++settingsOpenToken;
   initializedSettingsTabs = new Set();
   if (ui.settingsSourceLangSelect) (ui.settingsSourceLangSelect as HTMLSelectElement).value = state.sourceLang || 'Japanese';
   if (ui.settingsTargetLangSelect) (ui.settingsTargetLangSelect as HTMLSelectElement).value = state.targetLang || 'Indonesian';
-  if (ui.settingsTranslationModeSelect) {
-    (ui.settingsTranslationModeSelect as HTMLSelectElement).value = state.translationMode || 'ai';
-  }
   if (ui.settingsRegexFilterInput) (ui.settingsRegexFilterInput as HTMLInputElement).value = state.regexFilter || '';
   if (ui.settingsRegexFilterCaseCheck) {
     (ui.settingsRegexFilterCaseCheck as HTMLInputElement).checked = !!state.regexFilterCase;
-  }
-  const isJson = state.projectType === 'json';
-  if (ui.settingsRefLangWrap) {
-    (ui.settingsRefLangWrap as HTMLElement).style.display = isJson ? 'block' : 'none';
-  }
-  if (isJson) {
-    if (ui.settingsRefLang1Select) (ui.settingsRefLang1Select as HTMLInputElement).value = '';
-    if (ui.settingsRefLang2Select) (ui.settingsRefLang2Select as HTMLInputElement).value = '';
-    if (ui.btnImportRefLang1) (ui.btnImportRefLang1 as HTMLButtonElement).disabled = !state.currentProjectId;
-    if (ui.btnImportRefLang2) (ui.btnImportRefLang2 as HTMLButtonElement).disabled = !state.currentProjectId;
-    if (ui.btnImportRefLang1Folder) (ui.btnImportRefLang1Folder as HTMLButtonElement).disabled = !state.currentProjectId;
-    if (ui.btnImportRefLang2Folder) (ui.btnImportRefLang2Folder as HTMLButtonElement).disabled = !state.currentProjectId;
-    if (ui.btnClearRefLang1) (ui.btnClearRefLang1 as HTMLButtonElement).disabled = true;
-    if (ui.btnClearRefLang2) (ui.btnClearRefLang2 as HTMLButtonElement).disabled = true;
   }
   if (ui.settingsDisableEmptyLineValidation) (ui.settingsDisableEmptyLineValidation as HTMLInputElement).checked = !!state.disableEmptyLineValidation;
   if (ui.settingsShowFurigana) (ui.settingsShowFurigana as HTMLInputElement).checked = !!state.showFurigana;
@@ -272,7 +203,6 @@ export function onOpenSettings(tabName: SettingsTabName = 'general'): void {
 
   switchSettingsTab(tabName);
   openModal(ui.settingsModal as HTMLElement);
-  if (isJson) scheduleReferenceLanguageCounts(openToken, state.lines, state.currentProjectId);
 }
 
 export function onOpenPromptsSettings(): void {
@@ -289,7 +219,6 @@ export function onSavePromptSettings(): void {
   initializeSettingsTab('glossary');
   const sourceLang = (ui.settingsSourceLangSelect as HTMLSelectElement)?.value || 'Japanese';
   const targetLang = (ui.settingsTargetLangSelect as HTMLSelectElement)?.value || 'Indonesian';
-  const translationMode = (ui.settingsTranslationModeSelect as HTMLSelectElement)?.value === 'htl' ? 'htl' : 'ai';
   const regexFilter = (ui.settingsRegexFilterInput as HTMLInputElement)?.value || '';
   const regexFilterCase = !!((ui.settingsRegexFilterCaseCheck as HTMLInputElement)?.checked);
   const disableEmptyLineValidation = !!((ui.settingsDisableEmptyLineValidation as HTMLInputElement)?.checked);
@@ -326,7 +255,6 @@ export function onSavePromptSettings(): void {
 
   state.sourceLang = sourceLang;
   state.targetLang = targetLang;
-  state.translationMode = translationMode as any;
   state.regexFilter = regexFilter;
   state.regexFilterCase = regexFilterCase;
   state.disableEmptyLineValidation = disableEmptyLineValidation;
@@ -420,7 +348,6 @@ export function onSavePromptSettings(): void {
   import('./ai-check').then(m => m.renderAiCheckSettingsUI()).catch(() => {});
 
   closeModal(ui.settingsModal as HTMLElement);
-  applyHtlMode();
   if (!oldShowEpubImages && state.showEpubImages && state.projectType === 'epub' && state.epubSourceId) {
     import('./epub-images').then(m => m.preloadEpubImages()).then(() => refreshAll());
   } else {

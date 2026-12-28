@@ -1,4 +1,4 @@
-// English for the markup in index.html and overlay.html.
+// English for the markup in index.html.
 //
 // Keys are the Indonesian text exactly as it appears in the DOM (entities
 // already decoded). Entries whose Indonesian and English text are identical are
@@ -94,11 +94,6 @@ export const UI_EN: Record<string, string> = {
   'Paste Terjemahan Nama': 'Paste Name Translations',
   'Nama Asli': 'Original Name',
   'Terjemahan': 'Translation',
-  'Mode HTL (Human Translation)': 'HTL Mode (Human Translation)',
-  'Klik baris untuk membuka editor dan mengetik terjemahan manual.':
-    'Click a line to open the editor and type the translation manually.',
-  'Referensi 1': 'Reference 1',
-  'Referensi 2': 'Reference 2',
   'Hapus Terjemahan': 'Delete Translation',
   'Hapus (': 'Delete (',
   'Situs AI yang dijalankan browser otomatis': 'AI site the automated browser runs',
@@ -141,9 +136,6 @@ export const UI_EN: Record<string, string> = {
   'Bahasa & Mode': 'Language & Mode',
   'Bahasa Sumber (Source)': 'Source Language',
   'Bahasa Tujuan (Target)': 'Target Language',
-  'Mode Terjemahan': 'Translation Mode',
-  'AI (Bantuan AI)': 'AI (AI-assisted)',
-  'HTL (Manual / Manusia)': 'HTL (Manual / Human)',
   'Regex Filter (Opsional)': 'Regex Filter (Optional)',
   'Contoh: ^[A-Za-z0-9_]+$ atau /pola/flags': 'Example: ^[A-Za-z0-9_]+$ or /pattern/flags',
   'Tampilan': 'Display',
@@ -230,21 +222,6 @@ export const UI_EN: Record<string, string> = {
   'Glosarium': 'Glossary',
   'Shortcut': 'Shortcuts',
   'Tab Pengaturan Proyek': 'Project Settings Tabs',
-  'Referensi Bahasa Tambahan (JSON)': 'Extra Language References (JSON)',
-  'Impor Ref 1': 'Import Ref 1',
-  'Folder Ref 1': 'Ref 1 Folder',
-  'Hapus 1': 'Clear 1',
-  'Impor Ref 2': 'Import Ref 2',
-  'Folder Ref 2': 'Ref 2 Folder',
-  'Hapus 2': 'Clear 2',
-  'Ref 1 - Belum diimpor': 'Ref 1 - not imported yet',
-  'Ref 2 - Belum diimpor': 'Ref 2 - not imported yet',
-  'Impor satu file JSON untuk Referensi 1': 'Import a single JSON file for Reference 1',
-  'Impor seluruh folder JSON untuk Referensi 1': 'Import a whole JSON folder for Reference 1',
-  'Hapus data Referensi 1 dari seluruh baris': 'Clear Reference 1 data from every line',
-  'Impor satu file JSON untuk Referensi 2': 'Import a single JSON file for Reference 2',
-  'Impor seluruh folder JSON untuk Referensi 2': 'Import a whole JSON folder for Reference 2',
-  'Hapus data Referensi 2 dari seluruh baris': 'Clear Reference 2 data from every line',
   'Ekstrak glossary sekalian saat menerjemah (istilah konsisten)':
     'Extract the glossary while translating (consistent terminology)',
   'Aktifkan Auto-Increment baris (mengikuti ukuran Batch Translate)':
@@ -312,8 +289,6 @@ export const UI_EN: Record<string, string> = {
   // ── Line editor modal ───────────────────────────────────────────────────
   'Edit Terjemahan': 'Edit Translation',
   'Teks Asli': 'Original Text',
-  'English (Referensi)': 'English (Reference)',
-  '中文 (Referensi)': '中文 (Reference)',
   'Nama Karakter (Terjemahan)': 'Character Name (Translation)',
   'Terjemahan (Bisa di-replace)': 'Translation (replaceable)',
   'Tandai sebagai sudah diterjemahkan': 'Mark as translated',
@@ -435,57 +410,6 @@ export const UI_EN: Record<string, string> = {
   'untuk menghapus,': 'to clear,',
   'untuk membatalkan.': 'to cancel.',
   'Reset semua shortcut ke default': 'Reset every shortcut to the default',
-
-  // ── Luna hooker modal ───────────────────────────────────────────────────
-  'Terputus': 'Disconnected',
-  'Hook teks dari LunaTranslator, cocokkan ke baris proyek, tampilkan di overlay.':
-    'Hook text from LunaTranslator, match it to project lines, show it in the overlay.',
-  'Koneksi LunaTranslator': 'LunaTranslator Connection',
-  'Hubungkan': 'Connect',
-  'Putuskan': 'Disconnect',
-  ': cek sinkronisasi dialog': ': check dialogue sync',
-  ': terjemahkan otomatis saat bermain': ': translate automatically while playing',
-  'TL Mode aktif': 'TL Mode active',
-  'Model: -': 'Model: -',
-  'Baris mentah yang belum diterjemahkan akan diterjemahkan lalu disimpan.':
-    'Raw lines that are not translated yet will be translated and saved.',
-  'Auto-connect saat CopasTool dibuka': 'Auto-connect when CopasTool opens',
-  'Auto-scroll editor mengikuti dialog': 'Auto-scroll the editor to follow the dialogue',
-  'Jendela melayang selalu di atas game, menampilkan dialog aktif.':
-    'A floating window always on top of the game, showing the active dialogue.',
-  'Buka / Toggle VN Overlay': 'Open / Toggle VN Overlay',
-  'Mode Interaktif: Nonaktif': 'Interactive Mode: Off',
-  'Klik-tembus secara bawaan. Nyalakan': 'Click-through by default. Turn on',
-  'Mode Interaktif': 'Interactive Mode',
-  'untuk menggeser atau menekan tombol overlay.': 'to drag or press the overlay buttons.',
-  'Diagnosa Fullscreen': 'Fullscreen Diagnostics',
-  'VN Overlay hanya tersedia di aplikasi desktop Windows. Hook LunaTranslator tetap bisa dipakai di sini.':
-    'The VN Overlay is only available in the Windows desktop app. The LunaTranslator hook still works here.',
-  'Cara pakai': 'How to use',
-  'Pengaturan': 'Settings',
-  'Layanan Jaringan': 'Network Services',
-  'Pasang Text Hooker ke game yang sedang dimainkan.': 'Attach the Text Hooker to the game you are playing.',
-  'Klik': 'Click',
-  ', lalu': ', then',
-  'Buka VN Overlay': 'Open VN Overlay',
-  'Mesin TL Mode: API (HTTP) atau Copas (browser otomatis)':
-    'TL Mode engine: API (HTTP) or Copas (automated browser)',
-  'Situs AI yang digerakkan Auto Copas': 'AI site driven by Auto Copas',
-  'Terjemahkan baris ini plus N-1 baris berikutnya dalam satu request, supaya dialog selanjutnya sudah siap. 1 = hanya baris aktif.':
-    'Translate this line plus the next N-1 lines in one request so the following dialogue is ready. 1 = only the active line.',
-  'Buka situs di browser otomatis untuk login sekali. Sesi tersimpan.':
-    'Open the site in the automated browser to log in once. The session is kept.',
-
-  // ── VN overlay window (overlay.html) ────────────────────────────────────
-  'LunaTranslator: terputus': 'LunaTranslator: disconnected',
-  'Mode interaktif: klik, geser, dan tombol aktif': 'Interactive mode: click, drag, and buttons active',
-  'Ubah mode interaktif': 'Switch interactive mode',
-  'Transparansi latar (85% → 60% → 35% → 100%)': 'Background opacity (85% → 60% → 35% → 100%)',
-  'Ubah transparansi': 'Change opacity',
-  'Tutup overlay': 'Close the overlay',
-  'Tandai baris ini': 'Bookmark this line',
-  'Bookmark baris': 'Bookmark line',
-  'Menunggu dialog…': 'Waiting for dialogue…',
 
   // ── Interface language picker ───────────────────────────────────────────
   'Bahasa Antarmuka': 'Interface Language',

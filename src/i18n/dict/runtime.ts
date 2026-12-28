@@ -363,27 +363,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Peringatan: Penyimpanan browser hampir penuh ({pct}% terpakai, sisa ~{free} MB). Harap lakukan backup proyek Anda ke .zip!':
     'Warning: browser storage is almost full ({pct}% used, ~{free} MB left). Please back your project up to .zip!',
 
-  // ── Reference languages (HTL) ───────────────────────────────────────────
-  'File JSON harus berupa array of {name, message}.': 'The JSON file must be an array of {name, message}.',
-  'File JSON kosong.': 'The JSON file is empty.',
-  'Referensi bahasa tambahan hanya untuk proyek JSON VNTP.':
-    'Extra language references are only for VNTP JSON projects.',
-  'Impor {n} baris Referensi {slot} ({file}).': 'Imported {n} Reference {slot} lines ({file}).',
-  'Gagal impor Referensi {slot}: {msg}': 'Failed to import Reference {slot}: {msg}',
-  'Tidak ada file JSON dalam folder.': 'No JSON files in the folder.',
-  '{file} → {target} ({n} baris)': '{file} → {target} ({n} lines)',
-  'Impor {n} baris Referensi {slot} dari {files} file.':
-    'Imported {n} Reference {slot} lines from {files} files.',
-  'Tidak ada pasangan: {n} file': 'No match: {n} files',
-  'Impor Referensi {slot} selesai:\n\n{rest}':
-    'Reference {slot} import finished:\n\n{rest}',
-  'Hapus data Referensi {slot} dari semua baris?': 'Clear Reference {slot} data from every line?',
-  'Hapus Referensi {slot}': 'Clear Reference {slot}',
-  'Referensi {slot} dihapus dari semua baris.': 'Reference {slot} cleared from every line.',
-  'Membaca folder Referensi {slot}… {done}/{total}': 'Reading the Reference {slot} folder… {done}/{total}',
-  'Folder tidak berisi file JSON Referensi.': 'The folder contains no reference JSON files.',
-  'Gagal membaca folder Referensi {slot}: {msg}': 'Failed to read the Reference {slot} folder: {msg}',
-
   // ── Name translation ────────────────────────────────────────────────────
   'Disalin {n} nama untuk AI.': 'Copied {n} names for the AI.',
   'Clipboard gagal, prompt dimasukkan ke kotak paste nama.':
@@ -472,24 +451,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Selesai. {n} pelanggaran pada {m} baris ({parts}).': 'Done. {n} violations across {m} lines ({parts}).',
   ' (Baris {n})': ' (Line {n})',
 
-  // ── Live translator / TL mode ───────────────────────────────────────────
-  'API Key CopasTool belum diatur. Buka Pengaturan API di CopasTool.':
-    'The CopasTool API key is not set. Open API Settings in CopasTool.',
-  'Menerjemahkan baris #{n} via Auto Copas...': 'Translating line #{n} via Auto Copas...',
-  'Menerjemahkan baris #{n} via AI...': 'Translating line #{n} via AI...',
-  'Respons dari situs AI kosong': 'The response from the AI site is empty',
-  'Respons API kosong': 'The API response is empty',
-  'Respons AI tidak bisa diurai sebagai terjemahan (format tidak dikenali).':
-    'The AI response could not be parsed as a translation (unrecognized format).',
-  '{n} baris tidak ada di respons, dilewati.': '{n} lines are missing from the response and were skipped.',
-  'Baris aktif tidak ada di respons batch (baris lain tersimpan).':
-    'The active line is missing from the batch response (the other lines were saved).',
-  'Auto Copas hanya tersedia di aplikasi native (Windows atau Android).':
-    'Auto Copas is only available in the native app (Windows or Android).',
-  'Auto Copas sedang dipakai proses {name}. Hentikan dulu sebelum memakai TL Mode.':
-    'Auto Copas is busy with {name}. Stop it before using TL Mode.',
-  'Respons AI tidak memuat teks terjemahan.': 'The AI response contains no translation text.',
-
   // ── Increment ───────────────────────────────────────────────────────────
   ' Semua baris sudah tercakup.': ' Every line is already covered.',
   ' Auto-increment: Baris {a}–{b} terpilih.': ' Auto-increment: lines {a}–{b} selected.',
@@ -526,53 +487,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Import selesai dari {title}: {a} baru, {b} diperbarui.':
     'Import finished from {title}: {a} new, {b} updated.',
   'Gagal import AniList: {msg}': 'AniList import failed: {msg}',
-
-  // ── Luna hooker / overlay ───────────────────────────────────────────────
-  'Menerjemahkan dialog lewat {label} di browser otomatis (login sekali via Buka Browser)':
-    'Translating dialogue through {label} in the automated browser (log in once via Open Browser)',
-  '{model}: dipakai untuk menerjemahkan dialog mentah':
-    '{model}: used to translate raw dialogue',
-  'API Key belum diisi': 'The API key is not filled in yet',
-  'Isi API Key di Setting → API Global, atau pilih mesin Copas di TL Mode':
-    'Fill in the API key in Settings → Global API, or pick the Copas engine in TL Mode',
-  'Buka Overlay': 'Open Overlay',
-  'Diagnosa hanya di aplikasi native Windows.': 'Diagnostics only work in the native Windows app.',
-  'Overlay belum dibuka.': 'The overlay is not open yet.',
-  'TIDAK': 'NO',
-  'Interaktif: overlay tutup': 'Interactive: overlay closed',
-  'Buka overlay dulu': 'Open the overlay first',
-  'Overlay menerima klik, matikan agar klik masuk ke game':
-    'The overlay captures clicks; turn it off so clicks reach the game',
-  'Klik-tembus, nyalakan untuk menggeser / tekan tombol':
-    'Click-through; turn it on to drag / press the buttons',
-  'Batch 1: hanya baris aktif yang diterjemahkan.': 'Batch 1: only the active line is translated.',
-  'Batch {n}: baris aktif + {m} baris berikutnya diterjemahkan sekaligus, ':
-    'Batch {n}: the active line + {m} following lines are translated at once, ',
-  'jadi dialog selanjutnya sudah siap saat hook sampai ke sana.':
-    'so the next dialogue is ready when the hook reaches it.',
-  'Buka / Toggle Overlay': 'Open / Toggle Overlay',
-  'Gagal inisialisasi WebSocket: {msg}': 'WebSocket initialization failed: {msg}',
-  'Gagal terhubung ke ws://{host}:{port}': 'Failed to connect to ws://{host}:{port}',
-  'Terputus dari LunaTranslator. Menjadwalkan koneksi ulang...':
-    'Disconnected from LunaTranslator. Scheduling a reconnect...',
-  'TL Mode: baris mentah diterjemahkan otomatis via API':
-    'TL Mode: raw lines are translated automatically via the API',
-  'Check Mode: cek sinkronisasi/QA dialog': 'Check Mode: check dialogue sync/QA',
-  'Cocok lewat teks terjemahan': 'Matched through the translated text',
-  'Menerjemahkan…': 'Translating…',
-  'Belum diterjemahkan': 'Not translated yet',
-  'Hapus tanda': 'Remove the mark',
-  'Tandai baris ini': 'Mark this line',
-  'Interaktif: klik & geser aktif': 'Interactive: click & drag active',
-  'Klik-tembus: klik masuk ke game': 'Click-through: clicks reach the game',
-  'Belum ada proyek': 'No project yet',
-  'Tidak ada proyek terbuka': 'No project is open',
-  'Proyek kosong di CopasTool': 'The project is empty in CopasTool',
-  'Terjemahan': 'Translation',
-  'TL Mode: Menyiapkan terjemahan #{n}{note}...': 'TL Mode: preparing the translation of #{n}{note}...',
-  'TL selesai #{n} ({engine})': 'TL done #{n} ({engine})',
-  'Gagal TL: {msg}': 'TL failed: {msg}',
-  'Teks tidak ditemukan di proyek': 'Text not found in the project',
 
   // ── Semi-auto Copas ─────────────────────────────────────────────────────
   'Tutup Bubble': 'Close Bubble',

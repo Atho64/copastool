@@ -198,7 +198,6 @@
             <button id="btnFileList" class="dropdown-item" disabled><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13h4"/><path d="M10 17h4"/></svg><span>Daftar File</span></button>
             <button id="btnQaCheck" class="dropdown-item" disabled><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg><span>Validasi QC</span></button>
             <button id="btnTextReplacer" class="dropdown-item"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg><span>Text Replacer</span></button>
-            <button id="btnLunaHookerOpen" class="dropdown-item"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="15" x="2" y="4" rx="2"/><polyline points="8 20 12 20 16 20"/></svg><span>Luna Hooker &amp; VN Overlay</span></button>
             <hr class="dropdown-divider">
           </div>
         </div>
@@ -266,17 +265,17 @@
           </div>
         </div>
 
-        <div class="tabs-wrap mb-2 workspace-ai-tabs" data-htl-hide="true" role="tablist" aria-label="Workspace sections">
+        <div class="tabs-wrap mb-2 workspace-ai-tabs" role="tablist" aria-label="Workspace sections">
           <button id="tabTranslate" class="btn btn-primary grow" role="tab" aria-selected="true">Translate</button>
-          <button id="tabGlossary" class="btn btn-outline grow workspace-ai-tab" data-htl-hide="true" role="tab" aria-selected="false">Glossary</button>
-          <button id="tabAiCheck" class="btn btn-outline grow workspace-ai-tab" data-htl-hide="true" role="tab" aria-selected="false">AI Check</button>
+          <button id="tabGlossary" class="btn btn-outline grow workspace-ai-tab" role="tab" aria-selected="false">Glossary</button>
+          <button id="tabAiCheck" class="btn btn-outline grow workspace-ai-tab" role="tab" aria-selected="false">AI Check</button>
           <button id="tabDelete" class="btn btn-outline grow text-danger" style="border-color: rgba(239, 68, 68, 0.3);" role="tab" aria-selected="false">Hapus</button>
         </div>
 
-        <div id="copyStatus" class="status-toast empty" data-htl-hide="true"></div>
+        <div id="copyStatus" class="status-toast empty"></div>
 
         <div id="viewTranslate">
-          <div class="card-box is-primary mb-2" data-htl-hide="true">
+          <div class="card-box is-primary mb-2">
             <button id="btnCopyForAi" class="btn btn-primary w-full mb-1" disabled>Copy (<span id="copyCount">0</span>)</button>
             <div class="flex gap-2"><select id="aiTranslateModeSelect" class="text-input" style="width: auto;"><option value="auto">Auto</option><option value="agent">Agent</option><option value="copas">Copas (Beta)</option></select><button id="btnAutoTranslate" class="btn btn-success grow" disabled>Auto Translate</button></div>
             <div id="copasRowTranslate" class="flex gap-2 wrap mt-1 mb-1" style="display: none;">
@@ -291,16 +290,16 @@
             <div id="semiAutoCopasStatus" class="hint m-0 mb-1" style="display: none; font-size: 11px; line-height: 1.4;"></div>
             <label class="checkbox-line mt-1" title="Jika gagal, ulangi batch yang sama terus sampai dihentikan (jeda pakai RPM)"><input id="checkAutoRepeatOnFailure" type="checkbox" /> Ulangi jika gagal</label>
           </div>
-          <div id="glossaryPreviewWrap" class="glossary-preview" hidden data-htl-hide="true">
+          <div id="glossaryPreviewWrap" class="glossary-preview" hidden>
             <div class="section-label mt-0">Glossary yang ikut terkirim</div>
             <pre id="glossaryPreviewText" class="mono glossary-preview-text" data-i18n-skip></pre>
           </div>
-          <label class="section-label" for="pasteArea" data-htl-hide="true">Paste Terjemahan</label>
-          <textarea id="pasteArea" class="mono input-area" placeholder="Paste hasil dari AI di sini..." disabled data-htl-hide="true"></textarea>
-          <div class="inline-actions mt-2" data-htl-hide="true">
+          <label class="section-label" for="pasteArea">Paste Terjemahan</label>
+          <textarea id="pasteArea" class="mono input-area" placeholder="Paste hasil dari AI di sini..." disabled></textarea>
+          <div class="inline-actions mt-2">
             <button id="btnApply" class="btn btn-success grow" disabled>Terapkan</button>
           </div>
-          <details class="collapsible-section mt-3 mb-2" data-htl-hide="true">
+          <details class="collapsible-section mt-3 mb-2">
             <summary class="collapsible-summary">
               <span class="collapsible-title">
                 <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
@@ -331,20 +330,6 @@
               </div>
             </div>
           </details>
-          <div id="viewHtlPlaceholder" data-htl-show="true" style="display: none;">
-            <div class="card-box mb-2" style="border-color: rgba(200, 78, 24, 0.25);">
-              <label class="section-label mt-0">Mode HTL (Human Translation)</label>
-              <p class="hint">Klik baris untuk membuka editor dan mengetik terjemahan manual.</p>
-            </div>
-            <div class="card-box mb-2" id="htlRefLang1Box" data-htl-show="true" style="display: none;">
-              <label class="section-label mt-0" id="htlRefLang1Label">Referensi 1</label>
-              <pre id="htlRefLang1Text" class="mono" style="max-height: 240px; overflow: auto; background: rgba(0,0,0,0.2); padding: 8px; border-radius: 6px; white-space: pre-wrap; font-size: 12px;"></pre>
-            </div>
-            <div class="card-box mb-2" id="htlRefLang2Box" data-htl-show="true" style="display: none;">
-              <label class="section-label mt-0" id="htlRefLang2Label">Referensi 2</label>
-              <pre id="htlRefLang2Text" class="mono" style="max-height: 240px; overflow: auto; background: rgba(0,0,0,0.2); padding: 8px; border-radius: 6px; white-space: pre-wrap; font-size: 12px;"></pre>
-            </div>
-          </div>
         </div>
 
         <div id="viewDelete" style="display: none;">
@@ -449,10 +434,6 @@
   <input id="importTranslatedFolderInput" type="file" accept=".json,.epub" webkitdirectory directory multiple hidden />
   <input id="restoreProjectInput" type="file" accept=".copas,.copas.zip,.cstl,.cstl.zip" hidden />
   <input id="glossaryFileInput" type="file" accept=".txt,.glossary,.md" hidden />
-  <input id="refLang1Input" type="file" accept=".json" hidden />
-  <input id="refLang2Input" type="file" accept=".json" hidden />
-  <input id="refLang1FolderInput" type="file" accept=".json" webkitdirectory directory multiple hidden />
-  <input id="refLang2FolderInput" type="file" accept=".json" webkitdirectory directory multiple hidden />
 
   <div id="dashboardSettingsModal" class="modal-backdrop">
     <div class="modal modal-wide">
@@ -484,13 +465,6 @@
                 <option value="Japanese">Japanese</option>
               </select>
             </div>
-          </div>
-          <div class="mt-2">
-            <label class="form-label" for="dsTranslationMode">Mode Terjemahan</label>
-            <select id="dsTranslationMode" class="text-input w-full">
-              <option value="ai">AI (Bantuan AI)</option>
-              <option value="htl">HTL (Manual / Manusia)</option>
-            </select>
           </div>
           <div class="mt-2">
             <div style="display: flex; justify-content: space-between; align-items: center;">
@@ -890,13 +864,6 @@
               </div>
             </div>
             <div class="mt-2">
-              <label class="form-label" for="settingsTranslationModeSelect">Mode Terjemahan</label>
-              <select id="settingsTranslationModeSelect" class="text-input w-full">
-                <option value="ai">AI (Bantuan AI)</option>
-                <option value="htl">HTL (Manual / Manusia)</option>
-              </select>
-            </div>
-            <div class="mt-2">
               <div style="display: flex; justify-content: space-between; align-items: center;">
                 <label class="form-label" for="settingsRegexFilterInput">Regex Filter (Opsional)</label>
                 <label style="cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); white-space: nowrap;">
@@ -907,34 +874,6 @@
               <input id="settingsRegexFilterInput" class="text-input w-full" type="text" placeholder="Contoh: ^[A-Za-z0-9_]+$ atau /pola/flags" />
             </div>
 
-            <div class="mt-3" id="settingsRefLangWrap">
-              <label class="form-label" style="margin-bottom: 6px;">Referensi Bahasa Tambahan (JSON)</label>
-              <div class="ref-lang-grid">
-                <div class="ref-lang-card">
-                  <div class="ref-lang-card-header">
-                    <span class="ref-lang-badge">Ref 1</span>
-                  </div>
-                  <input id="settingsRefLang1Select" class="text-input w-full" type="text" placeholder="Ref 1 - Belum diimpor" readonly />
-                  <div class="ref-lang-actions">
-                    <button id="btnImportRefLang1" class="btn btn-sm btn-outline" disabled title="Impor satu file JSON untuk Referensi 1">Impor Ref 1</button>
-                    <button id="btnImportRefLang1Folder" class="btn btn-sm btn-outline" disabled title="Impor seluruh folder JSON untuk Referensi 1">Folder Ref 1</button>
-                    <button id="btnClearRefLang1" class="btn btn-sm btn-danger" disabled title="Hapus data Referensi 1 dari seluruh baris">Hapus 1</button>
-                  </div>
-                </div>
-
-                <div class="ref-lang-card">
-                  <div class="ref-lang-card-header">
-                    <span class="ref-lang-badge">Ref 2</span>
-                  </div>
-                  <input id="settingsRefLang2Select" class="text-input w-full" type="text" placeholder="Ref 2 - Belum diimpor" readonly />
-                  <div class="ref-lang-actions">
-                    <button id="btnImportRefLang2" class="btn btn-sm btn-outline" disabled title="Impor satu file JSON untuk Referensi 2">Impor Ref 2</button>
-                    <button id="btnImportRefLang2Folder" class="btn btn-sm btn-outline" disabled title="Impor seluruh folder JSON untuk Referensi 2">Folder Ref 2</button>
-                    <button id="btnClearRefLang2" class="btn btn-sm btn-danger" disabled title="Hapus data Referensi 2 dari seluruh baris">Hapus 2</button>
-                  </div>
-                </div>
-              </div>
-            </div>
           </div>
 
           <div class="settings-section">
@@ -1370,14 +1309,6 @@
       <div class="modal-body">
       <label class="section-label">Teks Asli</label>
       <textarea id="lineOriginalView" class="mono input-area small" readonly></textarea>
-      <div id="jsonRefLang1Wrap" style="display:none;">
-        <label class="section-label mt-2 ref-lang-label" id="lineRefLang1Label"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14" /><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" /></svg> Referensi 1</label>
-        <textarea id="lineRefLang1View" class="mono input-area small ref-lang" readonly></textarea>
-      </div>
-      <div id="jsonRefLang2Wrap" style="display:none;">
-        <label class="section-label mt-2 ref-lang-label" id="lineRefLang2Label"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14" /><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" /></svg> Referensi 2</label>
-        <textarea id="lineRefLang2View" class="mono input-area small ref-lang" readonly></textarea>
-      </div>
       <div id="lineNameWrap">
         <label class="section-label mt-2">Nama Karakter (Terjemahan)</label>
         <input id="lineNameInput" class="mono text-input w-full" type="text" />
@@ -1500,11 +1431,11 @@
       </div>
     </div>
   </div>
-  <button id="btnFloatingApiSettings" class="floating-btn fb-stack-1" title="Pengaturan API Global" data-htl-hide="true">
+  <button id="btnFloatingApiSettings" class="floating-btn fb-stack-1" title="Pengaturan API Global">
     <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" /></svg>
   </button>
   
-  <button id="btnFloatingAiAgent" class="floating-btn fb-stack-2" title="CSTL AI Agent" data-htl-hide="true">
+  <button id="btnFloatingAiAgent" class="floating-btn fb-stack-2" title="CSTL AI Agent">
     <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /></svg>
   </button>
 
@@ -1884,139 +1815,6 @@
       <div class="modal-actions mt-3">
         <span class="grow"></span>
         <button id="btnShortcutsClose" class="btn btn-primary" type="button">Tutup</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="lunaHookerModal" class="modal-backdrop">
-    <div class="modal modal-wide">
-      <div class="modal-head flex-between">
-        <div class="flex-center gap-2">
-          <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="15" x="2" y="4" rx="2"/><polyline points="8 20 12 20 16 20"/></svg>
-          <h3 class="m-0">LunaTranslator &amp; VN Overlay</h3>
-        </div>
-        <span id="lunaModalStatusBadge" class="bubble-badge">Terputus</span>
-      </div>
-      <div class="modal-body">
-        <p class="hint m-0 mb-3">Hook teks dari LunaTranslator, cocokkan ke baris proyek, tampilkan di overlay.</p>
-
-        <div class="settings-section mb-3">
-          <div class="settings-section-title">Koneksi LunaTranslator</div>
-          <div class="flex gap-2 wrap mb-2">
-            <div style="flex: 2; min-width: 180px;">
-              <label class="form-label" for="lunaHostInput">Host:</label>
-              <input type="text" id="lunaHostInput" class="text-input w-full" value="127.0.0.1" placeholder="127.0.0.1" />
-            </div>
-            <div style="flex: 1; min-width: 120px;">
-              <label class="form-label" for="lunaPortInput">Port:</label>
-              <input type="number" id="lunaPortInput" class="text-input w-full" value="2333" placeholder="2333" />
-            </div>
-          </div>
-          <div class="flex gap-2 wrap flex-center">
-            <button id="btnLunaConnect" class="btn btn-primary" type="button">Hubungkan</button>
-            <button id="btnLunaDisconnect" class="btn btn-outline" type="button" disabled>Putuskan</button>
-            <span id="lunaConnectionLog" class="hint" style="font-size: 12px; margin-left: 8px;" data-i18n-skip></span>
-          </div>
-        </div>
-
-        <div class="settings-section mb-3">
-          <div class="settings-section-title">Mode</div>
-          <div class="flex gap-4 wrap mb-2">
-            <label class="radio-label flex-center gap-1" style="cursor: pointer;">
-              <input type="radio" name="lunaOperatingMode" id="rbLunaModeCheck" value="check" checked />
-              <span><strong>Check</strong>: cek sinkronisasi dialog</span>
-            </label>
-            <label class="radio-label flex-center gap-1" style="cursor: pointer;">
-              <input type="radio" name="lunaOperatingMode" id="rbLunaModeTl" value="tl" />
-              <span><strong>TL</strong>: terjemahkan otomatis saat bermain</span>
-            </label>
-          </div>
-          <div id="lunaTlModeInfo" class="sub-card p-2 mb-2" style="display: none; background: rgba(56, 189, 248, 0.08); border-left: 3px solid #38bdf8; border-radius: 4px; font-size: 12px; line-height: 1.45;">
-            <div class="luna-tl-info-head">
-              <strong style="color: #38bdf8;">TL Mode aktif</strong>
-              <span id="lunaTlModelBadge" class="luna-tl-model-badge">Model: -</span>
-            </div>
-            <div class="hint mt-1">Baris mentah yang belum diterjemahkan akan diterjemahkan lalu disimpan.</div>
-            <div class="flex gap-2 wrap flex-center mt-2">
-              <select id="liveEngineSelect" class="text-input" style="width: auto;" title="Mesin TL Mode: API (HTTP) atau Copas (browser otomatis)">
-                <option value="api">API</option>
-                <option value="copas">Copas (Beta)</option>
-              </select>
-              <select id="copasTargetSelectLive" class="text-input" style="width: auto;" title="Situs AI yang digerakkan Auto Copas"></select>
-              <label class="flex-center gap-1" style="font-size: 12px;" title="Terjemahkan baris ini plus N-1 baris berikutnya dalam satu request, supaya dialog selanjutnya sudah siap. 1 = hanya baris aktif.">
-                <span>Batch</span>
-                <input type="number" id="liveBatchSizeInput" class="text-input" style="width: 62px;" min="1" max="20" step="1" value="1" />
-              </label>
-              <button id="btnCopasOpenBrowserLive" type="button" class="btn btn-outline btn-sm flex-center gap-1" title="Buka situs di browser otomatis untuk login sekali. Sesi tersimpan.">
-                <svg class="lucide-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /><path d="M2 12h20" /></svg>
-                <span>Buka Browser</span>
-              </button>
-            </div>
-            <div id="copasStatusLive" class="hint mt-1" style="display: none; font-size: 11px; line-height: 1.4;"></div>
-            <div id="liveBatchHint" class="hint mt-1" style="font-size: 11px; line-height: 1.4;"></div>
-          </div>
-        </div>
-
-        <div class="settings-section mb-3">
-          <div class="settings-section-title">Playtesting</div>
-          <label class="checkbox-label mb-2">
-            <input type="checkbox" id="chkLunaAutoConnect" />
-            <span>Auto-connect saat CopasTool dibuka</span>
-          </label>
-          <label class="checkbox-label mb-2">
-            <input type="checkbox" id="chkLunaAutoScroll" checked />
-            <span>Auto-scroll editor mengikuti dialog</span>
-          </label>
-        </div>
-
-        <div class="settings-section mb-2" id="vnOverlaySection">
-          <div class="settings-section-title">VN Overlay (Windows)</div>
-          <p class="hint m-0 mb-2">Jendela melayang selalu di atas game, menampilkan dialog aktif.</p>
-          <div class="flex gap-2 wrap mb-2">
-            <button id="btnToggleOverlay" class="btn btn-success" type="button">
-              <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="15" x="2" y="4" rx="2"/><polyline points="8 20 12 20 16 20"/></svg>
-              <span>Buka / Toggle VN Overlay</span>
-            </button>
-            <button id="btnOverlayInteractive" class="btn btn-outline" type="button">
-              <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a4 4 0 0 1 6 0"/><path d="M5 10.76a8 8 0 0 1 14 0"/></svg>
-              <span>Mode Interaktif: Nonaktif</span>
-            </button>
-          </div>
-          <p class="hint m-0" style="font-size: 11.5px;">
-            Klik-tembus secara bawaan. Nyalakan <strong>Mode Interaktif</strong> untuk menggeser atau menekan tombol overlay.
-          </p>
-          <div class="flex gap-2 wrap mt-2">
-            <button id="btnOverlayDiagnose" class="btn btn-outline" type="button">
-              <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>
-              <span>Diagnosa Fullscreen</span>
-            </button>
-          </div>
-          <pre id="overlayDiagnosticOut" class="hint" style="display: none; margin-top: 8px; padding: 8px; background: rgba(0,0,0,0.35); border-radius: 4px; font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;" data-i18n-skip></pre>
-        </div>
-
-        <!-- Android/PWA: the overlay needs Win32 SetWindowPos + DWM to beat a
-             fullscreen game's z-order; the Rust command refuses outside desktop,
-             so hide the controls instead (see luna-modal.ts). -->
-        <p class="hint m-0 mb-3" id="vnOverlayUnsupportedNote" style="display: none;">
-          VN Overlay hanya tersedia di aplikasi desktop Windows. Hook LunaTranslator tetap bisa dipakai di sini.
-        </p>
-
-        <details class="collapsible-section mt-3">
-          <summary class="collapsible-summary">
-            <span class="collapsible-title">Cara pakai</span>
-          </summary>
-          <div style="padding: 0 12px 10px; font-size: 12px; line-height: 1.55;">
-            <ol style="margin-left: 18px;">
-              <li>LunaTranslator &rarr; <em>Pengaturan</em> &rarr; <em>Layanan Jaringan</em> &rarr; port <code>2333</code>.</li>
-              <li>Pasang Text Hooker ke game yang sedang dimainkan.</li>
-              <li>Klik <strong>Hubungkan</strong>, lalu <strong>Buka VN Overlay</strong>.</li>
-            </ol>
-          </div>
-        </details>
-      </div>
-      <div class="modal-actions mt-3">
-        <span class="grow"></span>
-        <button id="btnLunaModalClose" class="btn btn-primary" type="button">Tutup</button>
       </div>
     </div>
   </div>

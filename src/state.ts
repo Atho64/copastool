@@ -44,16 +44,12 @@ export const state: AppState = {
   aiTranslateMode: 'auto',
   glossaryEngine: 'api',
   aiCheckEngine: 'api',
-  liveTranslateEngine: 'api',
-  liveBatchSize: 1,
   copasTarget: 'gemini',
   tavilyApiKey: '',
   agentMaxTurns: 10,
   currentProjectId: null,
   projectName: '',
   projectType: '',
-  translationMode: 'ai', // "ai" or "htl"; HTL hides all AI features
-  jsonRefLang: '', // optional reference language code for json projects: "en", "zh", etc. (empty = disabled)
   epubTags: 'p',
   epubSourceId: null,
   epubImages: [],
@@ -207,10 +203,6 @@ export function normalizeLineDict(line: any): Line {
     trans_message: fastNormalizeText(line.trans_message, { preserveTrailingSpace: true }) || '',
     is_translated: Boolean(line.is_translated),
     ...(line.bookmarked != null ? { bookmarked: Boolean(line.bookmarked) } : {}),
-    ...(line.ref_lang_1 != null ? { ref_lang_1: String(line.ref_lang_1) } : {}),
-    ...(line.ref_lang_1_name != null ? { ref_lang_1_name: String(line.ref_lang_1_name) } : {}),
-    ...(line.ref_lang_2 != null ? { ref_lang_2: String(line.ref_lang_2) } : {}),
-    ...(line.ref_lang_2_name != null ? { ref_lang_2_name: String(line.ref_lang_2_name) } : {}),
   };
   if (line.epub_selector != null) normalized.epub_selector = String(line.epub_selector);
   if (line.epub_id != null) normalized.epub_id = String(line.epub_id);

@@ -7,7 +7,6 @@ import { applyAgentTranslations, clearAgentTranslations, onUndoLastApply, onRedo
 import { queueAutoSave } from './project';
 import { refreshAll, pushUndoSnapshot } from './render';
 import { renderGlossaryPreview, mergeGlossaryEntries } from './glossary';
-import { applyHtlMode } from './htl-mode';
 import { fetchVndbVnByName, fetchVndbCharacters, fetchAnilistMediaByName, fetchAnilistMediaCharacters, collectVndbGlossaryEntries, collectAnilistGlossaryEntries, applyVndbNameTranslations } from './vndb-anilist';
 import type { Line } from './types';
 import type { AgentMemory, MemoryCategory, MemoryScope } from './types';
@@ -632,9 +631,6 @@ function toggleSetting(settingName: string, value: any): string {
 
   if (field === 'fontSize') {
     document.documentElement.style.setProperty('--content-font-size', applied + 'px');
-  }
-  if (field === 'translationMode') {
-    applyHtlMode();
   }
   refreshAll();
   renderGlossaryPreview();

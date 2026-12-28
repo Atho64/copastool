@@ -1,5 +1,5 @@
 // Regression tests for Auto Copas page-script invariants.
-// Exits non-zero on the first failed check, like test-hook-matcher.mjs.
+// Exits non-zero on the first failed check.
 //
 // These guard the parts of the automation that silently rot when an AI site
 // renames a control: a missed stop-button label turns completion detection off

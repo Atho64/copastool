@@ -45,7 +45,6 @@ export default defineConfig(() => ({
     rollupOptions: {
       input: {
         main: path.resolve(import.meta.dirname, 'index.html'),
-        overlay: path.resolve(import.meta.dirname, 'overlay.html'),
       },
     },
   },

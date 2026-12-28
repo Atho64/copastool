@@ -1,5 +1,5 @@
 // Regression tests for pasted-translation text handling.
-// Exits non-zero on the first failed check, like test-hook-matcher.mjs.
+// Exits non-zero on the first failed check.
 //
 // Two behaviours are easy to break silently and invisible until a user notices
 // lost data, so they are pinned here:

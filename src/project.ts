@@ -60,7 +60,6 @@ async function flashHintAsync(msg: string, keepAlive?: boolean) { return (await 
 function flashHint(msg: string, keepAlive?: boolean) { Promise.resolve(RenderModule).then(m => m.flashHint(msg, keepAlive)); }
 async function updateButtonStates() { return (await Promise.resolve(RenderModule)).updateButtonStates(); }
 async function updateStatusBar() { return (await Promise.resolve(RenderModule)).updateStatusBar(); }
-async function applyHtlMode() { return (await import('./htl-mode')).applyHtlMode(); }
 
 export function openModal(el: HTMLElement): void { el.classList.add('open'); }
 export function closeModal(el: HTMLElement): void {
@@ -141,7 +140,6 @@ export function getDefaultSettings(): Record<string, any> {
     const saved = localStorage.getItem(DS_STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (!parsed.translationMode) parsed.translationMode = 'ai';
       if (parsed.promptHeader) parsed.promptHeader = migrateLegacyPrompt(parsed.promptHeader, parsed.promptHeader);
       if (parsed.glossaryPrompt) parsed.glossaryPrompt = migrateLegacyPrompt(parsed.glossaryPrompt, parsed.glossaryPrompt);
       if (parsed.aiCheckPrompt) parsed.aiCheckPrompt = migrateLegacyPrompt(parsed.aiCheckPrompt, parsed.aiCheckPrompt);
@@ -154,7 +152,6 @@ export function getDefaultSettings(): Record<string, any> {
   return {
     sourceLang: 'Japanese',
     targetLang: 'Indonesian',
-    translationMode: 'ai',
     aiFormat: DEFAULT_AI_TRANSLATION_FORMAT,
     useDialogueTags: true,
     contextLines: 10,
@@ -204,7 +201,6 @@ export function openDashboardSettings(): void {
   const d = getDefaultSettings();
   if (ui.dsSourceLang) (ui.dsSourceLang as HTMLSelectElement).value = d.sourceLang || 'Japanese';
   if (ui.dsTargetLang) (ui.dsTargetLang as HTMLSelectElement).value = d.targetLang || 'Indonesian';
-  if (ui.dsTranslationMode) (ui.dsTranslationMode as HTMLSelectElement).value = d.translationMode || 'ai';
   if (ui.dsAiFormat) (ui.dsAiFormat as HTMLSelectElement).value = d.aiFormat || DEFAULT_AI_TRANSLATION_FORMAT;
   if (ui.dsUseDialogueTags) (ui.dsUseDialogueTags as HTMLInputElement).checked = d.useDialogueTags !== false;
   if (ui.dsContextLines) (ui.dsContextLines as HTMLInputElement).value = String(d.contextLines !== undefined ? d.contextLines : 10);
@@ -266,7 +262,6 @@ export function saveDashboardSettings(): void {
   const d = getDefaultSettings();
   if (ui.dsSourceLang) d.sourceLang = (ui.dsSourceLang as HTMLSelectElement).value;
   if (ui.dsTargetLang) d.targetLang = (ui.dsTargetLang as HTMLSelectElement).value;
-  if (ui.dsTranslationMode) d.translationMode = (ui.dsTranslationMode as HTMLSelectElement)?.value === 'htl' ? 'htl' : 'ai';
   if (ui.dsAiFormat) d.aiFormat = (ui.dsAiFormat as HTMLSelectElement).value;
   if (ui.dsUseDialogueTags) d.useDialogueTags = (ui.dsUseDialogueTags as HTMLInputElement).checked;
   if (ui.dsContextLines) d.contextLines = parseInt((ui.dsContextLines as HTMLInputElement).value) || 10;
@@ -510,7 +505,6 @@ export function syncProjectMetaCache(id: string, dataObj: any): void {
     totalLines: lines.length,
     translatedLines,
     projectType: dataObj.projectType,
-    translationMode: dataObj.translationMode,
     customParserId: dataObj.custom_parser_id || null,
   });
 }
@@ -803,10 +797,6 @@ export function renderDashboardProjects(): void {
         badgeTitle = p.customParserId ? 'Plugin parser sudah tidak ada, ekspor jatuh ke JSON' : '';
       }
     }
-    if (p.translationMode === 'htl') {
-      badgeText += ' • HTL';
-    }
-
     card.innerHTML = `
       <div class="project-card-header">
         <h3 title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</h3>
@@ -924,8 +914,7 @@ export function buildProjectScaffold(
   const d = getDefaultSettings();
   return {
     version: APP_VERSION, projectName, projectType,
-    translationMode: d.translationMode || 'ai',
-    jsonRefLang: '', epubTags: d.epubTags || 'p', epubSourceId: null,
+    epubTags: d.epubTags || 'p', epubSourceId: null,
     custom_parser_id: null,
     source_lang: d.sourceLang || 'Japanese',
     target_lang: d.targetLang || 'Indonesian',
@@ -1241,7 +1230,6 @@ function buildProjectPersistenceData(): Record<string, any> {
   return {
     version: APP_VERSION, projectName: state.projectName, projectType: state.projectType,
     source_lang: state.sourceLang, target_lang: state.targetLang,
-    translationMode: state.translationMode || 'ai', jsonRefLang: state.jsonRefLang || '',
     epubTags: state.epubTags, epubSourceId: state.epubSourceId,
     epub_images: state.epubImages,
     custom_parser_id: state.customParserId,
@@ -1715,8 +1703,6 @@ export async function openProject(id: string, data: any): Promise<void> {
   state.projectLoggingEnabled = !!getDefaultSettings().enableLogging;
   state.sourceLang = data.source_lang || state.sourceLang || 'Japanese';
   state.targetLang = data.target_lang || state.targetLang || 'Indonesian';
-  state.translationMode = data.translationMode || 'ai';
-  state.jsonRefLang = data.jsonRefLang || '';
   state.epubTags = data.epubTags || 'p';
   state.epubSourceId = data.epubSourceId || null;
   // Parser-plugin sidecar, same guard. LAZY v2: proyek besar tidak memuat semua file
@@ -1873,9 +1859,7 @@ export async function openProject(id: string, data: any): Promise<void> {
     renderSessionsPanel();
     updateTokenMeter();
   });
-  (ui.projectNameDisplay as HTMLElement).textContent = state.translationMode === 'htl'
-    ? `${state.projectName} [HTL]`
-    : state.projectName;
+  (ui.projectNameDisplay as HTMLElement).textContent = state.projectName;
   (ui.dashboardView as HTMLElement).classList.remove('open');
   (ui.workspaceView as HTMLElement).style.display = 'flex';
   await new Promise(r => setTimeout(r, 0));
@@ -1889,7 +1873,6 @@ export async function openProject(id: string, data: any): Promise<void> {
     prefillIncrement();
   }
   console.info(`[CSTL] openProject "${state.projectName}": ${state.lines.length} baris, workspace siap dalam ${Math.round(performance.now() - openStartedAt)}ms`);
-  applyHtlMode();
   switchWorkspaceTab('translate');
   import('./ai-check').then(m => m.renderAiCheckSettingsUI()).catch(() => {});
   applyProjectLoggingVisibility();
@@ -2026,7 +2009,6 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
     Object.assign(safeData, {
       version: APP_VERSION, projectName: name, projectType: p.projectType || 'json',
       source_lang: p.source_lang || 'Japanese', target_lang: p.target_lang || 'Indonesian',
-      translationMode: p.translationMode || 'ai', jsonRefLang: p.jsonRefLang || '',
       epubTags: p.epubTags || 'p', epubSourceId: restoredEpubSourceId,
       custom_parser_id: p.custom_parser_id || null,
       updatedAt: Date.now(), regex_filter: p.regex_filter || '',

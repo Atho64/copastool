@@ -629,9 +629,6 @@ export function refreshAll(): void {
   Promise.resolve(BookmarkModule).then(m => m.updateBookmarkBadge()).catch(() => {});
   (ui.btnUndo as HTMLButtonElement).disabled = state.undoStack.length === 0;
   if (ui.btnRedo) (ui.btnRedo as HTMLButtonElement).disabled = state.redoStack.length === 0;
-  if (state.translationMode === 'htl') {
-    import('./htl-mode').then(m => m.refreshHtlPanels()).catch(() => {});
-  }
 }
 
 /**
@@ -648,9 +645,6 @@ export function refreshAllStaged(): void {
     Promise.resolve(BookmarkModule).then(m => m.updateBookmarkBadge()).catch(() => {});
     (ui.btnUndo as HTMLButtonElement).disabled = state.undoStack.length === 0;
     if (ui.btnRedo) (ui.btnRedo as HTMLButtonElement).disabled = state.redoStack.length === 0;
-    if (state.translationMode === 'htl') {
-      import('./htl-mode').then(m => m.refreshHtlPanels()).catch(() => {});
-    }
   };
   const idle = (window as any).requestIdleCallback;
   if (typeof idle === 'function') idle(finish, { timeout: 300 });
@@ -668,9 +662,6 @@ export function refreshWorkspaceFast(): void {
   updateStatusBar();
   (ui.btnUndo as HTMLButtonElement).disabled = state.undoStack.length === 0;
   if (ui.btnRedo) (ui.btnRedo as HTMLButtonElement).disabled = state.redoStack.length === 0;
-  if (state.translationMode === 'htl') {
-    import('./htl-mode').then(m => m.refreshHtlPanels()).catch(() => {});
-  }
 }
 
 export function snapshotLine(l: Line) {
@@ -852,9 +843,6 @@ function updateEditedLine(line: Line): void {
   (ui.btnUndo as HTMLButtonElement).disabled = state.undoStack.length === 0;
   if (ui.btnRedo) (ui.btnRedo as HTMLButtonElement).disabled = state.redoStack.length === 0;
   Promise.resolve(BookmarkModule).then(m => m.updateBookmarkBadge()).catch(() => {});
-  if (state.translationMode === 'htl') {
-    import('./htl-mode').then(m => m.refreshHtlPanels()).catch(() => {});
-  }
 }
 
 export function openLineEditor(num: number): void {
@@ -872,27 +860,6 @@ export function openLineEditor(num: number): void {
   // termasuk spasi di akhir kalimat yang sengaja ditulis user.
   (ui.lineMessageInput as HTMLTextAreaElement).value = l.trans_message || '';
   (ui.lineTranslatedCheck as HTMLInputElement).checked = isTranslated(l);
-  // JSON ref languages
-  const hasRef1 = l.ref_lang_1 != null;
-  const hasRef2 = l.ref_lang_2 != null;
-  if (ui.jsonRefLang1Wrap) {
-    if (hasRef1) {
-      const nm1 = l.ref_lang_1_name ? `${l.ref_lang_1_name}: ` : '';
-      (ui.lineRefLang1View as HTMLInputElement).value = `${nm1}${l.ref_lang_1}`;
-      (ui.jsonRefLang1Wrap as HTMLElement).style.display = 'block';
-    } else {
-      (ui.jsonRefLang1Wrap as HTMLElement).style.display = 'none';
-    }
-  }
-  if (ui.jsonRefLang2Wrap) {
-    if (hasRef2) {
-      const nm2 = l.ref_lang_2_name ? `${l.ref_lang_2_name}: ` : '';
-      (ui.lineRefLang2View as HTMLInputElement).value = `${nm2}${l.ref_lang_2}`;
-      (ui.jsonRefLang2Wrap as HTMLElement).style.display = 'block';
-    } else {
-      (ui.jsonRefLang2Wrap as HTMLElement).style.display = 'none';
-    }
-  }
   if (ui.btnLineBookmark) {
     const isBm = !!l.bookmarked;
     (ui.btnLineBookmark as HTMLElement).classList.toggle('is-bookmarked', isBm);

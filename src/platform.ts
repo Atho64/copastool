@@ -4,13 +4,12 @@ export function isAndroidPlatform(): boolean {
   return /Android/i.test(navigator.userAgent);
 }
 
-/** Keep desktop keyboard and Luna integration controls out of every mobile
- * layout, including tablets wider than the responsive CSS breakpoint. */
+/** Keep desktop keyboard shortcut controls out of every mobile layout,
+ * including tablets wider than the responsive CSS breakpoint. */
 export function syncPlatformFeatures(): void {
   const android = isAndroidPlatform();
   document.documentElement.classList.toggle('platform-android', android);
   const desktopOnlyIds = [
-    'btnLunaHookerOpen',
     'btnShortcutsOpen',
     'btnWorkspaceShortcutsOpen',
     'btnOpenShortcutsFromSettings',
