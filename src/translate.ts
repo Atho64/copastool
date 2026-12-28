@@ -31,6 +31,9 @@ function snapshotLine(l: any): any {
     _glossary_extracted: l._glossary_extracted,
     _ai_checked: l._ai_checked,
     _ai_confirmed: l._ai_confirmed,
+    human_locked: l.human_locked,
+    needs_review: l.needs_review,
+    needs_review_reason: l.needs_review_reason,
     epub_selector: l.epub_selector,
     epub_id: l.epub_id,
     custom_raw: l.custom_raw,
@@ -39,7 +42,7 @@ function snapshotLine(l: any): any {
 }
 
 function restoreLineSnapshot(l: any, saved: any): void {
-  for (const key of ['file', 'name', 'message', 'trans_name', 'trans_message', 'is_translated', 'bookmarked', '_hidden', '_glossary_extracted', '_ai_checked', '_ai_confirmed', 'epub_selector', 'epub_id', 'custom_raw', 'custom_index']) {
+  for (const key of ['file', 'name', 'message', 'trans_name', 'trans_message', 'is_translated', 'bookmarked', '_hidden', '_glossary_extracted', '_ai_checked', '_ai_confirmed', 'human_locked', 'needs_review', 'needs_review_reason', 'epub_selector', 'epub_id', 'custom_raw', 'custom_index']) {
     if (Object.prototype.hasOwnProperty.call(saved, key)) l[key] = saved[key];
   }
 }

@@ -47,6 +47,7 @@ import {
 } from './project';
 import { isFolderBackupSupported, backupAllToFolder, openFolderRestorePicker } from './folder-backup';
 import { getStandardPromptHeaderForFormat } from './ai-format';
+import { initHarnessUI } from './harness-ui';
 
 function standardPrompt(template: string, format: string): string {
   const english = template === 'english' || template === 'english-kagikakko';
@@ -119,7 +120,13 @@ export function cacheElements(): void {
     'btnPluginManagerOpen', 'btnWorkspacePluginsOpen', 'pluginManagerModal', 'btnPluginRefresh', 'btnInstallPlugin', 'btnPluginFilterAll', 'btnPluginFilterPlugins', 'pluginCountAll', 'pluginCountPlugins', 'pluginFileInput', 'pluginList', 'btnPluginManagerClose', 'btnOpenPlugins', 'pluginMenu', 'pluginPanels', 'storageWarningBanner', 'storageWarningText',
     'btnShortcutsOpen', 'btnWorkspaceShortcutsOpen', 'shortcutModal', 'shortcutList', 'shortcutStatus', 'btnShortcutsResetAll', 'btnShortcutsClose',
     'settingsIncrementCheck', 'dsIncrementCheck',
-    'btnTabSettingsGeneral', 'btnTabSettingsPrompts', 'btnTabSettingsGlossary', 'btnTabSettingsShortcuts', 'btnTabSettingsPlugins'
+    'btnTabSettingsGeneral', 'btnTabSettingsPrompts', 'btnTabSettingsGlossary', 'btnTabSettingsShortcuts', 'btnTabSettingsPlugins', 'btnTabSettingsSkills',
+    'btnNavEditor', 'btnNavChat', 'chatAttentionBadge', 'editorPage', 'chatPage', 'agentGateArea',
+    'harnessModeSelect', 'harnessWaveSizeInput', 'harnessBatchSizeInput', 'harnessAiPathSelect',
+    'btnHarnessStart', 'btnHarnessResume', 'btnHarnessPause', 'harnessStatusBadge', 'harnessStatusDetail',
+    'harnessWaveProgressFill', 'harnessStageProgress', 'harnessNeedsReview', 'harnessDecisionLog', 'btnChatDecisionsRefresh',
+    'settingsTabSkills', 'skillList', 'btnInstallSkillFolder', 'btnInstallBuiltinSkill', 'skillInstallStatus', 'skillsPlatformNote', 'skillFolderInput',
+    'settingsMcpEnabled', 'settingsMcpStatus', 'settingsMcpConfig'
   ];
   for (const id of ids) {
     ui[id] = document.getElementById(id);
@@ -1607,6 +1614,7 @@ export async function init(): Promise<void> {
   initScrollers();
   bindEvents();
   initContextMenu();
+  initHarnessUI();
 
   if (!navigator.storage || !navigator.storage.getDirectory) {
     alert('Browser kamu tidak mendukung Sistem File OPFS. Beberapa fitur tidak akan berjalan optimal.');

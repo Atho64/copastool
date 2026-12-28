@@ -678,6 +678,9 @@ export function snapshotLine(l: Line) {
     _glossary_extracted: l._glossary_extracted,
     _ai_checked: l._ai_checked,
     _ai_confirmed: l._ai_confirmed,
+    human_locked: l.human_locked,
+    needs_review: l.needs_review,
+    needs_review_reason: l.needs_review_reason,
     epub_selector: l.epub_selector,
     epub_id: l.epub_id,
     custom_raw: l.custom_raw,
@@ -833,6 +836,9 @@ function _runUpdateButtonStates(): void {
 }
 
 function updateEditedLine(line: Line): void {
+  // Manual line-editor save marks the line human_locked so harness/agent
+  // automation will not overwrite the user's edit.
+  line.human_locked = true;
   const index = state.displayRows.findIndex(row => row.type === 'line' && row.line === line);
   if (index < 0) return;
   getMainScroller()?.refreshItem(index);

@@ -532,10 +532,10 @@ export async function onAutoTranslate(): Promise<void> {
   const orderedLines = getDisplayOrderedLines();
   let targetLines = Array.from(state.selectedLines)
     .map(num => state.lineByNum.get(num))
-    .filter(l => l && !isTranslated(l) && !l._hidden) as typeof state.lines;
+    .filter(l => l && !isTranslated(l) && !l._hidden && !l.human_locked) as typeof state.lines;
 
   if (targetLines.length === 0) {
-    targetLines = orderedLines.filter(l => !isTranslated(l) && !l._hidden);
+    targetLines = orderedLines.filter(l => !isTranslated(l) && !l._hidden && !l.human_locked);
   } else {
     const rankMap = new Map<number, number>();
     orderedLines.forEach((l, idx) => rankMap.set(l.line_num, idx));
@@ -544,7 +544,7 @@ export async function onAutoTranslate(): Promise<void> {
 
   try {
     while (isAutoTranslating) {
-      const untranslatedLines = targetLines.filter(l => !isTranslated(l) && !l._hidden);
+      const untranslatedLines = targetLines.filter(l => !isTranslated(l) && !l._hidden && !l.human_locked);
       if (untranslatedLines.length === 0) {
       flashHint('Auto Translate selesai.');
         alert('Semua baris target sudah diterjemahkan.');
@@ -870,7 +870,7 @@ export async function onAutoAiCheck(): Promise<void> {
   }
 
   // Skip confirmed lines and QC-flagged lines when QC results exist.
-  const targetLines = getDisplayOrderedLines().filter(l => isTranslated(l) && !l._ai_checked && !l._ai_confirmed && !l._hidden);
+  const targetLines = getDisplayOrderedLines().filter(l => isTranslated(l) && !l._ai_checked && !l._ai_confirmed && !l._hidden && !l.human_locked);
   if (targetLines.length === 0) {
     alert('Semua baris terjemahan sudah dicek AI.');
     return;

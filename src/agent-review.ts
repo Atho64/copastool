@@ -4,6 +4,7 @@
 
 import { state, ui } from './state';
 import { isTranslated } from './state';
+import { logDecision } from './harness-state';
 
 // Token LCS, same algorithm as ai-check.ts.
 function tokenize(text: string): string[] {
@@ -147,6 +148,11 @@ function awaitMutationApproval(
         note.className = 'agent-question-answered';
         note.textContent = val ? '✅ Disetujui' : '❌ Dibatalkan';
         card.appendChild(note);
+        logDecision({
+          actor: 'user',
+          type: val ? 'mutation_approved' : 'mutation_rejected',
+          summary: `Preview mutasi ${kind} (${items.length} baris) ${val ? 'disetujui' : 'ditolak'} pengguna.`,
+        });
         resolvePendingMutation(id, val);
       });
       btns.appendChild(b);
@@ -157,6 +163,8 @@ function awaitMutationApproval(
 
     historyEl.appendChild(card);
     historyEl.scrollTop = historyEl.scrollHeight;
+    const openChatHook = globalThis as unknown as { __cstlOpenChatForGate?: () => void };
+    openChatHook.__cstlOpenChatForGate?.();
 
     // Cancel watch: Stop must also kill a pending preview.
     const check = setInterval(() => {

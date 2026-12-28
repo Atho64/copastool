@@ -11,6 +11,7 @@ let saved = 0;
 let snapshots = 0;
 const modules = {
   './constants': constants,
+  './harness-types': { createEmptyHarnessState: () => ({ mode: 'H', status: 'idle', stage: 'idle', config: {}, gates: [], decisionLog: [], needsReview: [], questions: [], reviewFindings: [], completedWaves: [], exploreChunks: [], pendingWaveTerms: [], pendingWaveQuestions: [], skillToolApprovals: {}, exceptions: {} }) },
   './string-utils': strings,
   './speaker-name': speakers,
   './selection': { getDisplayOrderedLines: () => modules['./state'].state.lines },

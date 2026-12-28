@@ -16,7 +16,9 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "android:init": "tauri android init && node scripts/patch-android-bridge.mjs && tauri icon ./icons-src/icon.png",
-    "android:build": "node scripts/patch-android-bridge.mjs && tauri android build --apk"
+    "android:build": "node scripts/patch-android-bridge.mjs && tauri android build --apk",
+    "test:harness": "node scripts/test-harness.mjs",
+    "test:mcp": "node scripts/test-mcp-protocol.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",

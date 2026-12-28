@@ -80,7 +80,9 @@ export function attachLineLinkHandler(container: HTMLElement): void {
     if (!target) return;
     const from = Number(target.dataset.line);
     if (!Number.isFinite(from) || from <= 0) return;
-    scrollPreviewToLine(from);
+    const jumpHook = globalThis as unknown as { __cstlJumpToLine?: (num: number) => void };
+    if (jumpHook.__cstlJumpToLine) jumpHook.__cstlJumpToLine(from);
+    else scrollPreviewToLine(from);
   });
 }
 
@@ -475,7 +477,16 @@ function getProgressReport() {
 
 async function applyTranslations(updates: {num: number, trans_message: string, trans_name?: string}[], ctx: { isCancelled: () => boolean; onUpdate?: (msg: string) => void } = { isCancelled: () => false }) {
   try {
-    const list = Array.isArray(updates) ? updates : [];
+    const rawList = Array.isArray(updates) ? updates : [];
+    const lockedSkipped: number[] = [];
+    const list = rawList.filter(u => {
+      const line = state.lineByNum.get(u.num);
+      if (line?.human_locked) {
+        lockedSkipped.push(u.num);
+        return false;
+      }
+      return true;
+    });
     // Diff-preview gate: large mutations wait for explicit user approval.
     const { gateMutation } = await import('./agent-review');
     const items = list.map(u => {
@@ -492,10 +503,13 @@ async function applyTranslations(updates: {num: number, trans_message: string, t
     });
     if (!approved) return 'Dibatalkan oleh user lewat preview mutasi. Tidak ada perubahan diterapkan. Tanyakan apa yang ingin diubah.';
 
-    const applied = applyAgentTranslations(updates);
+    const applied = applyAgentTranslations(list);
     const { verifyMutatedLines, formatVerifyReport } = await import('./agent-review');
     const report = formatVerifyReport(verifyMutatedLines(list.map(u => u.num)));
-    return `Berhasil menerapkan terjemahan ke ${applied} baris.${report}`;
+    const skippedNote = lockedSkipped.length
+      ? ` Baris human_locked dilewati: ${lockedSkipped.slice(0, 30).join(', ')}.`
+      : '';
+    return `Berhasil menerapkan terjemahan ke ${applied} baris.${skippedNote}${report}`;
   } catch (e: any) {
     return `Gagal menerapkan terjemahan: ${e.message}`;
   }
@@ -671,6 +685,7 @@ function applyLineEdit(l: Line, fields: Record<string, any>): string[] {
 function editLine(lineNum: number, fields: Record<string, any>): string {
   const l = state.lineByNum.get(lineNum);
   if (!l) return `Error: baris ${lineNum} tidak ditemukan.`;
+  if (l.human_locked) return `Error: baris ${lineNum} human_locked dan tidak boleh ditimpa proses otomatis. Minta pengguna mengeditnya manual di Editor atau sheet.`;
   if (!fields || typeof fields !== 'object') return 'Error: fields harus berupa object.';
   const validFields = Object.keys(fields).filter(k => EDITABLE_LINE_FIELDS.has(k));
   if (!validFields.length) {
@@ -684,8 +699,19 @@ function editLine(lineNum: number, fields: Record<string, any>): string {
 }
 
 async function editLines(updates: {line_num: number, fields: Record<string, any>}[], ctx: { isCancelled: () => boolean; onUpdate?: (msg: string) => void } = { isCancelled: () => false }): Promise<string> {
-  const list = Array.isArray(updates) ? updates : [];
-  if (!list.length) return 'Error: updates tidak boleh kosong.';
+  const rawList = Array.isArray(updates) ? updates : [];
+  const lockedSkipped: number[] = [];
+  const list = rawList.filter(u => {
+    const line = state.lineByNum.get(u.line_num);
+    if (line?.human_locked) {
+      lockedSkipped.push(u.line_num);
+      return false;
+    }
+    return true;
+  });
+  if (!list.length) {
+    return `Error: semua baris yang diminta human_locked dan tidak boleh ditimpa proses otomatis: ${lockedSkipped.join(', ')}.`;
+  }
   // Diff-preview gate for large edits (preview shows trans_message changes).
   const { gateMutation } = await import('./agent-review');
   const previewItems = list.map(u => {
@@ -720,6 +746,7 @@ async function editLines(updates: {line_num: number, fields: Record<string, any>
   const { verifyMutatedLines, formatVerifyReport } = await import('./agent-review');
   const verifyReport = formatVerifyReport(verifyMutatedLines(affectedNums));
   const parts = [`${edited} baris berhasil diedit.${verifyReport}`];
+  if (lockedSkipped.length) parts.push(`Baris human_locked dilewati: ${lockedSkipped.slice(0, 30).join(', ')}.`);
   if (errors.length) parts.push(`Error: ${errors.join(' ')}`);
   return parts.join(' ');
 }
@@ -1417,8 +1444,12 @@ export async function executeTool(
     case 'editLine': return safe(() => editLine(coerceLineNum(a.line_num ?? a.lineNum ?? a.num), a.fields));
     case 'editLines': return safe(() => editLines(a.updates, { isCancelled: () => currentAbortEpoch() > startEpochOfDelegate, onUpdate: onProgress }));
     case 'clearTranslations': return safe(() => {
-      const cleared = clearAgentTranslations(a.line_nums ?? a.lineNums);
-      return `Berhasil menghapus terjemahan untuk ${cleared} baris.`;
+      const requested = Array.isArray(a.line_nums ?? a.lineNums) ? (a.line_nums ?? a.lineNums) as unknown[] : [];
+      const locked = requested.filter(n => state.lineByNum.get(Number(n))?.human_locked);
+      const clearable = requested.map(Number).filter(n => !state.lineByNum.get(n)?.human_locked);
+      const cleared = clearAgentTranslations(clearable);
+      const lockedNote = locked.length ? ` Baris human_locked dilewati: ${locked.slice(0, 30).join(', ')}.` : '';
+      return `Berhasil menghapus terjemahan untuk ${cleared} baris.${lockedNote}`;
     });
     case 'undoLastAction': return safe(() => { onUndoLastApply(); return 'Aksi terakhir berhasil dibatalkan.'; });
     case 'redoLastAction': return safe(() => { onRedoLastUndo(); return 'Aksi yang dibatalkan berhasil dikembalikan.'; });

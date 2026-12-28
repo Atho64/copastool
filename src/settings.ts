@@ -19,8 +19,9 @@ import { queueAutoSave, openModal, closeModal } from './project';
 import { prefillIncrement } from './increment';
 import { clearFuriganaCache, initFurigana } from './furigana';
 import { Shortcuts } from './shortcuts';
+import { renderSkillsSettings } from './skills-ui';
 
-export type SettingsTabName = 'general' | 'prompts' | 'glossary' | 'shortcuts' | 'plugins';
+export type SettingsTabName = 'general' | 'prompts' | 'glossary' | 'shortcuts' | 'plugins' | 'skills';
 
 let initializedSettingsTabs = new Set<SettingsTabName>();
 
@@ -91,7 +92,8 @@ export function switchSettingsTab(tabName: SettingsTabName): void {
     prompts: { btnId: 'btnTabSettingsPrompts', paneId: 'settingsTabPrompts' },
     glossary: { btnId: 'btnTabSettingsGlossary', paneId: 'settingsTabGlossary' },
     shortcuts: { btnId: 'btnTabSettingsShortcuts', paneId: 'settingsTabShortcuts' },
-    plugins: { btnId: 'btnTabSettingsPlugins', paneId: 'settingsTabPlugins' }
+    plugins: { btnId: 'btnTabSettingsPlugins', paneId: 'settingsTabPlugins' },
+    skills: { btnId: 'btnTabSettingsSkills', paneId: 'settingsTabSkills' }
   };
 
   for (const [k, v] of Object.entries(tabs)) {
@@ -120,6 +122,9 @@ export function switchSettingsTab(tabName: SettingsTabName): void {
   if (tabName === 'shortcuts') {
     Shortcuts.renderList();
   }
+  if (tabName === 'skills') {
+    void renderSkillsSettings();
+  }
 }
 
 export function initSettingsTabs(): void {
@@ -128,6 +133,7 @@ export function initSettingsTabs(): void {
   document.getElementById('btnTabSettingsGlossary')?.addEventListener('click', () => switchSettingsTab('glossary'));
   document.getElementById('btnTabSettingsShortcuts')?.addEventListener('click', () => switchSettingsTab('shortcuts'));
   document.getElementById('btnTabSettingsPlugins')?.addEventListener('click', () => switchSettingsTab('plugins'));
+  document.getElementById('btnTabSettingsSkills')?.addEventListener('click', () => switchSettingsTab('skills'));
 
   document.getElementById('btnOpenPluginManagerFromSettings')?.addEventListener('click', () => {
     closeModal(ui.settingsModal as HTMLElement);

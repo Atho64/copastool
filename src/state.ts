@@ -1,6 +1,7 @@
 // @module state.ts: shared application state, ui cache, and module-level variables.
 
 import type { AppState, UiCache, Line } from './types';
+import { createEmptyHarnessState } from './harness-types';
 import { escapeStoredNewlines } from './string-utils';
 import {
   DEFAULT_PROMPT_HEADER,
@@ -125,6 +126,7 @@ export const state: AppState = {
   contextLinesAfter: 0,
   aiCheckOutputFormat: 'text',
   aiCheckDeepMode: false,
+  harness: createEmptyHarnessState(),
 };
 
 export const ui: UiCache = {};
@@ -210,6 +212,9 @@ export function normalizeLineDict(line: any): Line {
   if (line._glossary_extracted != null) normalized._glossary_extracted = Boolean(line._glossary_extracted);
   if (line._ai_checked != null) normalized._ai_checked = Boolean(line._ai_checked);
   if (line._ai_confirmed != null) normalized._ai_confirmed = Boolean(line._ai_confirmed);
+  if (line.human_locked != null) normalized.human_locked = Boolean(line.human_locked);
+  if (line.needs_review != null) normalized.needs_review = Boolean(line.needs_review);
+  if (line.needs_review_reason != null) normalized.needs_review_reason = String(line.needs_review_reason);
   return normalized;
 }
 

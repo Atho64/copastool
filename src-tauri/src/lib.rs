@@ -17,7 +17,8 @@ use std::fs;
 use std::path::PathBuf;
 use tauri::Manager;
 
-
+pub mod skills;
+pub mod mcp_bridge;
 
 /// Label of the trusted application window (created in `tauri.conf.json`).
 const MAIN_WINDOW_LABEL: &str = "main";
@@ -315,6 +316,18 @@ async fn clear_webview_browsing_data(window: tauri::WebviewWindow) -> Result<(),
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    run_app(false);
+}
+
+/// Entry point for the headless MCP server (`CopasTool --mcp`). The main
+/// window stays hidden; the frontend registers tools and the stdio loop talks
+/// JSON-RPC only on stdout.
+pub fn run_mcp() {
+    run_app(true);
+}
+
+fn run_app(headless_mcp: bool) {
+    mcp_bridge::set_headless_mode(headless_mcp);
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
@@ -330,8 +343,20 @@ pub fn run() {
             native_list_dir,
             get_build_stamp,
             clear_webview_browsing_data,
+            skills::native_run_skill_tool,
+            mcp_bridge::mcp_set_permission,
+            mcp_bridge::mcp_bridge_status,
+            mcp_bridge::mcp_bridge_register_tools,
+            mcp_bridge::mcp_bridge_respond
         ])
-        .setup(|app| {
+        .setup(move |app| {
+            if headless_mcp {
+                if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                    let _ = main_win.hide();
+                }
+                mcp_bridge::start_headless(app.handle().clone());
+                return Ok(());
+            }
             if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 let _ = main_win.show();
                 let _ = main_win.set_focus();

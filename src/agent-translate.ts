@@ -166,10 +166,10 @@ export async function onAgentTranslate(): Promise<void> {
   const orderedLines = getDisplayOrderedLines();
   let targetLines = Array.from(state.selectedLines)
     .map(num => state.lineByNum.get(num))
-    .filter(l => l && !isTranslated(l) && !l._hidden) as typeof state.lines;
+    .filter(l => l && !isTranslated(l) && !l._hidden && !l.human_locked) as typeof state.lines;
 
   if (targetLines.length === 0) {
-    targetLines = orderedLines.filter(l => !isTranslated(l) && !l._hidden);
+    targetLines = orderedLines.filter(l => !isTranslated(l) && !l._hidden && !l.human_locked);
   } else {
     const rankMap = new Map<number, number>();
     orderedLines.forEach((l, idx) => rankMap.set(l.line_num, idx));
@@ -190,7 +190,7 @@ export async function onAgentTranslate(): Promise<void> {
 
   try {
     while (isAgentTranslating) {
-      const untranslatedLines = targetLines.filter(l => !isTranslated(l) && !l._hidden);
+      const untranslatedLines = targetLines.filter(l => !isTranslated(l) && !l._hidden && !l.human_locked);
       if (untranslatedLines.length === 0) {
         if (glossarySuggestions.length > 0) {
           const suggestionsText = glossarySuggestions.map(s =>

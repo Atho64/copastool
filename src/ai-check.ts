@@ -846,9 +846,11 @@ export function onApplyAiCheckCorrections(pushUndo = true): { applied: number; c
   if (pushUndo) pushUndoSnapshot(true, corrections.map(c => c.num));
   let applied = 0;
   const catStats = new Map<string, number>();
+  let skippedLocked = 0;
   for (const correction of corrections) {
     const line = state.lineByNum.get(correction.num);
     if (!line || !isTranslated(line)) continue;
+    if (line.human_locked) { skippedLocked++; continue; }
     const effectiveName = line.name && correction.name ? correction.name : ((line.trans_name || '').trim() || line.name || '');
     if (line.name && correction.name) line.trans_name = correction.name;
     let correctedMsg = correction.text.replace(/<br>/gi, '\\n');
@@ -869,7 +871,7 @@ export function onApplyAiCheckCorrections(pushUndo = true): { applied: number; c
   refreshAll();
   queueAutoSave();
   const catSummary = Array.from(catStats.entries()).map(([k, v]) => `${k}: ${v}`).join(', ');
-  setAiCheckStatus(`Diterapkan ${applied} koreksi${catSummary ? ` (${catSummary})` : ''}.`);
+  setAiCheckStatus(`Diterapkan ${applied} koreksi${catSummary ? ` (${catSummary})` : ''}${skippedLocked ? `; ${skippedLocked} baris human_locked dilewati.` : ''}.`);
   return { applied, categories: catStats };
 }
 

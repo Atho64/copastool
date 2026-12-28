@@ -1,18 +1,8 @@
 // @module types.ts: shared TypeScript interfaces.
 
-export interface Line {
-  line_num: number;
-  file: string;
-  name: string | null;
-  message: string;
-  trans_name: string | null;
-  trans_message: string | null;
-  is_translated: boolean;
-  bookmarked?: boolean;
-  _hidden?: boolean;
-  _glossary_extracted?: boolean;
-  _ai_checked?: boolean;
-  _ai_confirmed?: boolean;
+import type { HarnessState } from './harness-types';
+
+export interface Line { line_num: number; file: string; name: string | null; message: string; trans_name: string | null; trans_message: string | null; is_translated: boolean; bookmarked?: boolean; _hidden?: boolean; _glossary_extracted?: boolean; _ai_checked?: boolean; _ai_confirmed?: boolean;
 
   epub_selector?: string;
   epub_id?: string;
@@ -24,6 +14,11 @@ export interface Line {
   /** Parser-set position (entry number, byte offset), passed back to serialize()
    *  as line.index so patches do not depend on raw text matching. */
   custom_index?: any;
+  /** Set when the user chose/edited this line; automated passes must not overwrite it. */
+  human_locked?: boolean;
+  /** Set when a harness/review choice is uncertain and needs human inspection. */
+  needs_review?: boolean;
+  needs_review_reason?: string;
 }
 
 /** EPUB illustrations live outside the numbered, translatable line list. */
@@ -158,6 +153,8 @@ export interface AppState {
   aiCheckOutputFormat: 'text' | 'json';
   /** Two-pass specialized review (Accuracy pass + Naturalness pass). */
   aiCheckDeepMode: boolean;
+  /** Optional workflow harness state (field baru; proyek lama default kosong). */
+  harness: HarnessState;
 }
 
 export type WorkspaceTab = 'translate' | 'glossary' | 'aiCheck' | 'delete';
@@ -175,6 +172,9 @@ export interface PartialLineSnapshot {
   _glossary_extracted?: boolean;
   _ai_checked?: boolean;
   _ai_confirmed?: boolean;
+  human_locked?: boolean;
+  needs_review?: boolean;
+  needs_review_reason?: string;
   epub_selector?: string;
   epub_id?: string;
 }

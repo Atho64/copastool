@@ -27,6 +27,8 @@ import { stringifyAsync, parseAsync } from './storage-worker';
 import { saveOrDownloadBlob } from './download-helper';
 import { isSaveAskEveryTime, setSaveAskEveryTime } from './native-save-folder';
 import { cstlPrompt, cstlConfirm } from './dialog';
+import { createEmptyHarnessState } from './harness-types';
+import { normalizeHarnessState, expireOrphanRuntimeGates, logDecision } from './harness-state';
 
 export function isProjectFile(name: string): boolean {
   return name.endsWith(PROJECT_EXT) || name.endsWith(LEGACY_PROJECT_EXT);
@@ -952,6 +954,7 @@ export function buildProjectScaffold(
     subagent_workers: d.subagentWorkers || 3,
     increment_enabled: !!d.incrementEnabled,
     enable_logging: !!d.enableLogging,
+    harness: createEmptyHarnessState(),
     ...extra,
     updatedAt: Date.now(),
   };
@@ -1263,6 +1266,7 @@ function buildProjectPersistenceData(): Record<string, any> {
     show_epub_images: state.showEpubImages === true,
     increment_enabled: state.incrementEnabled === true,
     proofread_settings: getProofreadSettings(),
+    harness: state.harness,
   };
 }
 
@@ -1804,6 +1808,18 @@ export async function openProject(id: string, data: any): Promise<void> {
   state.contextLinesAfter = Math.max(0, Math.min(50, parseInt(data.context_lines_after) || 0));
   state.aiCheckOutputFormat = data.ai_check_output_format === 'json' ? 'json' : 'text';
   state.aiCheckDeepMode = !!data.ai_check_deep_mode;
+  state.harness = normalizeHarnessState(data.harness);
+  const expiredGates = expireOrphanRuntimeGates();
+  if (expiredGates.length > 0) {
+    if (state.harness.status !== 'completed' && state.harness.status !== 'waiting_conventions' && state.harness.status !== 'waiting_checkpoint') {
+      state.harness.status = 'paused';
+    }
+    logDecision({
+      actor: 'system',
+      type: 'gate_expired',
+      summary: `${expiredGates.length} gate runtime kedaluwarsa saat proyek dibuka ulang; harness dapat dilanjutkan.`,
+    });
+  }
   
   const proofreadSettings = data.proofread_settings || {};
   if (ui.proofreadScope) (ui.proofreadScope as HTMLSelectElement).value = proofreadSettings.scope || 'all';
@@ -1842,6 +1858,7 @@ export async function openProject(id: string, data: any): Promise<void> {
     renderSessionsPanel();
     updateTokenMeter();
   });
+  import('./harness-ui').then(m => m.onHarnessProjectOpened()).catch(() => {});
   (ui.projectNameDisplay as HTMLElement).textContent = state.projectName;
   (ui.dashboardView as HTMLElement).classList.remove('open');
   (ui.workspaceView as HTMLElement).style.display = 'flex';
@@ -1903,6 +1920,10 @@ export async function closeProject(): Promise<void> {
 }
 
 export function finishClose(): void {
+  try {
+    const hooks = globalThis as unknown as { __cstlPauseHarnessForClose?: () => void };
+    hooks.__cstlPauseHarnessForClose?.();
+  } catch (_) {}
   try { (window as any).CSTL?.plugins?.onProjectClosed(); } catch (_) {}
   releaseProjectLock(state.currentProjectId);
   state.currentProjectId = null;
@@ -1916,6 +1937,7 @@ export function finishClose(): void {
   (ui.dashboardView as HTMLElement).classList.add('open');
   loadDashboardProjects();
   applyProjectLoggingVisibility();
+  import('./harness-ui').then(m => m.onHarnessProjectClosed()).catch(() => {});
 }
 
 export async function onRestoreProject(ev: Event): Promise<void> {
