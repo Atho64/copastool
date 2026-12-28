@@ -11,22 +11,30 @@ export type SubagentActivity =
   | { kind: 'question'; id: string; question: string; options: string[] }
   | { kind: 'report'; message: string };
 
-let pendingQuestion: {
-  id: string;
+interface PendingQuestion {
   resolve: (answer: string) => void;
-} | null = null;
-
-export function resolveSubagentQuestion(id: string, answer: string): void {
-  if (pendingQuestion && pendingQuestion.id === id) {
-    const q = pendingQuestion;
-    pendingQuestion = null;
-    q.resolve(answer);
-  }
 }
 
-/** True while a question waits for the user; the main input stays blocked. */
+const pendingQuestions = new Map<string, PendingQuestion>();
+
+export function resolveSubagentQuestion(id: string, answer: string): void {
+  let key = id;
+  if (!pendingQuestions.has(key)) {
+    key = pendingQuestions.keys().next().value || '';
+  }
+  const q = key ? pendingQuestions.get(key) : undefined;
+  if (!q) return;
+  pendingQuestions.delete(key);
+  q.resolve(answer);
+}
+
+/** True while any question (main or parallel subagent) waits for the user. */
 export function hasPendingSubagentQuestion(): boolean {
-  return !!pendingQuestion;
+  return pendingQuestions.size > 0;
+}
+
+export function getPendingQuestionIds(): string[] {
+  return [...pendingQuestions.keys()];
 }
 
 /**
@@ -44,23 +52,27 @@ export function askUserSubagent(
       reject(new Error('Dibatalkan.'));
       return;
     }
-    const id = `q${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
-    pendingQuestion = { id, resolve };
+    const id = `q${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}${Math.floor(Math.random() * 100)}`;
+    let settled = false;
+    let check: ReturnType<typeof setInterval> | undefined;
+    const cleanup = () => { clearInterval(check); pendingQuestions.delete(id); };
+    pendingQuestions.set(id, {
+      resolve: (answer: string) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(answer);
+      },
+    });
     emit({ kind: 'question', id, question, options });
-    const check = setInterval(() => {
-      if (isCancelled()) {
-        clearInterval(check);
-        if (pendingQuestion && pendingQuestion.id === id) pendingQuestion = null;
+    check = setInterval(() => {
+      if (isCancelled() && !settled) {
+        settled = true;
+        cleanup();
         emit({ kind: 'status', message: 'Pertanyaan ke user dibatalkan.' });
         reject(new Error('Dibatalkan.'));
       }
     }, 500);
-    // Wrap resolve so the interval is cleared when answered.
-    const origResolve = resolve;
-    pendingQuestion.resolve = (answer: string) => {
-      clearInterval(check);
-      origResolve(answer);
-    };
   });
 }
 
@@ -78,21 +90,26 @@ export function askUserMainThread(
       reject(new Error('Dibatalkan.'));
       return;
     }
-    const id = `q${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
-    pendingQuestion = { id, resolve };
+    const id = `q${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}${Math.floor(Math.random() * 100)}`;
+    let settled = false;
+    let check: ReturnType<typeof setInterval> | undefined;
+    const cleanup = () => { clearInterval(check); pendingQuestions.delete(id); };
+    pendingQuestions.set(id, {
+      resolve: (answer: string) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(answer);
+      },
+    });
     import('./ai-agent').then(({ showSubagentQuestion }) => showSubagentQuestion(id, question, options));
-    const check = setInterval(() => {
-      if (isCancelled()) {
-        clearInterval(check);
-        if (pendingQuestion && pendingQuestion.id === id) pendingQuestion = null;
+    check = setInterval(() => {
+      if (isCancelled() && !settled) {
+        settled = true;
+        cleanup();
         reject(new Error('Dibatalkan.'));
       }
     }, 500);
-    const origResolve = resolve;
-    pendingQuestion.resolve = (answer: string) => {
-      clearInterval(check);
-      origResolve(answer);
-    };
   });
 }
 
@@ -113,6 +130,7 @@ const SUBAGENT_TOOL_NAMES = [
   'analyzeQuality', 'getProgressReport', 'getGlossary', 'applyTranslations',
   'editLines', 'editGlossary', 'listSettings', 'getMemory', 'listMemory',
   'saveMemory', 'webSearch', 'searchVn', 'askUser', 'reportToMain',
+  'copas_translate', 'readSkillFile', 'readSkillWorkFile', 'writeSkillWorkFile',
 ] as const;
 
 // askUser is blocking and the subagent loop runs tools sequentially, so no

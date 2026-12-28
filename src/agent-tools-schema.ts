@@ -115,6 +115,29 @@ export const AGENT_TOOL_SCHEMAS: ToolSchema[] = [
     task: str('Deskripsi tugas lengkap dan jelas'),
     max_turns: num('Batas turn opsional (default unlimited)'),
   }, ['task'])),
+  S('delegateAgents', 'Spawn beberapa subagent otonom paralel untuk tugas riset/eksplorasi/terjemahan terpisah. Kembalikan semua laporan setelah selesai.', obj({
+    tasks: arr('Daftar tugas subagent (maks 6)', obj({
+      title: str('Label singkat tugas (opsional)'),
+      task: str('Deskripsi tugas lengkap dan jelas'),
+      max_turns: num('Batas turn opsional (default unlimited)'),
+    }, ['task'])),
+  }, ['tasks'])),
+  S('copas_translate', 'Jalankan helper Python Copas-Translate-Skill pada proyek aktif. Proyek sudah tersedia di project.copas pada folder kerja; argumen path relatif terhadap folder kerja.', obj({
+    module: str('Modul Python: cstl_translate.explore, cstl_translate.batch, cstl_translate.state, cstl_translate.glossary, cstl_translate.verify, cstl_translate.scan, cstl_translate.audit, cstl_translate.copilot, cstl_translate.review, cstl_translate.export, dll.'),
+    args: arr('Argumen CLI setelah modul, mis. ["scan","project.copas"]', { type: 'string' }),
+  }, ['module'])),
+  S('readSkillFile', 'Baca SKILL.md atau file referensi skill aktif (mis. references/review_taxonomy.md).', obj({
+    skill: str('Nama atau id skill, mis. Copas-Translate-Skill'),
+    path: str('Path relatif di dalam skill, mis. references/copastool_workflows.md'),
+  }, ['skill', 'path'])),
+  S('readSkillWorkFile', 'Baca file di folder kerja proyek (mis. hasil bundle explore atau laporan QA).', obj({
+    path: str('Path relatif terhadap folder kerja proyek'),
+    max_chars: num('Batas karakter opsional (default 12000)'),
+  }, ['path'])),
+  S('writeSkillWorkFile', 'Tulis file di folder kerja proyek (mis. notes_N.json, trans_N.jsonl). Jangan menulis project.copas langsung.', obj({
+    path: str('Path relatif terhadap folder kerja proyek'),
+    content: str('Isi file'),
+  }, ['path', 'content'])),
   S('askUser', 'Tanya user lewat kartu pertanyaan interaktif (tombol pilihan). Loop berhenti sampai user menjawab. Wajib untuk keputusan penting.', obj({
     question: str('Pertanyaan'),
     options: arr('Maks 6 pilihan singkat; kosongkan untuk jawaban bebas', { type: 'string' }),

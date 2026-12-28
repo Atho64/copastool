@@ -18,6 +18,7 @@ import { chatCompletion, currentAbortEpoch, stripThinkingTagsForStream, type Cha
 import { salvageJsonObject } from './json-repair';
 import { escapeStoredNewlines } from './string-utils';
 import { t } from './i18n';
+import { buildAgentSkillPromptSection } from './skills';
 
 export { chatCompletion, type ChatMessage, type ChatRole };
 export type { StreamDeltaCallback } from './ai-client';
@@ -28,7 +29,72 @@ export type { StreamDeltaCallback } from './ai-client';
 // before app.ts calls initI18n(), so a module-level constant would freeze the
 // language that was active at import time.
 function welcomeMessage(): string {
-  return t('Halo, saya CSTL Agent. Tanya soal proyek ini atau minta saya mengerjakan terjemahan.');
+  return t('Tulis tugas terjemahan atau QA. Agent memakai Copas-Skill sebagai workflow utama.');
+}
+
+interface ChatStarterPrompt {
+  label: string;
+  hint: string;
+  prompt: string;
+}
+
+const CHAT_STARTERS: ChatStarterPrompt[] = [
+  {
+    label: 'Mode H: ko-pilot manusia',
+    hint: 'Eksplorasi penuh, persetujuan konvensi, checkpoint tiap gelombang.',
+    prompt: 'Jalankan Copas-Translate-Skill Mode H untuk proyek ini. Mulai dari Phase 0: eksplorasi 100% seluruh skrip, susun ringkasan cerita, matriks sapaan, dan VOICE_PREVIEW.md untuk saya setujui dulu. Setelah saya setujui, terjemahkan per gelombang dengan checkpoint manusia, dan tahan semua temuan review untuk saya pilih.',
+  },
+  {
+    label: 'Mode A: setujui di awal',
+    hint: 'Konvensi disetujui sekali, lalu terjemahan dan review berjalan.',
+    prompt: 'Jalankan Copas-Translate-Skill Mode A untuk proyek ini. Lakukan Phase 0 dan eksplorasi 100%, tampilkan ringkasan cerita, konvensi, dan VOICE_PREVIEW.md untuk saya setujui, lalu lanjutkan terjemahan sampai QA dan review selesai.',
+  },
+  {
+    label: 'Lanjutkan dari checkpoint',
+    hint: 'Baca kondisi proyek dan lanjutkan gelombang yang belum selesai.',
+    prompt: 'Periksa kondisi proyek dan file kerja Copas-Skill yang ada, lalu lanjutkan workflow dari checkpoint terakhir. Jangan ulangi tahap yang sudah selesai dan hormati baris human_locked.',
+  },
+  {
+    label: 'QA dan review',
+    hint: 'verify, scan, audit, glossary lint, lalu review dengan gate manusia.',
+    prompt: 'Jalankan QA dan review dengan Copas-Translate-Skill pada proyek ini: verify, scan --mode all, audit, glossary lint, lanjutkan review --human-gate, lalu tampilkan temuannya untuk saya pilih.',
+  },
+];
+
+function renderWelcomeState(historyEl: HTMLElement): void {
+  const wrap = document.createElement('div');
+  wrap.className = 'agent-welcome';
+  const title = document.createElement('h2');
+  title.className = 'agent-welcome-title';
+  title.textContent = welcomeMessage();
+  const sub = document.createElement('p');
+  sub.className = 'agent-welcome-sub';
+  sub.textContent = 'Copas-Skill terpasang sebagai skill bawaan. Mode H, A, B, atau C cukup disebut di chat; subagent dijalankan lewat percakapan yang sama.';
+  wrap.append(title, sub);
+  const list = document.createElement('div');
+  list.className = 'agent-starter-list';
+  for (const starter of CHAT_STARTERS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'agent-starter';
+    const label = document.createElement('span');
+    label.className = 'agent-starter-label';
+    label.textContent = starter.label;
+    const hint = document.createElement('span');
+    hint.className = 'agent-starter-hint';
+    hint.textContent = starter.hint;
+    btn.append(label, hint);
+    btn.addEventListener('click', () => {
+      const input = ui.agentInput as HTMLTextAreaElement | null;
+      if (!input) return;
+      input.value = starter.prompt;
+      input.focus();
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    list.appendChild(btn);
+  }
+  wrap.appendChild(list);
+  historyEl.appendChild(wrap);
 }
 
 /**
@@ -226,10 +292,7 @@ function resetChatView(): void {
   const historyEl = ui.agentChatHistory as HTMLElement;
   if (historyEl) {
     historyEl.innerHTML = '';
-    const welcome = document.createElement('div');
-    welcome.className = 'agent-msg system';
-    welcome.textContent = welcomeMessage();
-    historyEl.appendChild(welcome);
+    renderWelcomeState(historyEl);
   }
   updateTokenMeter();
 }
@@ -260,10 +323,7 @@ export function renderChatHistory(): void {
     hasContent = true;
   }
   if (!hasContent) {
-    const welcome = document.createElement('div');
-    welcome.className = 'agent-msg system';
-    welcome.textContent = welcomeMessage();
-    historyEl.appendChild(welcome);
+    renderWelcomeState(historyEl);
   }
   historyEl.scrollTop = historyEl.scrollHeight;
 }
@@ -282,7 +342,7 @@ export function showSubagentQuestion(id: string, question: string, options: stri
 
   const qEl = document.createElement('div');
   qEl.className = 'agent-question-text';
-  qEl.innerHTML = renderAgentMessageContent(`🤖 **Subagent bertanya:** ${question}`);
+  qEl.innerHTML = renderAgentMessageContent(`**Agent bertanya:** ${question}`);
   card.appendChild(qEl);
 
   const optsEl = document.createElement('div');
@@ -1236,6 +1296,7 @@ async function delegateGlossaryExtract(queries: string[], source: string = 'vndb
 
 /** System prompt for spawned subagents: narrower scope than the main agent. */
 export function buildSubagentSystemPrompt(): string {
+  const skillSection = buildAgentSkillPromptSection({ compact: true });
   return `You are a focused subagent spawned by the main CSTL Agent. Complete the task you were given.
 
 ## Tools
@@ -1256,7 +1317,8 @@ Plain text (no JSON) = your FINAL answer to the main agent. Make it a concise, c
 - Untuk analisis proyek besar: sampling cerdas dari bagian berbeda; jangan mencoba membaca semua baris satu per satu.
 - Mutating many lines or changing settings/prompts without explicit instruction: askUser first.
 - Do not call delegate* tools (they are unavailable to you).
-- Answer in Bahasa Indonesia unless told otherwise.`;
+- Answer in Bahasa Indonesia unless told otherwise.
+${skillSection ? `\n## SKILL AKTIF UNTUK TUGAS INI\n${skillSection}\n\nTool Copas: copas_translate, readSkillFile, readSkillWorkFile, writeSkillWorkFile. Folder kerja sama dengan main agent; jangan menulis project.copas langsung. Baca referensi skill dengan readSkillFile bila perlu.` : ''}`;
 }
 
 /**
@@ -1276,7 +1338,7 @@ async function delegateAgent(
     if (activity.kind === 'question') {
       showSubagentQuestion(activity.id, activity.question, activity.options);
     } else if (activity.kind === 'report') {
-      opts.onUpdate?.(`💬 Subagent: ${activity.message}`);
+      opts.onUpdate?.(`Subagent: ${activity.message}`);
     } else {
       opts.onUpdate?.(activity.message);
     }
@@ -1292,6 +1354,55 @@ async function delegateAgent(
   } catch (e: any) {
     return `Error: subagent gagal: ${e?.message || e}`;
   }
+}
+
+/** Spawn several autonomous subagents concurrently for independent slices. */
+async function delegateAgents(
+  rawTasks: unknown,
+  opts: { onUpdate?: (msg: string) => void } = {}
+): Promise<string> {
+  const list = Array.isArray(rawTasks) ? rawTasks : [];
+  const cleaned = list.slice(0, 6).map((item: any, index: number) => {
+    const rec = item && typeof item === 'object' ? item : { task: item };
+    const task = String(rec.task ?? rec.instruction ?? '').trim();
+    const title = String(rec.title ?? '').trim();
+    const maxTurns = Number(rec.max_turns ?? rec.maxTurns);
+    return { task, title: title || `Tugas ${index + 1}`, maxTurns: Number.isFinite(maxTurns) && maxTurns > 0 ? maxTurns : 0 };
+  }).filter(item => !!item.task);
+  if (!cleaned.length) return 'Error: delegateAgents butuh minimal satu tugas berisi task.';
+  const { runSubagent } = await import('./agent-subagent');
+  const { currentAbortEpoch } = await import('./ai-client');
+  const epoch = startEpochOfDelegate || currentAbortEpoch();
+  const n = cleaned.length;
+  const results = await Promise.all(cleaned.map(async (item, index) => {
+    const label = `Subagent ${index + 1}/${n} (${item.title})`;
+    opts.onUpdate?.(`${label} berjalan...`);
+    try {
+      const output = await runSubagent(
+        item.task,
+        {
+          emit: activity => {
+            if (activity.kind === 'question') {
+              showSubagentQuestion(activity.id, activity.question, activity.options);
+            } else if (activity.kind === 'report') {
+              opts.onUpdate?.(`${label}: ${activity.message}`);
+            } else {
+              opts.onUpdate?.(`${label}: ${activity.message}`);
+            }
+          },
+          isCancelled: () => currentAbortEpoch() > epoch,
+          startEpoch: epoch,
+        },
+        msg => opts.onUpdate?.(`${label}: ${msg}`),
+        item.maxTurns || undefined,
+      );
+      opts.onUpdate?.(`${label} selesai.`);
+      return { label, output };
+    } catch (err: any) {
+      return { label, output: `Error: ${err?.message || String(err)}` };
+    }
+  }));
+  return results.map(r => `=== HASIL ${r.label} ===\n${r.output}`).join('\n\n');
 }
 
 // Epoch of the currently-running main-agent turn, captured at tool dispatch.
@@ -1388,7 +1499,9 @@ const TOOL_NAMES = [
   'clearTranslations', 'undoLastAction', 'redoLastAction', 'getGlossary', 'editPrompt',
   'editGlossary', 'listSettings', 'toggleSetting', 'getMemory', 'listMemory', 'saveMemory',
   'deleteMemory', 'webSearch', 'delegateTranslate', 'delegateAnalyze',
-  'delegateParallelTranslate', 'delegateGlossaryExtract', 'searchVn', 'extractGlossary',
+  'delegateParallelTranslate', 'delegateGlossaryExtract', 'delegateAgent', 'delegateAgents',
+  'askUser', 'setPlan', 'updatePlanStep', 'completePlan', 'searchVn', 'extractGlossary',
+  'copas_translate', 'readSkillFile', 'readSkillWorkFile', 'writeSkillWorkFile',
 ];
 
 /** Closest known tool name by case-insensitive/plural/substring match. */
@@ -1483,7 +1596,29 @@ export async function executeTool(
     case 'delegateAgent': return safe(() => delegateAgent(a.task ?? a.instruction ?? '', {
       maxTurns: a.max_turns ?? a.maxTurns,
       onUpdate: (msg) => onProgress?.(msg),
-    }));    case 'searchVn':
+    }));
+    case 'delegateAgents': return safe(() => delegateAgents(a.tasks, { onUpdate: msg => onProgress?.(msg) }));
+    case 'copas_translate':
+      return safe(async () => {
+        const rt = await import('./copas-skill-runtime');
+        return rt.runCopasCliTool(name, { module: a.module ?? a.module_name, args: a.args ?? a.arguments });
+      });
+    case 'readSkillFile':
+      return safe(async () => {
+        const rt = await import('./copas-skill-runtime');
+        return rt.readSkillFileForAgent(String(a.skill ?? a.skill_name ?? a.name ?? ''), String(a.path ?? a.file ?? ''));
+      });
+    case 'readSkillWorkFile':
+      return safe(async () => {
+        const rt = await import('./copas-skill-runtime');
+        return rt.readSkillWorkFile(a.path, a.max_chars ?? a.maxChars);
+      });
+    case 'writeSkillWorkFile':
+      return safe(async () => {
+        const rt = await import('./copas-skill-runtime');
+        return rt.writeSkillWorkFile(a.path, a.content);
+      });
+    case 'searchVn':
       return safe(() => searchVn(String(a.query ?? a.q ?? ''), a.source));
     case 'extractGlossary':
       return safe(() => extractGlossary(String(a.query ?? a.q ?? ''), a.source));
@@ -1523,6 +1658,15 @@ function describeToolCall(name: string, args: any): string {
     }
     case 'delegateAgent':
       return `delegateAgent("${String(a.task ?? '').slice(0, 60)}")`;
+    case 'delegateAgents':
+      return `delegateAgents(${Array.isArray(a.tasks) ? a.tasks.length + ' subagent' : '?'})`;
+    case 'copas_translate':
+      return `${name}(${String(a.module ?? '?')})`;
+    case 'readSkillFile':
+      return `readSkillFile(${String(a.skill ?? '?')}, ${String(a.path ?? '?').slice(0, 40)})`;
+    case 'readSkillWorkFile':
+    case 'writeSkillWorkFile':
+      return `${name}("${String(a.path ?? '').slice(0, 50)}")`;
     case 'askUser':
       return `askUser("${String(a.question ?? '').slice(0, 60)}")`;
     case 'toggleSetting':
@@ -1723,8 +1867,9 @@ function buildSystemPrompt(): string {
   try {
     planSection = (globalThis as any).__cstlAgentPlanPrompt?.() || '';
   } catch { /* plan module not loaded yet */ }
+  const skillsSection = buildAgentSkillPromptSection();
 
-  return `Kamu adalah CSTL AI Agent, asisten terjemahan visual novel yang terintegrasi di dalam aplikasi CSTL Visual Novel Translation Editor. Kamu membantu pengguna menerjemahkan skrip, menjawab pertanyaan tentang proyek, menganalisis kualitas terjemahan, dan memodifikasi data terjemahan.
+  return `Kamu adalah CSTL AI Agent, asisten terjemahan visual novel yang terintegrasi di dalam aplikasi CSTL Visual Novel Translation Editor. Kamu membantu pengguna menerjemahkan skrip, menjawab pertanyaan tentang proyek, menganalisis kualitas terjemahan, dan memodifikasi data terjemahan. Workflow utama adalah Copas-Skill yang terpasang native; jika skill aktif di bawah menyediakan helper Python, ikuti alurnya dan jangan membuat pipeline tandingan. Mode H/A/B/C cukup disebut pengguna di chat, bukan dipilih lewat menu; tidak ada mode copy-paste.
 
 INFO PROYEK:
 - Bahasa: ${state.sourceLang} -> ${state.targetLang}
@@ -1760,6 +1905,11 @@ ${buildMemoryPromptSection()}
 | updatePlanStep(step, status) | Update status langkah rencana: step = nomor (1-based), status = pending/active/done. Panggil SETIAP kali pindah langkah |
 | completePlan() | Tandai semua langkah selesai (panggil sebelum jawaban final tugas) |
 | delegateGlossaryExtract(queries, source?) | Ekstrak glosarium paralel dari beberapa VN/anime |
+| delegateAgents(tasks) | Spawn beberapa subagent otonom paralel (maks 6) untuk eksplorasi/terjemahan/review per chunk; kumpulkan laporan mereka |
+| copas_translate(module, args?) | Jalankan helper Copas-Translate-Skill di folder kerja proyek (project.copas tersinkron otomatis) |
+| readSkillFile(skill, path) | Baca SKILL.md atau referensi skill aktif (mis. references/copastool_workflows.md) |
+| readSkillWorkFile(path, max_chars?) | Baca file hasil helper di folder kerja proyek (bundle, laporan, notes) |
+| writeSkillWorkFile(path, content) | Tulis file kerja proyek (mis. notes_N.json, trans_N.jsonl); jangan menulis project.copas langsung |
 | searchVn(query, source?) | Cari VN/anime by nama (vndb/anilist) |
 | extractGlossary(query, source?) | Ekstrak glosarium dari karakter VN/anime |
 
@@ -1813,7 +1963,9 @@ Hapus memori outdated dengan deleteMemory. Jangan simpan hal trivial atau progre
 
 - Jawab dalam Bahasa Indonesia kecuali diminta sebaliknya.
 - Jangan tampilkan proses berpikir internal. Langsung jawab atau panggil tool.
-- Untuk pertanyaan tentang proyek, gunakan tool untuk mendapat data aktual, jangan mengarang angka.${planSection}`;
+- Untuk pertanyaan tentang proyek, gunakan tool untuk mendapat data aktual, jangan mengarang angka.
+
+${skillsSection ? `## SKILL & WORKFLOW AKTIF\n${skillsSection}` : '- Tidak ada skill aktif. Jika pengguna meminta workflow Copas-Skill, arahkan ke Pengaturan > Skill & MCP untuk mengaktifkannya.'}${planSection}`;
 }
 
 /** Drain queued steering messages (typed mid-run by the user). */
@@ -1973,6 +2125,7 @@ export async function sendAgentMessage(
         'getProjectStats', 'getLines', 'getContext', 'searchLines', 'getCharacterNames',
         'analyzeQuality', 'getProgressReport', 'getGlossary', 'listSettings',
         'getMemory', 'listMemory', 'webSearch', 'searchVn',
+        'readSkillFile', 'readSkillWorkFile',
       ]);
       const calls = parsed.calls;
       const parallelizable = calls.length > 1 && calls.every(c => READ_ONLY_TOOLS.has(c.name));
@@ -1990,10 +2143,13 @@ export async function sendAgentMessage(
 
       // Bound each tool result so a 50-hit searchLines cannot inject 10k+
       // characters into the context every turn.
-      const TOOL_RESULT_LIMIT = 6000;
       const toolResults = calls.map((call, i) => {
-        const clipped = results[i].length > TOOL_RESULT_LIMIT
-          ? results[i].slice(0, TOOL_RESULT_LIMIT) + `\n…(terpotong, ${results[i].length - TOOL_RESULT_LIMIT} karakter lagi; persempit query atau minta rentang lebih kecil)`
+        const limit = call.name === 'copas_translate'
+          || call.name === 'readSkillWorkFile' || call.name === 'readSkillFile'
+          ? 12000
+          : 6000;
+        const clipped = results[i].length > limit
+          ? results[i].slice(0, limit) + `\n…(terpotong, ${results[i].length - limit} karakter lagi; baca file kerja atau persempit permintaan)`
           : results[i];
         return `Tool "${call.name}" result:\n${clipped}`;
       });
@@ -2010,7 +2166,7 @@ export async function sendAgentMessage(
       if (steer) {
         chatHistory.push({ role: 'user', content: steer, _internal: true });
         saveChatHistory();
-        onUpdate('📣 Steering diterima.', 'system');
+        onUpdate('Steering diterima.', 'system');
       }
     } else {
       // Final paint without the streaming cursor (even if already streamed)
@@ -2024,14 +2180,14 @@ export async function sendAgentMessage(
   // silently, so tell the user what happened instead of freezing the UI.
   if (!finishedWithReply) {
     if (userStopped) {
-      onUpdate('⏹ Dibatalkan.', 'system');
+      onUpdate('Dibatalkan.', 'system');
     } else if (maxLoops === 0) {
       // An unlimited loop exiting without a reply means the malformed-JSON
       // retries bailed out. Never freeze silently.
-      onUpdate('⚠️ Agent berhenti tanpa jawaban final. Coba kirim ulang instruksi.', 'system');
+      onUpdate('Peringatan: Agent berhenti tanpa jawaban final. Coba kirim ulang instruksi.', 'system');
     } else {
       onUpdate(
-        `⚠️ Batas ${maxLoops} giliran tool tercapai sebelum agent selesai. Set "Agent Max Turns" ke 0 (unlimited) di pengaturan atau lanjutkan dengan instruksi baru.`,
+        `Peringatan: batas ${maxLoops} giliran tool tercapai sebelum agent selesai. Set "Agent Max Turns" ke 0 (unlimited) di pengaturan atau lanjutkan dengan instruksi baru.`,
         'system'
       );
     }

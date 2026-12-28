@@ -106,7 +106,7 @@ function awaitMutationApproval(
 
     const title = document.createElement('div');
     title.className = 'agent-mutation-title';
-    title.textContent = `🔍 Preview mutasi ${kind}: ${items.length} baris, menunggu konfirmasi`;
+    title.textContent = `Preview mutasi ${kind}: ${items.length} baris, menunggu konfirmasi`;
     card.appendChild(title);
 
     const list = document.createElement('div');
@@ -146,7 +146,7 @@ function awaitMutationApproval(
         btns.querySelectorAll('button').forEach(x => (x as HTMLButtonElement).disabled = true);
         const note = document.createElement('div');
         note.className = 'agent-question-answered';
-        note.textContent = val ? '✅ Disetujui' : '❌ Dibatalkan';
+        note.textContent = val ? 'Disetujui' : 'Dibatalkan';
         card.appendChild(note);
         logDecision({
           actor: 'user',
@@ -157,8 +157,8 @@ function awaitMutationApproval(
       });
       btns.appendChild(b);
     };
-    mkBtn(`✅ Terapkan (${items.length})`, true, true);
-    mkBtn('❌ Batal', false, false);
+    mkBtn(`Terapkan (${items.length})`, true, true);
+    mkBtn('Batal', false, false);
     card.appendChild(btns);
 
     historyEl.appendChild(card);
@@ -240,5 +240,5 @@ export function formatVerifyReport(issues: VerifyIssue[]): string {
   if (!issues.length) return '';
   const lines = issues.slice(0, 15).map(i => `- [${i.num}] ${i.kind}: ${i.detail}`);
   const more = issues.length > 15 ? `\n…+${issues.length - 15} lainnya` : '';
-  return `\n⚠️ Self-verification menemukan ${issues.length} indikasi masalah pada baris yang baru diubah:\n${lines.join('\n')}${more}\nPeriksa baris tersebut (getLines) dan perbaiki bila perlu.`;
+  return `\nPeringatan self-verification: ${issues.length} indikasi masalah pada baris yang baru diubah:\n${lines.join('\n')}${more}\nPeriksa baris tersebut (getLines) dan perbaiki bila perlu.`;
 }

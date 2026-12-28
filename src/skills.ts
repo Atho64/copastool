@@ -1,9 +1,9 @@
-// @module skills.ts: installed custom skills, per-project activation, prompt
-// injection per harness stage, and guarded execution of skill code tools.
+// @module skills.ts: installed custom/builtin skills, per-project activation,
+// prompt injection, reference reading, and guarded execution of skill code.
 //
-// Security model: skill code is user-installed code. The harness only limits
-// how it is launched (project cwd, timeout, output cap, first-call approval),
-// it is NOT a full sandbox.
+// Security model: skill code is user-installed code. The app only limits how
+// it is launched (project cwd, timeout, output cap, first-call approval); it is
+// NOT a sandbox.
 
 import { state } from './state';
 import type { ParsedSkillDoc, SkillStage, SkillToolDecl } from './skills-format';
@@ -13,10 +13,17 @@ import { isTauri } from './native-storage';
 import { isAndroidPlatform } from './platform';
 import {
   nativeDeleteStorageEntry,
+  nativeReadStorageText,
   nativeRunSkillTool,
   nativeWriteStorageText,
 } from './native-harness';
 import { logDecision, saveHarnessState } from './harness-state';
+import { requestSkillApproval } from './skill-approval';
+
+export const COPAS_TRANSLATE_SKILL_ID = 'builtin-copas-translate';
+export const COPAS_TRANSLATE_TOOL = 'copas_translate';
+
+const PRIMARY_BUILTIN_IDS = [COPAS_TRANSLATE_SKILL_ID];
 
 export interface InstalledSkill extends ParsedSkillDoc {
   id: string;
@@ -24,17 +31,12 @@ export interface InstalledSkill extends ParsedSkillDoc {
   installedAt: number;
   /** Relative file paths written under _skills/<id>/ on desktop. */
   files?: string[];
+  version?: string;
 }
 
 export interface SkillFileInput {
   relativePath: string;
   text: string;
-}
-
-export interface SkillToolBinding {
-  providerName: string;
-  skill: InstalledSkill;
-  tool: SkillToolDecl;
 }
 
 export interface SkillToolRunResult {
@@ -48,6 +50,7 @@ export interface SkillToolRunResult {
 }
 
 const SKILLS_STORAGE_KEY = 'cstl_skills_v1';
+const BUILTIN_DISK_MANIFEST_KEY = 'cstl_builtin_skill_disk_manifest_v1';
 const SKILLS_DIR = '_skills';
 
 function storage(): Storage | null {
@@ -73,6 +76,10 @@ export function skillCodeToolsUnavailableReason(): string {
   return '';
 }
 
+export function isPrimaryBuiltinSkill(skillId: string): boolean {
+  return PRIMARY_BUILTIN_IDS.includes(skillId);
+}
+
 function isInstalledSkill(value: unknown): value is InstalledSkill {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const rec = value as Record<string, unknown>;
@@ -89,7 +96,10 @@ export function listInstalledSkills(): InstalledSkill[] {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(isInstalledSkill).sort((a, b) => {
-      if (a.source !== b.source) return a.source === 'builtin' ? -1 : 1;
+      const ap = isPrimaryBuiltinSkill(a.id) ? 0 : a.source === 'builtin' ? 1 : 2;
+      const bp = isPrimaryBuiltinSkill(b.id) ? 0 : b.source === 'builtin' ? 1 : 2;
+      if (ap !== bp) return ap - bp;
+      if (ap === 0) return PRIMARY_BUILTIN_IDS.indexOf(a.id) - PRIMARY_BUILTIN_IDS.indexOf(b.id);
       return a.name.localeCompare(b.name);
     });
   } catch {
@@ -122,36 +132,165 @@ function sanitizeSkillRelPath(rel: string): string {
   return parts.join('/');
 }
 
-async function writeSkillFilesToDisk(skill: InstalledSkill, files: Record<string, string>): Promise<void> {
-  if (!skillCodeToolsAvailable()) return;
-  for (const [rel, content] of Object.entries(files)) {
-    const clean = sanitizeSkillRelPath(rel);
-    await nativeWriteStorageText(`${SKILLS_DIR}/${skill.id}/${clean}`, content);
+function readDiskManifest(): Record<string, string> {
+  const store = storage();
+  if (!store) return {};
+  try {
+    const parsed = JSON.parse(store.getItem(BUILTIN_DISK_MANIFEST_KEY) || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
   }
 }
 
-function builtinMetadata(): InstalledSkill {
-  const doc = parseSkillMarkdown(BUILTIN_HONORIFIC_FILES['SKILL.md'], { fallbackName: 'honorific-jp-id' });
+function writeDiskManifest(manifest: Record<string, string>): void {
+  const store = storage();
+  if (!store) return;
+  try { store.setItem(BUILTIN_DISK_MANIFEST_KEY, JSON.stringify(manifest)); } catch { /* ignore */ }
+}
+
+async function writeSkillFilesToDisk(skill: InstalledSkill, files: Record<string, string>): Promise<void> {
+  if (!skillCodeToolsAvailable()) return;
+  const manifest = readDiskManifest();
+  const signature = `r2:${skill.version || 'v1'}:${Object.keys(files).length}`;
+  if (manifest[skill.id] === signature) return;
+  // Remove any previous version first so dropped files (or stale caches) never linger.
+  await nativeDeleteStorageEntry(`${SKILLS_DIR}/${skill.id}`);
+  let allOk = true;
+  for (const [rel, content] of Object.entries(files)) {
+    const clean = sanitizeSkillRelPath(rel);
+    try {
+      const ok = await nativeWriteStorageText(`${SKILLS_DIR}/${skill.id}/${clean}`, content);
+      if (!ok) allOk = false;
+    } catch (err) {
+      allOk = false;
+      console.warn(`[Skills] Gagal menulis ${skill.id}/${clean}:`, err);
+    }
+  }
+  if (allOk) {
+    manifest[skill.id] = signature;
+    writeDiskManifest(manifest);
+  }
+}
+
+export async function getSkillFiles(skillId: string): Promise<Record<string, string>> {
+  if (skillId === BUILTIN_HONORIFIC_SKILL_ID) return BUILTIN_HONORIFIC_FILES;
+  if (skillId === COPAS_TRANSLATE_SKILL_ID) {
+    const mod = await import('./builtin-copas-skill');
+    const bundles = await mod.loadCopasBuiltinSkills();
+    return bundles[skillId]?.files || {};
+  }
+  return {};
+}
+
+function metadataFromFiles(
+  id: string,
+  files: Record<string, string>,
+  fallbackName: string,
+  extraTools: SkillToolDecl[],
+  version?: string,
+): InstalledSkill {
+  const doc = parseSkillMarkdown(files['SKILL.md'], { fallbackName });
+  const tools = [...doc.tools, ...extraTools];
   return {
     ...doc,
-    id: BUILTIN_HONORIFIC_SKILL_ID,
+    id,
     source: 'builtin',
     installedAt: 0,
-    files: Object.keys(BUILTIN_HONORIFIC_FILES),
+    files: Object.keys(files).sort(),
+    tools,
+    ...(version ? { version } : {}),
   };
 }
 
-/** Ensure the shipped example skill exists (and its script is on disk on desktop). */
-export async function ensureBuiltinSkillInstalled(): Promise<InstalledSkill> {
-  const fresh = builtinMetadata();
+function copasTranslateToolDecl(): SkillToolDecl {
+  return {
+    name: COPAS_TRANSLATE_TOOL,
+    command: '__builtin__:copas_translate',
+    description: 'Jalankan helper Python Copas-Translate-Skill pada proyek aktif (project.copas di folder kerja). Modul contoh: cstl_translate.explore, cstl_translate.batch, cstl_translate.verify, cstl_translate.scan, cstl_translate.audit, cstl_translate.copilot, cstl_translate.state, cstl_translate.glossary, cstl_translate.review, cstl_translate.export.',
+    schema: {
+      type: 'object',
+      properties: {
+        module: { type: 'string', description: 'Nama modul, mis. "cstl_translate.explore".' },
+        args: { type: 'array', items: { type: 'string' }, description: 'Argumen CLI setelah nama modul, mis. ["scan","project.copas"].' },
+      },
+      required: ['module'],
+      additionalProperties: false,
+    },
+    timeoutMs: 300000,
+    maxOutputBytes: 524288,
+    outputMode: 'text',
+  };
+}
+
+async function builtinCopasMetadata(): Promise<InstalledSkill[]> {
+  const mod = await import('./builtin-copas-skill');
+  const bundles = await mod.loadCopasBuiltinSkills();
+  return [
+    metadataFromFiles(
+      COPAS_TRANSLATE_SKILL_ID,
+      bundles[COPAS_TRANSLATE_SKILL_ID].files,
+      'copas-translate-skill',
+      [copasTranslateToolDecl()],
+      mod.COPAS_SKILL_VERSION,
+    ),
+  ];
+}
+
+function builtinHonorificMetadata(): InstalledSkill {
+  return metadataFromFiles(
+    BUILTIN_HONORIFIC_SKILL_ID,
+    BUILTIN_HONORIFIC_FILES,
+    'honorific-jp-id',
+    [],
+    '1',
+  );
+}
+
+async function installBuiltinMetadata(fresh: InstalledSkill): Promise<InstalledSkill> {
   const existing = listInstalledSkills().find(s => s.id === fresh.id);
   const merged: InstalledSkill = {
     ...fresh,
     installedAt: existing?.installedAt || Date.now(),
   };
   upsertInstalledSkill(merged);
-  await writeSkillFilesToDisk(merged, BUILTIN_HONORIFIC_FILES);
+  const files = await getSkillFiles(fresh.id);
+  await writeSkillFilesToDisk(merged, files);
   return merged;
+}
+
+/** Ensure all shipped builtin skills exist and their runtime files are on disk. */
+export async function ensureBuiltinSkillsInstalled(): Promise<InstalledSkill[]> {
+  const shipped = new Set([BUILTIN_HONORIFIC_SKILL_ID, COPAS_TRANSLATE_SKILL_ID]);
+  const existing = listInstalledSkills();
+  const staleBuiltin = existing.filter(s => s.source === 'builtin' && !shipped.has(s.id));
+  if (staleBuiltin.length) {
+    saveInstalledSkills(existing.filter(s => s.source !== 'builtin' || shipped.has(s.id)));
+    const manifest = readDiskManifest();
+    for (const stale of staleBuiltin) {
+      if (skillCodeToolsAvailable()) await nativeDeleteStorageEntry(`${SKILLS_DIR}/${stale.id}`);
+      delete manifest[stale.id];
+    }
+    writeDiskManifest(manifest);
+    if (state.harness) {
+      const staleIds = new Set(staleBuiltin.map(s => s.id));
+      if (Array.isArray(state.harness.enabledSkills)) {
+        state.harness.enabledSkills = state.harness.enabledSkills.filter(id => !staleIds.has(id));
+      }
+      state.harness.disabledSkills = (state.harness.disabledSkills || []).filter(id => !staleIds.has(id));
+    }
+  }
+  const honorific = await installBuiltinMetadata(builtinHonorificMetadata());
+  const copas = await builtinCopasMetadata();
+  const installed: InstalledSkill[] = [honorific];
+  for (const meta of copas) installed.push(await installBuiltinMetadata(meta));
+  return installed;
+}
+
+/** Backward-compatible alias: ensures every builtin skill and returns honorific. */
+export async function ensureBuiltinSkillInstalled(): Promise<InstalledSkill> {
+  const all = await ensureBuiltinSkillsInstalled();
+  return all[0];
 }
 
 export async function installSkillFromFiles(inputFiles: SkillFileInput[]): Promise<InstalledSkill> {
@@ -184,7 +323,6 @@ export async function installSkillFromFiles(inputFiles: SkillFileInput[]): Promi
       /* skip unsafe path */
     }
   }
-  await writeSkillFilesToDisk({ ...doc, id, source: 'installed', installedAt: Date.now(), files: relList }, fileMap);
   const skill: InstalledSkill = {
     ...doc,
     id,
@@ -192,6 +330,7 @@ export async function installSkillFromFiles(inputFiles: SkillFileInput[]): Promi
     installedAt: Date.now(),
     files: relList.sort(),
   };
+  await writeSkillFilesToDisk(skill, fileMap);
   upsertInstalledSkill(skill);
   enableSkillForCurrentProject(id, true);
   logDecision({
@@ -208,56 +347,49 @@ export async function uninstallSkill(skillId: string): Promise<void> {
   const target = list.find(s => s.id === skillId);
   if (!target) return;
   if (target.source === 'builtin') {
-    throw new Error('Skill contoh bawaan tidak bisa dihapus; cukup nonaktifkan per proyek.');
+    throw new Error('Skill bawaan tidak bisa dihapus; nonaktifkan per proyek lewat pengaturan.');
   }
   saveInstalledSkills(list.filter(s => s.id !== skillId));
   if (skillCodeToolsAvailable()) await nativeDeleteStorageEntry(`${SKILLS_DIR}/${skillId}`);
-  if (Array.isArray(state.harness.enabledSkills)) {
-    state.harness.enabledSkills = state.harness.enabledSkills.filter(id => id !== skillId);
+  if (state.harness) {
+    if (Array.isArray(state.harness.enabledSkills)) {
+      state.harness.enabledSkills = state.harness.enabledSkills.filter(id => id !== skillId);
+    }
+    state.harness.disabledSkills = (state.harness.disabledSkills || []).filter(id => id !== skillId);
     saveHarnessState();
   }
   logDecision({ actor: 'user', type: 'skill_uninstall', summary: `Skill "${target.name}" dihapus.` });
 }
 
 export function enableSkillForCurrentProject(skillId: string, enabled: boolean): void {
+  const h = state.harness;
   const allIds = listInstalledSkills().map(s => s.id);
-  const current = new Set(state.harness.enabledSkills === undefined ? allIds : state.harness.enabledSkills);
-  if (enabled) current.add(skillId);
-  else current.delete(skillId);
-  state.harness.enabledSkills = [...current];
+  h.disabledSkills = (h.disabledSkills || []).filter(id => id !== skillId);
+  if (enabled) {
+    const current = new Set(h.enabledSkills === undefined ? allIds : h.enabledSkills);
+    current.add(skillId);
+    h.enabledSkills = [...current];
+  } else {
+    h.disabledSkills = [...new Set([...(h.disabledSkills || []), skillId])];
+    if (Array.isArray(h.enabledSkills)) h.enabledSkills = h.enabledSkills.filter(id => id !== skillId);
+  }
   saveHarnessState();
 }
 
 export function isSkillEnabled(skillId: string): boolean {
-  const allIds = listInstalledSkills().map(s => s.id);
-  const enabled = state.harness.enabledSkills === undefined ? allIds : state.harness.enabledSkills;
-  return enabled.includes(skillId);
+  const h = state.harness;
+  if ((h.disabledSkills || []).includes(skillId)) return false;
+  if (h.enabledSkills === undefined) return true;
+  if (h.enabledSkills.includes(skillId)) return true;
+  // Primary builtins stay enabled for projects saved before they shipped.
+  return isPrimaryBuiltinSkill(skillId);
 }
 
 export function getActiveSkills(stage?: SkillStage): InstalledSkill[] {
-  const all = listInstalledSkills();
-  const enabled = state.harness.enabledSkills === undefined
-    ? all.map(s => s.id)
-    : state.harness.enabledSkills;
-  return all.filter(s => enabled.includes(s.id) && (!stage || s.stages.includes(stage)));
+  return listInstalledSkills().filter(s => isSkillEnabled(s.id) && (!stage || s.stages.includes(stage)));
 }
 
-function providerToolName(skillId: string, toolName: string): string {
-  return `skill_${skillId}_${toolName}`.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
-}
-
-export function getSkillToolBindings(stage: SkillStage): SkillToolBinding[] {
-  if (!skillCodeToolsAvailable()) return [];
-  const out: SkillToolBinding[] = [];
-  for (const skill of getActiveSkills(stage)) {
-    for (const tool of skill.tools) {
-      out.push({ providerName: providerToolName(skill.id, tool.name), skill, tool });
-    }
-  }
-  return out;
-}
-
-export function buildSkillPromptSection(stage: SkillStage): string {
+export function buildSkillPromptSection(stage?: SkillStage): string {
   const active = getActiveSkills(stage);
   if (!active.length) return '';
   const codeOk = skillCodeToolsAvailable();
@@ -269,7 +401,7 @@ export function buildSkillPromptSection(stage: SkillStage): string {
     if (skill.tools.length) {
       lines.push('');
       if (codeOk) {
-        lines.push('Tool kode skill yang tersedia untuk tahap ini (panggil lewat function calling):');
+        lines.push('Tool kode skill yang tersedia (panggil lewat function calling):');
         for (const tool of skill.tools) {
           lines.push(`- ${tool.name}${tool.description ? `: ${tool.description}` : ''} | input schema: ${JSON.stringify(tool.schema)}`);
         }
@@ -281,6 +413,90 @@ export function buildSkillPromptSection(stage: SkillStage): string {
     blocks.push(lines.join('\n'));
   }
   return blocks.join('\n\n');
+}
+
+export interface AgentSkillPromptOptions {
+  /** Compact mode is used for spawned subagents to keep their context lean. */
+  compact?: boolean;
+}
+
+/** Prompt section for the chat agent; Copas-Skill is the primary workflow. */
+export function buildAgentSkillPromptSection(opts: AgentSkillPromptOptions = {}): string {
+  const active = getActiveSkills();
+  if (!active.length) return '';
+  const activeIds = active.map(s => s.id);
+  const hasCopas = activeIds.includes(COPAS_TRANSLATE_SKILL_ID);
+  const out: string[] = [];
+  if (hasCopas) {
+    out.push(`## WORKFLOW UTAMA: COPAS-TRANSLATE-SKILL
+
+Copas-Skill terpasang native dan menjadi workflow utama proyek ini. Jangan membuat pipeline tandingan bila helper Copas-Skill bisa dipakai.
+
+- Mode H, A, B, dan C TIDAK dipilih lewat menu. Pengguna menyebut mode di chat. Ikuti mode yang diminta; bila tidak disebut, tanyakan sekali dengan askUser sebelum mulai.
+- Tidak ada mode copy-paste. Jangan meminta pengguna menyalin prompt ke AI lain. Bila API key belum ada, minta pengguna mengisi Pengaturan API.
+- Proyek aktif sudah diekspor ke \`project.copas\` di folder kerja tool (cwd sama untuk setiap perintah). Sidecar Copas (\`project.copas.decisions.json\`, \`.provenance.jsonl\`, \`glossary.locked.json\`, \`work/\`) tersimpan di folder itu.
+- Jalankan helper lewat tool \`copas_translate\` dengan \`module\` + \`args\`; jangan menulis perintah shell \`PYTHONPATH=...\` sendiri.
+- Untuk tahap paralel (explore chunk, batch terjemahan, review), panggil \`delegateAgents\` agar subagent bekerja bersamaan. Subagent membaca file kerja dengan \`readSkillWorkFile\` dan menulis hasil dengan \`writeSkillWorkFile\` atau \`copas_translate\`.
+- Baca referensi skill dengan \`readSkillFile(skill, path)\` bila instruksi menyuruh membaca file \`references/...\`.
+- Setelah perintah yang mengubah \`project.copas\`, perubahan terjemahan/glosarium disinkronkan otomatis ke proyek aplikasi. Baris \`human_locked\` tidak boleh ditimpa.
+- Cek kesiapan tool: butuh aplikasi desktop dengan Python 3.10+; di browser/PWA/Android tool kode nonaktif dan beri tahu pengguna dengan jelas.`);
+  }
+  out.push('');
+  if (opts.compact) {
+    out.push('Skill aktif (baca detail dengan `readSkillFile` bila perlu):');
+    for (const skill of active) {
+      out.push(`- ${skill.name}: ${skill.description}`);
+      const refs = (skill.files || []).filter(f => /^references\/.*\.md$/i.test(f) || f === 'SKILL.md').slice(0, 12);
+      if (refs.length) out.push(`  File: ${refs.join(', ')}${(skill.files || []).length > refs.length ? ', ...' : ''}`);
+    }
+  } else {
+    for (const skill of active) {
+      out.push(`=== SKILL INSTRUCTIONS: ${skill.name} ===`);
+      out.push(skill.instructions.trim());
+      if (skill.tools.length) {
+        out.push('');
+        out.push('Tool tersedia:');
+        for (const tool of skill.tools) out.push(`- ${tool.name}: ${tool.description || tool.name}`);
+      }
+      const refs = (skill.files || []).filter(f => /^references\/.*\.md$/i.test(f));
+      if (refs.length) {
+        out.push('');
+        out.push(`Referensi (baca lewat readSkillFile(skill="${skill.name}", path="..."): ${refs.join(', ')}`);
+      }
+      out.push(`=== END SKILL INSTRUCTIONS: ${skill.name} ===`);
+      out.push('');
+    }
+  }
+  return out.join('\n').trim();
+}
+
+export function findInstalledSkill(ref: string): InstalledSkill | null {
+  const needle = String(ref || '').trim().toLowerCase();
+  if (!needle) return null;
+  const list = listInstalledSkills();
+  return list.find(s => s.id.toLowerCase() === needle)
+    || list.find(s => s.name.toLowerCase() === needle)
+    || list.find(s => `skill_${skillSlug(s.name)}` === needle)
+    || null;
+}
+
+export async function readSkillFileText(skillRef: string, relPath: string): Promise<string> {
+  const skill = findInstalledSkill(skillRef);
+  if (!skill) throw new Error(`Skill tidak ditemukan: "${skillRef}".`);
+  const clean = sanitizeSkillRelPath(relPath);
+  const bundled = await getSkillFiles(skill.id);
+  if (bundled[clean] !== undefined) {
+    const text = bundled[clean];
+    const LIMIT = 80000;
+    return text.length > LIMIT ? `${text.slice(0, LIMIT)}\n\n…(terpotong, ${text.length - LIMIT} karakter lagi)` : text;
+  }
+  if (!skillCodeToolsAvailable()) {
+    throw new Error(`File "${clean}" tidak tersedia di bundle browser/PWA.`);
+  }
+  const text = await nativeReadStorageText(`${SKILLS_DIR}/${skill.id}/${clean}`);
+  if (text === null) throw new Error(`File "${clean}" tidak ditemukan pada skill ${skill.name}.`);
+  const LIMIT = 80000;
+  return text.length > LIMIT ? `${text.slice(0, LIMIT)}\n\n…(terpotong, ${text.length - LIMIT} karakter lagi)` : text;
 }
 
 function splitCommandLine(command: string): string[] {
@@ -348,14 +564,70 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+export async function approveSkillToolUse(
+  skill: InstalledSkill,
+  tool: SkillToolDecl,
+  input: unknown,
+): Promise<SkillToolRunResult | null> {
+  const approvalKey = `${skill.id}:${tool.name}`;
+  if (state.harness.skillToolApprovals[approvalKey] === 'approved') return null;
+  const decision = await requestSkillApproval({
+    skillId: skill.id,
+    skillName: skill.name,
+    toolName: tool.name,
+    command: tool.command,
+    description: tool.description,
+    detail: JSON.stringify(input ?? {}).slice(0, 400),
+  });
+  if (!decision.approved) {
+    logDecision({
+      actor: 'user',
+      type: 'skill_tool_denied',
+      summary: `Tool skill ${skill.name}/${tool.name} ditolak pengguna.`,
+    });
+    return { ok: false, error: `Pemanggilan tool skill ${skill.name}/${tool.name} ditolak pengguna.` };
+  }
+  state.harness.skillToolApprovals[approvalKey] = 'approved';
+  saveHarnessState();
+  logDecision({
+    actor: 'user',
+    type: 'skill_tool_approved',
+    summary: `Tool skill ${skill.name}/${tool.name} diizinkan untuk proyek ini.`,
+  });
+  return null;
+}
+
+async function executeNativeTool(
+  skill: InstalledSkill,
+  toolName: string,
+  program: string,
+  args: string[],
+  stdin: string,
+  timeoutMs: number,
+  maxOutputBytes: number,
+) {
+  return nativeRunSkillTool({
+    projectId: state.currentProjectId || 'no-project',
+    skillId: skill.id,
+    program,
+    args,
+    stdin,
+    timeoutMs,
+    maxOutputBytes,
+  }).catch(err => {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      __error: msg,
+    } as const;
+  });
+}
+
 export async function runSkillTool(
   skillId: string,
   toolName: string,
   input: unknown,
-  opts: { rememberApproval?: boolean } = {},
 ): Promise<SkillToolRunResult> {
-  const skills = listInstalledSkills();
-  const skill = skills.find(s => s.id === skillId);
+  const skill = listInstalledSkills().find(s => s.id === skillId);
   if (!skill) return { ok: false, error: `Skill tidak ditemukan: ${skillId}.` };
   if (!isSkillEnabled(skillId)) {
     return { ok: false, error: `Skill "${skill.name}" tidak aktif untuk proyek ini.` };
@@ -368,45 +640,11 @@ export async function runSkillTool(
   const schemaErr = validateSimpleSchema(tool.schema, input);
   if (schemaErr) return { ok: false, error: schemaErr };
 
-  const approvalKey = `${skill.id}:${tool.name}`;
-  if (state.harness.skillToolApprovals[approvalKey] !== 'approved') {
-    // Lazy import breaks the cycle skills.ts <-> harness-gates.ts.
-    const { requestRuntimeGate } = await import('./harness-gates');
-    const decision = await requestRuntimeGate({
-      type: 'skill_tool',
-      title: `Persetujuan tool skill: ${skill.name} / ${tool.name}`,
-      description: 'Panggilan pertama tool kode skill ini membutuhkan persetujuan pengguna.',
-      payload: {
-        skillId: skill.id,
-        skillName: skill.name,
-        toolName: tool.name,
-        command: tool.command,
-        description: tool.description,
-        input,
-      },
-    });
-    const rec = asRecord(decision) || {};
-    if (rec.cancelled === true || rec.approved !== true) {
-      logDecision({
-        actor: 'user',
-        type: 'skill_tool_denied',
-        summary: `Tool skill ${skill.name}/${tool.name} ditolak pengguna.`,
-      });
-      return { ok: false, error: `Pemanggilan tool skill ${skill.name}/${tool.name} ditolak pengguna.` };
-    }
-    if (rec.remember !== false && opts.rememberApproval !== false) {
-      state.harness.skillToolApprovals[approvalKey] = 'approved';
-      saveHarnessState();
-    }
-    logDecision({
-      actor: 'user',
-      type: 'skill_tool_approved',
-      summary: `Tool skill ${skill.name}/${tool.name} disetujui pengguna.`,
-    });
-  }
+  const denied = await approveSkillToolUse(skill, tool, input);
+  if (denied) return denied;
 
   if (skill.source === 'builtin') {
-    await writeSkillFilesToDisk(skill, BUILTIN_HONORIFIC_FILES);
+    await writeSkillFilesToDisk(skill, await getSkillFiles(skill.id));
   }
   let tokens: string[];
   try {
@@ -418,19 +656,9 @@ export async function runSkillTool(
   const program = tokens[0];
   const args = tokens.slice(1);
   const stdin = JSON.stringify(input ?? {});
-  let nativeResult;
-  try {
-    nativeResult = await nativeRunSkillTool({
-      projectId: state.currentProjectId || 'no-project',
-      skillId: skill.id,
-      program,
-      args,
-      stdin,
-      timeoutMs: tool.timeoutMs,
-      maxOutputBytes: tool.maxOutputBytes,
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+  const nativeResult = await executeNativeTool(skill, tool.name, program, args, stdin, tool.timeoutMs, tool.maxOutputBytes);
+  if ('__error' in nativeResult) {
+    const msg = nativeResult.__error;
     logDecision({
       actor: 'skill',
       type: 'skill_tool_error',
@@ -443,6 +671,7 @@ export async function runSkillTool(
     return { ok: false, error: skillCodeToolsUnavailableReason() || 'Native runner tidak tersedia.' };
   }
   const rawOut = String(nativeResult.stdout || '').trim();
+  const rawErr = String(nativeResult.stderr || '').trim();
   if (nativeResult.timed_out) {
     const error = `Tool skill timeout setelah ${tool.timeoutMs} ms.`;
     logDecision({ actor: 'skill', type: 'skill_tool_timeout', summary: `${skill.name}/${tool.name}: ${error}` });
@@ -453,8 +682,33 @@ export async function runSkillTool(
     logDecision({ actor: 'skill', type: 'skill_tool_truncated', summary: `${skill.name}/${tool.name}: ${error}` });
     return { ok: false, error, rawOutput: rawOut, exitCode: nativeResult.exit_code, truncated: true };
   }
+  if (tool.outputMode === 'text') {
+    if (nativeResult.exit_code !== 0) {
+      const detail = (rawErr || rawOut).slice(0, 1200);
+      const error = `Tool skill keluar dengan kode ${nativeResult.exit_code}: ${detail || '(tanpa output)'}`;
+      logDecision({
+        actor: 'skill',
+        type: 'skill_tool_failed',
+        summary: `Tool skill ${skill.name}/${tool.name} gagal (exit ${nativeResult.exit_code}).`,
+        detail: detail.slice(0, 600),
+      });
+      return { ok: false, error, rawOutput: rawOut, exitCode: nativeResult.exit_code };
+    }
+    logDecision({
+      actor: 'skill',
+      type: 'skill_tool_call',
+      summary: `Tool skill ${skill.name}/${tool.name} dipanggil.`,
+      detail: rawOut.slice(0, 500),
+    });
+    return {
+      ok: true,
+      result: { exit_code: nativeResult.exit_code, stdout: rawOut, stderr: rawErr },
+      rawOutput: rawOut,
+      exitCode: nativeResult.exit_code,
+    };
+  }
   if (nativeResult.exit_code !== 0) {
-    const detail = String(nativeResult.stderr || rawOut || '').slice(0, 600);
+    const detail = (rawErr || rawOut).slice(0, 600);
     const error = `Tool skill keluar dengan kode ${nativeResult.exit_code}: ${detail || '(tanpa output)'}`;
     logDecision({
       actor: 'skill',

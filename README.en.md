@@ -60,22 +60,18 @@ Connect the app to an AI API so translation, glossary extraction, AI Check, and 
 - **RPM limit** with an automatic pause between requests.
 - **Retry if it fails**: failed batches are retried automatically with RPM pacing until stopped.
 
-### Translation Harness (Modes H / A / B / C)
+### Chat Workflow: Copas-Translate-Skill (primary workflow)
 
-The **Chat** page is the main surface for both the harness and the AI Agent. Every mode shares the same opening gate: **Explore 100%** of the lines → story conventions + voice preview are proposed → approved (by a human, or automatically only in Mode C) → translation starts. Waves, stages, and the decision log are visible in the Chat sidebar without leaving the page; gates appear as cards inside the conversation and line numbers jump straight to the Editor.
+The **Chat** page is the main surface for the workflow and the AI Agent. **Copas-Translate-Skill** from [Atho64/Copas-Skill](https://github.com/Atho64/Copas-Skill) ships as a built-in skill, is installed automatically into app skill storage (`_skills/builtin-copas-translate`), and is enabled per project.
 
-| Mode | Behavior |
-|---|---|
-| **H — Human co-pilot** | After conventions are approved, translation runs wave by wave (default 1,500 lines, configurable). Each wave pauses at a checkpoint: new terms, human questions (puns, lyrics, terms, voice samples), manual per-scene sheet export/import, and all **A/B/C/D** review findings are held for the user to choose. Lines selected/edited by the user are marked `human_locked` and are never overwritten by automated passes. |
-| **A — Auto** | Approve conventions + voice preview upfront, then translation + review run automatically to completion. Safe review suggestions are applied and logged; anything that cannot be applied safely goes to `needs_review`. |
-| **B — Batch approval** | Like Mode A, but every batch is shown as a preview card and written only after approval. |
-| **C — Unattended** | Can only start after the user explicitly selects Mode C and confirms the dialog. Explore 100%, conventions auto-approved, no human gates; uncertain choices and validation failures are recorded in `needs_review` plus the decision log instead of being silently guessed. |
-
-- **Per-batch mechanical validation** before human review: line count/numbers, dialogue/narration type, names consistent with the glossary, leftover kana/kanji outside exceptions, intact ruby/control tags, empty translations, and suspicious length. Findings are structured (click a line number to jump). Failures trigger a limited automatic correction retry; if still failing, Mode H/B shows a decision card while Mode A/C records the issue in `needs_review`.
-- **A/B/C/D review**: A = mistranslation/factual error, B = target-language defect, C = translationese/register/AI slop, D = cross-line inconsistency.
-- **Waves & resume**: wave and batch sizes are configured in the Chat sidebar. Every wave checkpoint is saved in the project (`harness.completedWaves`), so after closing and reopening the app the **Resume** button continues from the unfinished wave and skips already translated/`human_locked` lines.
-- **Copy-paste path**: when no API key is configured (or the AI path is set to Copy-paste), every AI call becomes a **Paste result** card containing the prompt (with a Copy button) and an answer box. The same gates apply as on the API path.
-- **Decision log**: every gate decision, merged term, question answer, applied/rejected review finding, and skill/MCP change is stored in the project and shown in the Chat sidebar.
+- **Modes H / A / B / C are discussed in chat**, not chosen from a menu. The empty Chat state offers starter prompts for Mode H, Mode A, resuming a checkpoint, and QA/review. State the mode in your message; the agent follows Copas-Translate-Skill's `SKILL.md` flow (100% exploration, conventions + voice preview, wave translation, QA, review, export).
+- **Real Python helpers** run through the `copas_translate` tool (`module` + `args`), such as `cstl_translate.explore`, `batch`, `state`, `glossary`, `verify`, `scan`, `audit`, `copilot`, `review`, or `export`. Before a command, the active project is synced to `project.copas` in the work folder (`_skill_work/<projectId>`); translation/glossary changes to `project.copas` are synced back into the app after a successful command.
+- **Subagents through chat**: `delegateAgents` runs several autonomous subagents in parallel (up to 6) for exploration chunks, translation batches, or review. Subagents read work files with `readSkillWorkFile` and write results with `writeSkillWorkFile` or `copas_translate`; skill references are read with `readSkillFile`.
+- **No copy-paste mode in Chat.** When no API key is configured, the agent asks you to set one; there is no paste-prompt card. The Editor keeps its legacy manual paste boxes for editing translations by hand.
+- **`human_locked` is never overwritten**: lines chosen/edited by the user are skipped by Copas sync, AI Agent/MCP mutations, auto-translate, AI Check, and skill tools.
+- **Three-column Chat layout**: left rail for project + sessions, center conversation + composer, right inspector for workflow (active skills, line progress, `needs_review`, decision log). On narrow screens the panels become drawers opened by `Sesi` / `Panel` buttons.
+- **Mechanical validation** remains available for MCP (`run_validation`) and Copas helpers (`verify`, `scan`, `audit`): line count/numbers, dialogue/narration type, names vs glossary, kana/kanji residue + exceptions, control tags, empty translations, and suspicious length.
+- **Decision log** records skill/MCP changes, Copas-Skill syncs, user decisions, and project events.
 
 ### Custom Skills
 
@@ -103,16 +99,17 @@ tools:
 Skill instructions for the model...
 ```
 
-- Installed skills appear in the settings tab and can be **enabled/disabled per project** (enabled by default when installed). Active skill instructions are injected into the prompt for the relevant stage (`explore` / `translate` / `review`) inside `=== SKILL INSTRUCTIONS: name === … === END SKILL INSTRUCTIONS: name ===` blocks.
-- Skill tools are called by the model through native function calling while the relevant stage runs. Rules: only project-active skills; the first call of each tool requires user approval (an approval card, logged to the decision log); subprocesses run with the project work folder as cwd (`<app-data>/storage/_skill_work/<projectId>`), a timeout, and an output size cap; input/output are JSON over stdin/stdout; every call is recorded in the decision log.
+- Primary built-in skill: **Copas-Translate-Skill** (repo `Atho64/Copas-Skill`, commit `dcf092a`, original `SKILL.md`, `references/`, and `scripts/cstl_translate` files). It is the primary workflow for the Chat Agent and sorts first in the skill list.
+- The extra `honorific-jp-id` example (JP→ID honorific conventions + Python `check_honorifics.py`) remains installed.
+- Installed skills can be **enabled/disabled per project** (enabled by default). Active skill instructions are injected into the Chat Agent system prompt; subagents receive a compact version and read references through `readSkillFile`.
+- Skill tools are called through native function calling. The first call of each tool requires user approval (permission card in Chat, logged to the decision log); subprocesses run with the project work folder as cwd (`<app-data>/storage/_skill_work/<projectId>`), a timeout, and an output size cap. Copas tools need Python 3.10+ on the desktop PATH with `PYTHONPATH` pointing at the skill's `scripts/`. Every call is recorded in the decision log.
 - On **Android** and in browser/PWA, code tools are disabled with a clear message; skill text instructions still apply.
-- The built-in `honorific-jp-id` example (JP→ID honorific conventions + Python `check_honorifics.py`) is installed automatically to prove the mechanism. The example tool needs `python` (Python 3) available on the desktop PATH.
-- **Security model, stated plainly**: skill code is code you installed yourself. The harness restricts how it is launched (approval, cwd, timeout, output cap) — it is **not a full sandbox**; the process runs with the same OS user privileges as the app.
-- **`human_locked` cannot be overwritten by automated processes.** Lines selected/edited by the user are skipped/rejected by the harness, auto-translate, AI Agent, AI Check, MCP mutations, and skill tool paths, with the reason reported.
+- **Security model, stated plainly**: skill code is code you installed yourself. The app restricts how it is launched (approval, cwd, timeout, output cap) — it is **not a full sandbox**; the process runs with the same OS user privileges as the app.
+- **`human_locked` cannot be overwritten by automated processes.** Lines selected/edited by the user are skipped/rejected by auto-translate, AI Agent, AI Check, MCP mutations, and skill tool sync, with the reason reported.
 
 ### MCP Server
 
-CopasTool provides a local MCP server (stdio) so external agents such as Claude Code, Codex, or OpenCode can control the project: open a project, read lines + context, read/update the glossary, run mechanical validation, apply translations, run workflow stages (`explore`/`translate`/`review`), and inspect wave status plus the decision log.
+CopasTool provides a local MCP server (stdio) so external agents such as Claude Code, Codex, or OpenCode can control the project: open a project, read lines + context, read/update the glossary, run mechanical validation, apply translations, and inspect workflow status plus the decision log. The primary workflow runs in the built-in Chat.
 
 - Check the permission under **Settings → Skill & MCP → Enable local MCP server permission**. **Off by default**, desktop only (Android shows a disabled message). This toggle is a **permission flag**, not a button that starts a server from the GUI.
 - The stdio server is **launched by the MCP client**, not the app: the client runs `CopasTool.exe --mcp` as a **headless process with no visible window**; stdout is JSON-RPC only, logs go to stderr. On launch the server checks the permission flag written by the toggle; when permission is off it refuses to start with a clear stderr message and a non-zero exit.
@@ -129,12 +126,12 @@ CopasTool provides a local MCP server (stdio) so external agents such as Claude 
 }
 ```
 
-- MCP tools: `list_projects`, `open_project`, `get_project_info`, `get_lines`, `get_context`, `search_lines`, `get_glossary`, `update_glossary`, `run_validation`, `apply_translations`, `clear_translations`, `run_workflow_stage`, `get_harness_status`, `get_pending_gates`, `get_decision_log`.
-- MCP tools use the same core as the UI/harness (the hidden frontend executes the same TS handlers through events), not a second logic path. Large mutations (bulk apply, delete, glossary overwrite) go through the same diff-preview + user approval threshold as the internal AI Agent (**>10 lines**, `PREVIEW_THRESHOLD` in `src/agent-review.ts`), and `human_locked` lines are skipped/rejected and reported.
-- Protocol proof: `npm run test:mcp` runs `scripts/test-mcp-protocol.mjs` against the built binary (`cd src-tauri && cargo build` first): permission-off refusal, `initialize`, `tools/list`, `tools/call` (`get_project_info`, `list_projects`, unknown tool), pure JSON-RPC stdout, and stderr logging. MCP tool handlers are tested in `npm run test:harness`.
+- MCP tools: `list_projects`, `open_project`, `get_project_info`, `get_lines`, `get_context`, `search_lines`, `get_glossary`, `update_glossary`, `run_validation`, `apply_translations`, `clear_translations`, `get_harness_status`, `get_decision_log`.
+- MCP tools use the same core as the UI/chat agent (the hidden frontend executes the same TS handlers through events), not a second logic path. Large mutations (bulk apply, delete, glossary overwrite) go through the same diff-preview + user approval threshold as the internal AI Agent (**>10 lines**, `PREVIEW_THRESHOLD` in `src/agent-review.ts`), and `human_locked` lines are skipped/rejected and reported. On the headless server without an approval window, approval-required mutations are rejected with a clear message so clients split them into batches of at most 10 lines.
+- Protocol proof: `npm run test:mcp` runs `scripts/test-mcp-protocol.mjs` against the built binary (`cd src-tauri && cargo build` first): permission-off refusal, `initialize`, `tools/list`, `tools/call` (`get_project_info`, `get_harness_status`, unknown tool), pure JSON-RPC stdout, and stderr logging. MCP tool handlers are tested in `npm run test:harness`.
 
 ### AI Agent
-Chat with an AI that has direct access to the project data. The agent can read, analyze, and change translations through conversation. It lives on the full-screen **Chat** page in the workspace main navigation (**Editor** / **Chat** toolbar buttons); conversation history is stored per project and can be reopened from the Chat sidebar.
+Chat with an AI that has direct access to the project data. The agent can read, analyze, and change translations through conversation. It lives on the three-column **Chat** page (project/session rail, conversation, workflow inspector) with **Editor** / **Chat** toolbar buttons; conversation history is stored per project. The primary workflow uses Copas-Translate-Skill through `copas_translate`, `readSkillFile`, `readSkillWorkFile`, `writeSkillWorkFile`, and parallel subagents via `delegateAgents`.
 
 **Read tools:**
 
@@ -422,7 +419,7 @@ TypeScript and Vite, compiled to vanilla JS with no framework runtime.
 | `npm run test:text` | Test pasted-text parsing and the translation pipeline |
 | `npm run test:furigana` | Test furigana HTML safety |
 | `npm run test:merge` | Test the patched build dependency |
-| `npm run test:harness` | Test mechanical validation, sheets, skills, Mode H/A/B/C + resume, copy-paste, and MCP tool handlers (mocked AI) |
+| `npm run test:harness` | Test mechanical validation, native Copas-Translate-Skill install, Python tool + project sync, skill/agent prompts, and MCP tool handlers |
 | `npm run test:mcp` | Test the headless `--mcp` server end-to-end against a built binary (permission gate, `initialize`, `tools/list`, `tools/call`, pure stdout) |
 | `npm run tauri:dev` | Tauri desktop app in dev mode |
 | `npm run tauri:build` | Build the Windows installers (NSIS and MSI) |

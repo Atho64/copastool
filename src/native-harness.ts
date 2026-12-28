@@ -58,6 +58,20 @@ export async function nativeWriteStorageText(name: string, content: string): Pro
   }
 }
 
+export async function nativeReadStorageText(name: string): Promise<string | null> {
+  const invoke = await getInvoke();
+  if (!invoke) return null;
+  try {
+    return await invoke<string>('native_read_file_text', { name });
+  } catch (err) {
+    const msg = String(err || '').toLowerCase();
+    if (!msg.includes('not found') && !msg.includes('tidak ditemukan')) {
+      console.warn('[NativeHarness] native_read_file_text failed:', err);
+    }
+    return null;
+  }
+}
+
 export async function nativeDeleteStorageEntry(name: string): Promise<boolean> {
   const invoke = await getInvoke();
   if (!invoke) return false;

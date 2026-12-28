@@ -1,6 +1,6 @@
 // @module mcp-tools.ts: MCP tool definitions and handlers. Every tool uses the
-// same core as the UI/harness (project state, glossary, validation, apply +
-// diff gate, workflow engine). No second logic path.
+// same core as the UI/chat agent (project state, glossary, validation, apply +
+// diff gate, decision log). No second logic path.
 
 import { state } from './state';
 import type { Line } from './types';
@@ -14,10 +14,7 @@ import {
 } from './project';
 import type { DashboardProject } from './types';
 import { getOpfsRoot } from './state';
-import {
-  getPendingHarnessGates,
-  logDecision,
-} from './harness-state';
+import { logDecision } from './harness-state';
 import { validateExistingTranslations, type ValidationIssue } from './harness-validation';
 import {
   getDisplayOrderedLines,
@@ -25,8 +22,8 @@ import {
 import { applyAgentTranslations, clearAgentTranslations } from './translate';
 import { parseGlossaryToMap, serializeGlossaryMap, mergeGlossaryEntries, renderGlossaryPreview } from './glossary';
 import { unescapeStoredNewlines, escapeStoredNewlines } from './string-utils';
-import { getHarnessProgressSnapshot, runHarnessStage, type HarnessRunSummary } from './harness-engine';
-import { requestRuntimeGate } from './harness-gates';
+import { requestApprovalCard } from './skill-approval';
+import { isPrimaryBuiltinSkill, isSkillEnabled, listInstalledSkills } from './skills';
 
 export interface McpToolSchema {
   name: string;
@@ -57,7 +54,7 @@ export const MCP_TOOL_SCHEMAS: McpToolSchema[] = [
   },
   {
     name: 'get_project_info',
-    description: 'Info proyek terbuka: nama, bahasa, jumlah baris, progress, mode/stage harness.',
+    description: 'Info proyek terbuka: nama, bahasa, jumlah baris, progress, dan jumlah item needs_review.',
     inputSchema: OBJECT({}),
   },
   {
@@ -126,35 +123,29 @@ export const MCP_TOOL_SCHEMAS: McpToolSchema[] = [
     inputSchema: OBJECT({ line_nums: { type: 'array', items: { type: 'number' } } }, ['line_nums']),
   },
   {
-    name: 'run_workflow_stage',
-    description: 'Jalankan tahap workflow harness: explore (explore 100% + usul konvensi), translate (lanjutkan terjemahan per gelombang), review (review gelombang berjalan; berhenti di checkpoint Mode H / gate).',
-    inputSchema: OBJECT({
-      stage: { type: 'string', enum: ['explore', 'translate', 'review'] },
-      mode: { type: 'string', enum: ['H', 'A', 'B', 'C'] },
-      wave_size: NUM('Ukuran gelombang (50-10000)'),
-      batch_size: NUM('Ukuran batch (5-500)'),
-      confirm_unattended: BOOL('Wajib true untuk memulai Mode C (unattended)'),
-    }, ['stage']),
-  },
-  {
     name: 'get_harness_status',
-    description: 'Status harness: mode, stage, gelombang selesai/total, gate yang menunggu, jumlah needs_review, dan checkpoint.',
-    inputSchema: OBJECT({}),
-  },
-  {
-    name: 'get_pending_gates',
-    description: 'Lihat gate workflow yang menunggu jawaban pengguna (konvensi, checkpoint, paste, approval, dll.).',
+    description: 'Status proyek untuk agent eksternal: progres terjemahan, skill bawaan yang aktif, jumlah needs_review, dan ringkasan keputusan.',
     inputSchema: OBJECT({}),
   },
   {
     name: 'get_decision_log',
-    description: 'Baca decision log proyek (keputusan gate, temuan review diterapkan/ditolak, perubahan skill/MCP).',
+    description: 'Baca decision log proyek (perubahan skill/MCP, sinkronisasi Copas-Skill, keputusan pengguna).',
     inputSchema: OBJECT({
       limit: NUM('Jumlah entri terakhir (default 50, maks 500)'),
       type: STR('Filter tipe entri (opsional)'),
     }),
   },
 ];
+
+async function isHeadlessMcpRuntime(): Promise<boolean> {
+  try {
+    const m = await import('./native-harness');
+    const status = await m.nativeMcpStatus();
+    return status?.headless === true;
+  } catch {
+    return false;
+  }
+}
 
 function ensureProject(): void {
   if (!state.currentProjectId || !state.lines.length) {
@@ -271,12 +262,8 @@ function buildProjectInfo(): Record<string, unknown> {
     total_lines: visible.length,
     translated_lines: translated,
     files: state.importedFiles.length || state.fileOrder.length,
-    harness_mode: h.mode,
-    harness_status: h.status,
-    harness_stage: h.stage,
-    harness_wave: { current: h.currentWave, total: h.totalWaves, completed: h.completedWaves.length },
-    pending_gates: h.gates.filter(g => g.status === 'pending').length,
-    needs_review: h.needsReview.length,
+    needs_review: h.needsReview.filter(item => !item.resolved).length,
+    decisions: h.decisionLog.length,
   };
 }
 
@@ -340,16 +327,28 @@ async function handleUpdateGlossary(args: Record<string, unknown>): Promise<Reco
   if (!removed && !changed) return { ok: true, changed: false, entries: nextMap.size };
   const needsApproval = mode === 'replace' || removed + changed > 10;
   if (needsApproval) {
-    const decision = await requestRuntimeGate({
-      type: 'mcp_approval',
-      title: 'Persetujuan ubah glosarium (MCP)',
+    if (await isHeadlessMcpRuntime()) {
+      return {
+        ok: false,
+        error: 'Perubahan glosarium ini butuh persetujuan pengguna di jendela CopasTool; server MCP headless tidak punya jendela persetujuan. Buat perubahan lebih kecil lewat tool lain atau setujui di aplikasi.',
+        changed: 0,
+      };
+    }
+    const decision = await requestApprovalCard({
+      badge: 'MCP',
+      title: 'Ubah glosarium lewat MCP',
       description: `Mode ${mode}: ${changed} entri berubah, ${removed} dihapus, total ${nextMap.size} entri.`,
-      payload: {
-        message: `Perubahan glosarium via MCP:\n- berubah: ${changed}\n- dihapus: ${removed}\n- total baru: ${nextMap.size}\n\nContoh sebelum:\n${state.glossaryText.slice(0, 1200)}\n\nContoh sesudah:\n${serializeGlossaryMap(nextMap).slice(0, 1200)}`,
-      },
+      rows: [
+        ['Berubah', String(changed)],
+        ['Dihapus', String(removed)],
+        ['Total baru', String(nextMap.size)],
+        ['Sebelum', state.glossaryText.slice(0, 400)],
+        ['Sesudah', serializeGlossaryMap(nextMap).slice(0, 400)],
+      ],
+      confirmLabel: 'Terapkan perubahan',
+      denyLabel: 'Tolak',
     });
-    const rec = asRecord(decision) || {};
-    if (rec.cancelled === true || rec.approved !== true) {
+    if (!decision.approved) {
       logDecision({ actor: 'mcp', type: 'mcp_glossary_rejected', summary: 'Perubahan glosarium MCP ditolak pengguna.' });
       return { ok: false, cancelled: true, changed: 0 };
     }
@@ -399,6 +398,15 @@ async function handleApplyTranslations(args: Record<string, unknown>): Promise<R
   if (!updates.length) {
     return { ok: true, applied: 0, skipped_locked: skippedLocked, skipped_missing: skippedMissing };
   }
+  if (previewItems.length > 10 && await isHeadlessMcpRuntime()) {
+    return {
+      ok: false,
+      error: 'Mutasi lebih dari 10 baris butuh persetujuan pengguna di jendela CopasTool; server MCP headless tidak punya jendela persetujuan. Pecah menjadi batch maksimal 10 baris.',
+      applied: 0,
+      skipped_locked: skippedLocked,
+      skipped_missing: skippedMissing,
+    };
+  }
   // Same diff-preview gate & threshold (>10) as the internal AI Agent.
   const { gateMutation } = await import('./agent-review');
   const approved = await gateMutation('MCP applyTranslations', previewItems, { isCancelled: () => false });
@@ -431,6 +439,15 @@ async function handleClearTranslations(args: Record<string, unknown>): Promise<R
     previewItems.push({ num, oldText: unescapeStoredNewlines(line.trans_message || ''), newText: '' });
   }
   if (!clearable.length) return { ok: true, cleared: 0, skipped_locked: skippedLocked, skipped_missing: skippedMissing };
+  if (previewItems.length > 10 && await isHeadlessMcpRuntime()) {
+    return {
+      ok: false,
+      error: 'Penghapusan lebih dari 10 baris butuh persetujuan pengguna di jendela CopasTool; server MCP headless tidak punya jendela persetujuan. Pecah menjadi batch maksimal 10 baris.',
+      cleared: 0,
+      skipped_locked: skippedLocked,
+      skipped_missing: skippedMissing,
+    };
+  }
   const { gateMutation } = await import('./agent-review');
   const approved = await gateMutation('MCP clearTranslations', previewItems, { isCancelled: () => false });
   if (!approved) {
@@ -555,60 +572,25 @@ export async function executeMcpTool(name: string, rawArgs: unknown): Promise<un
     case 'run_validation': return handleRunValidation(args);
     case 'apply_translations': return handleApplyTranslations(args);
     case 'clear_translations': return handleClearTranslations(args);
-    case 'run_workflow_stage': {
-      ensureProject();
-      const stage = asString(args.stage).trim().toLowerCase();
-      if (stage !== 'explore' && stage !== 'translate' && stage !== 'review') {
-        throw new Error('stage harus salah satu dari: explore, translate, review.');
-      }
-      const modeRaw = asString(args.mode).trim().toUpperCase();
-      const mode = modeRaw === 'H' || modeRaw === 'A' || modeRaw === 'B' || modeRaw === 'C'
-        ? modeRaw as 'H' | 'A' | 'B' | 'C'
-        : undefined;
-      const summary: HarnessRunSummary = await runHarnessStage(stage, {
-        mode,
-        waveSize: args.wave_size !== undefined ? Number(args.wave_size) : undefined,
-        batchSize: args.batch_size !== undefined ? Number(args.batch_size) : undefined,
-        confirmUnattended: args.confirm_unattended === true,
-      });
-      return { ok: summary.status !== 'error', stage, summary };
-    }
     case 'get_harness_status': {
       if (!state.currentProjectId) return { ok: true, open: false };
       const h = state.harness;
-      const progress = getHarnessProgressSnapshot();
+      const visible = state.lines.filter(l => !l._hidden);
+      const translated = visible.filter(l => l.is_translated).length;
+      const skills = listInstalledSkills().filter(s => isSkillEnabled(s.id)).map(s => ({
+        id: s.id, name: s.name, primary: isPrimaryBuiltinSkill(s.id),
+      }));
       return {
         ok: true,
-        mode: h.mode,
-        status: h.status,
-        stage: h.stage,
-        current_wave: h.currentWave,
-        total_waves: h.totalWaves,
-        completed_waves: h.completedWaves,
+        open: true,
+        project: state.projectName,
         progress: {
-          waves_total: progress.wavesTotal,
-          waves_completed: progress.wavesCompleted,
-          translated_lines: progress.translatedLines,
-          total_lines: progress.totalLines,
+          translated_lines: translated,
+          total_lines: visible.length,
         },
-        conventions_status: h.conventionsStatus,
-        pending_gates: getPendingHarnessGates().map(g => ({
-          id: g.id, type: g.type, title: g.title, ephemeral: !!g.ephemeral, created_at: g.createdAt,
-        })),
-        needs_review_count: h.needsReview.length,
-        needs_review_recent: h.needsReview.slice(-20),
-        pending_review_findings: h.reviewFindings.filter(f => f.status === 'pending').length,
-        last_error: h.lastError || null,
-      };
-    }
-    case 'get_pending_gates': {
-      if (!state.currentProjectId) return { ok: true, gates: [] };
-      return {
-        ok: true,
-        gates: getPendingHarnessGates().map(g => ({
-          id: g.id, type: g.type, title: g.title, description: g.description || '',
-          ephemeral: !!g.ephemeral, created_at: g.createdAt, payload: g.payload,
-        })),
+        active_skills: skills,
+        needs_review_count: h.needsReview.filter(item => !item.resolved).length,
+        decisions: h.decisionLog.length,
       };
     }
     case 'get_decision_log': {

@@ -1,20 +1,14 @@
-// @module harness-ui.ts: full-screen Chat page controls, harness status,
-// wave progress, decision log, Editor/Chat navigation, and line jump bridge.
+// @module harness-ui.ts: Chat page shell, project/session rail, workflow
+// inspector, decision log, and Editor/Chat navigation. Workflow modes live in
+// the conversation; this module only renders live project state.
 
-import { state } from './state';
-import type { HarnessMode } from './harness-types';
-import {
-  getHarnessProgressSnapshot,
-  isHarnessRunning,
-  pauseHarness,
-  resumeHarness,
-  startHarness,
-  type StartHarnessOptions,
-} from './harness-engine';
-import { renderHarnessGates } from './harness-gates';
-import { flashHint } from './render';
+import { state, isIlustrasiLine, isTranslated } from './state';
 import { scrollPreviewToLine } from './selection';
-import { initSkillsAndMcpSettings } from './skills-ui';
+import { flashHint } from './render';
+import { listInstalledSkills, isSkillEnabled, isPrimaryBuiltinSkill } from './skills';
+import { getPendingSkillApprovalCount } from './skill-approval';
+import { initSkillsAndMcpSettings, refreshSkillsAfterProjectChange } from './skills-ui';
+import { isAgentRunning } from './agent-plan';
 
 type WorkspacePage = 'editor' | 'chat';
 
@@ -22,7 +16,6 @@ interface HarnessUiHooks {
   __cstlRefreshHarnessUI?: () => void;
   __cstlJumpToLine?: (num: number) => void;
   __cstlOpenChatForGate?: () => void;
-  __cstlPauseHarnessForClose?: () => void;
 }
 
 let currentPage: WorkspacePage = 'editor';
@@ -37,44 +30,14 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
 }
 
-function setVisible(id: string, visible: boolean): void {
-  const el = byId(id);
-  if (el) el.style.display = visible ? '' : 'none';
-}
-
-function formatStatusLabel(status: string): string {
-  const map: Record<string, string> = {
-    idle: 'idle',
-    running: 'berjalan',
-    waiting_conventions: 'menunggu konvensi',
-    waiting_checkpoint: 'menunggu checkpoint',
-    waiting_review: 'menunggu review',
-    waiting_gate: 'menunggu gate',
-    paused: 'dijeda',
-    completed: 'selesai',
-    error: 'error',
-  };
-  return map[status] || status;
-}
-
-function formatStageLabel(stage: string): string {
-  const map: Record<string, string> = {
-    idle: 'Belum mulai',
-    explore: 'Explore 100%',
-    conventions: 'Persetujuan konvensi',
-    translate: 'Terjemahan',
-    review: 'Review A/B/C/D',
-    done: 'Selesai',
-  };
-  return map[stage] || stage;
-}
-
 export function showWorkspacePage(page: WorkspacePage): void {
   currentPage = page;
   const editor = byId('editorPage');
   const chat = byId('chatPage');
   if (editor) editor.style.display = page === 'editor' ? '' : 'none';
   if (chat) chat.style.display = page === 'chat' ? 'grid' : 'none';
+  const workspace = byId('workspaceView');
+  if (workspace) workspace.classList.toggle('page-chat', page === 'chat');
   const btnEditor = byId('btnNavEditor');
   const btnChat = byId('btnNavChat');
   if (btnEditor) {
@@ -89,8 +52,9 @@ export function showWorkspacePage(page: WorkspacePage): void {
   }
   if (page === 'chat') {
     renderHarnessPanel();
-    renderHarnessGates();
     renderDecisionLog();
+  } else {
+    closeChatDrawers();
   }
   updateAttentionBadge();
 }
@@ -104,107 +68,107 @@ export function jumpToEditorLine(num: number): void {
   }, 60);
 }
 
-function getPendingGateCount(): number {
-  return state.harness.gates.filter(g => g.status === 'pending').length;
+function unresolvedNeedsReviewCount(): number {
+  return state.harness.needsReview.filter(item => !item.resolved).length;
 }
 
 function updateAttentionBadge(): void {
   const badge = byId('chatAttentionBadge');
   if (!badge) return;
-  const pending = getPendingGateCount();
-  badge.style.display = pending > 0 && currentPage !== 'chat' ? '' : 'none';
-  badge.textContent = pending > 0 ? String(pending) : '';
-}
-
-function syncHarnessControlsFromState(): void {
-  const h = state.harness;
-  const modeSel = byId<HTMLSelectElement>('harnessModeSelect');
-  if (modeSel) modeSel.value = h.mode || 'H';
-  const waveInput = byId<HTMLInputElement>('harnessWaveSizeInput');
-  if (waveInput) waveInput.value = String(h.config.waveSize || 1500);
-  const batchInput = byId<HTMLInputElement>('harnessBatchSizeInput');
-  if (batchInput) batchInput.value = String(h.config.batchSize || 100);
-  const aiSel = byId<HTMLSelectElement>('harnessAiPathSelect');
-  if (aiSel) aiSel.value = h.config.aiPath || 'auto';
+  const attention = getPendingSkillApprovalCount() + unresolvedNeedsReviewCount();
+  const show = attention > 0 && currentPage !== 'chat';
+  badge.style.display = show ? '' : 'none';
+  badge.textContent = attention > 0 ? String(attention) : '';
 }
 
 export function renderHarnessPanel(): void {
-  const h = state.harness;
+  const projectName = byId('chatProjectName');
+  if (projectName) projectName.textContent = state.currentProjectId ? state.projectName || 'Tanpa nama' : 'Belum ada proyek';
+
+  const pendingApprovals = getPendingSkillApprovalCount();
+  const needsReview = unresolvedNeedsReviewCount();
+  const working = isAgentRunning();
   const badge = byId('harnessStatusBadge');
   if (badge) {
-    badge.textContent = formatStatusLabel(h.status);
-    badge.className = `harness-status-badge is-${h.status}`;
+    let label = state.currentProjectId ? 'Siap' : 'Belum ada proyek';
+    let tone = 'ready';
+    if (!state.currentProjectId) tone = 'idle';
+    if (state.currentProjectId && needsReview > 0) { label = 'Perlu tinjau'; tone = 'warn'; }
+    if (pendingApprovals > 0) { label = 'Menunggu izin'; tone = 'warn'; }
+    if (working) { label = 'Bekerja'; tone = 'busy'; }
+    badge.textContent = label;
+    badge.className = `workflow-state is-${tone}`;
   }
-  const active = isHarnessRunning();
-  const showPause = active || h.status === 'running';
-  const pendingPersistent = h.gates.some(g => g.status === 'pending' && !g.ephemeral);
-  const waitingWithoutGate = (h.status === 'waiting_conventions' || h.status === 'waiting_checkpoint' || h.status === 'waiting_gate') && !pendingPersistent;
-  const showResume = !active && (h.status === 'paused' || h.status === 'error' || (h.status === 'running' && !active) || waitingWithoutGate);
-  const showStart = !active && (h.status === 'idle' || h.status === 'completed' || h.status === 'paused' || h.status === 'error' || waitingWithoutGate);
-  setVisible('btnHarnessStart', showStart);
-  setVisible('btnHarnessResume', showResume);
-  setVisible('btnHarnessPause', showPause);
-  const startBtn = byId<HTMLButtonElement>('btnHarnessStart');
-  if (startBtn) startBtn.disabled = active;
+
+  const skills = listInstalledSkills();
+  const activeSkills = skills.filter(s => isSkillEnabled(s.id));
+  const primaryActive = activeSkills.filter(s => isPrimaryBuiltinSkill(s.id));
+  const chip = byId('chatSkillChip');
+  if (chip) {
+    if (primaryActive.length >= 1) chip.textContent = 'Copas-Skill';
+    else if (activeSkills.length) chip.textContent = activeSkills[0].name;
+    else chip.textContent = 'Tanpa skill';
+    chip.classList.toggle('is-off', activeSkills.length === 0);
+  }
+
+  const total = state.lines.reduce((acc, l) => acc + (!l._hidden && !isIlustrasiLine(l) ? 1 : 0), 0);
+  const translated = state.lines.reduce((acc, l) => acc + (!l._hidden && !isIlustrasiLine(l) && isTranslated(l) ? 1 : 0), 0);
+  const pct = total > 0 ? Math.round((translated / total) * 100) : 0;
 
   const detail = byId('harnessStatusDetail');
   if (detail) {
-    const hState = state.harness;
-    const apiKeyPresent = !!(String(state.aiApiKey || '').trim() || String(state.aiBackupKeys || '').trim());
-    const pathLabel = hState.config.aiPath === 'paste'
-      ? 'Copy-paste'
-      : hState.config.aiPath === 'api'
-        ? 'API'
-        : apiKeyPresent ? 'API (auto)' : 'Copy-paste (auto)';
     const lines: string[] = [
-      `Mode ${hState.mode} · Jalur ${pathLabel}`,
-      `Tahap: ${formatStageLabel(hState.stage)}`,
-      hState.totalWaves > 0
-        ? `Gelombang: ${hState.completedWaves.length}/${hState.totalWaves} selesai (aktif: ${hState.currentWave || '-'})`
-        : 'Gelombang: belum dihitung',
-      `Konvensi: ${hState.conventionsStatus}`,
-      `Gate menunggu: ${getPendingGateCount()} · needs_review: ${hState.needsReview.length}`,
+      `${translated}/${total} baris diterjemahkan (${pct}%)`,
+      `${activeSkills.length} skill aktif · ${state.harness.decisionLog.length} keputusan tercatat`,
     ];
-    if (hState.lastError) lines.push(`Error terakhir: ${hState.lastError}`);
+    if (needsReview > 0) lines.push(`${needsReview} item perlu ditinjau`);
     detail.textContent = lines.join('\n');
   }
 
   const now = Date.now();
-  if (now - lastProgressAt > 400) {
+  if (now - lastProgressAt > 300) {
     lastProgressAt = now;
-    try {
-      const prog = getHarnessProgressSnapshot();
-      const fill = byId('harnessWaveProgressFill');
-      if (fill) {
-        const pct = prog.wavesTotal > 0
-          ? Math.round((prog.wavesCompleted / prog.wavesTotal) * 100)
-          : (prog.totalLines > 0 ? Math.round((prog.translatedLines / prog.totalLines) * 100) : 0);
-        fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    const fill = byId('harnessWaveProgressFill');
+    if (fill) fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    const stageEl = byId('harnessStageProgress');
+    if (stageEl) stageEl.textContent = `Progres terjemahan ${translated}/${total} baris (${pct}%)`;
+  }
+
+  const skillList = byId('chatActiveSkills');
+  if (skillList) {
+    skillList.innerHTML = '';
+    if (!skills.length) {
+      const empty = document.createElement('p');
+      empty.className = 'inspector-empty';
+      empty.textContent = 'Belum ada skill terpasang.';
+      skillList.appendChild(empty);
+    } else {
+      for (const skill of skills) {
+        const row = document.createElement('div');
+        row.className = 'inspector-skill-row';
+        const name = document.createElement('span');
+        name.className = 'inspector-skill-name';
+        name.textContent = skill.name;
+        const status = document.createElement('span');
+        const enabled = isSkillEnabled(skill.id);
+        status.className = `inspector-skill-status ${enabled ? 'is-on' : 'is-off'}`;
+        status.textContent = enabled ? 'Aktif' : 'Nonaktif';
+        row.append(name, status);
+        skillList.appendChild(row);
       }
-      const stageEl = byId('harnessStageProgress');
-      if (stageEl) {
-        const chunkCount = state.harness.exploreChunks.length;
-        stageEl.textContent = `Baris diterjemahkan: ${prog.translatedLines}/${prog.totalLines} · Gelombang ${prog.wavesCompleted}/${prog.wavesTotal} · Explore chunk: ${chunkCount}`;
-      }
-    } catch {
-      /* progress snapshot is best-effort */
     }
   }
 
   const nrEl = byId('harnessNeedsReview');
   if (nrEl) {
     nrEl.innerHTML = '';
-    const total = h.needsReview.length;
-    if (!total) {
-      nrEl.textContent = 'Tidak ada item needs_review.';
-      nrEl.className = 'harness-needs-review gate-muted';
+    const pending = state.harness.needsReview.filter(item => !item.resolved);
+    if (!pending.length) {
+      nrEl.textContent = 'Belum ada item yang perlu ditinjau.';
+      nrEl.className = 'harness-needs-review inspector-empty';
     } else {
       nrEl.className = 'harness-needs-review';
-      const title = document.createElement('div');
-      title.className = 'harness-needs-review-title';
-      title.textContent = `needs_review (${total}) — 5 terakhir:`;
-      nrEl.appendChild(title);
-      for (const item of h.needsReview.slice(-5).reverse()) {
+      for (const item of pending.slice(-6).reverse()) {
         const row = document.createElement('div');
         row.className = 'harness-needs-review-row';
         if (item.line_num != null) {
@@ -220,10 +184,10 @@ export function renderHarnessPanel(): void {
         row.appendChild(text);
         nrEl.appendChild(row);
       }
-      if (total > 5) {
-        const more = document.createElement('div');
-        more.className = 'gate-muted';
-        more.textContent = `…dan ${total - 5} item lain (lihat decision log / project).`;
+      if (pending.length > 6) {
+        const more = document.createElement('p');
+        more.className = 'inspector-empty';
+        more.textContent = `+${pending.length - 6} item lain di log`;
         nrEl.appendChild(more);
       }
     }
@@ -237,8 +201,8 @@ export function renderDecisionLog(): void {
   container.innerHTML = '';
   const entries = state.harness.decisionLog.slice(-120).reverse();
   if (!entries.length) {
-    const empty = document.createElement('div');
-    empty.className = 'gate-muted';
+    const empty = document.createElement('p');
+    empty.className = 'inspector-empty';
     empty.textContent = 'Belum ada keputusan tercatat.';
     container.appendChild(empty);
     return;
@@ -249,10 +213,9 @@ export function renderDecisionLog(): void {
     const head = document.createElement('div');
     head.className = 'decision-head';
     const time = new Date(e.ts);
-    const timeText = `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}:${String(time.getSeconds()).padStart(2, '0')}`;
+    const timeText = `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`;
     head.appendChild(Object.assign(document.createElement('span'), { className: 'decision-time', textContent: timeText }));
     head.appendChild(Object.assign(document.createElement('span'), { className: 'decision-actor', textContent: e.actor }));
-    head.appendChild(Object.assign(document.createElement('span'), { className: 'decision-type', textContent: e.type }));
     row.appendChild(head);
     const summary = document.createElement('div');
     summary.className = 'decision-summary';
@@ -262,7 +225,7 @@ export function renderDecisionLog(): void {
       const details = document.createElement('details');
       details.className = 'decision-detail';
       const sum = document.createElement('summary');
-      sum.textContent = 'Detail';
+      sum.textContent = `${e.type} · detail`;
       const pre = document.createElement('pre');
       pre.textContent = e.detail;
       details.append(sum, pre);
@@ -277,7 +240,7 @@ export function renderHarnessDecisionLog(): void {
   renderHarnessPanel();
 }
 
-let decisionRenderTimer: number | null = null;
+let decisionRenderTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleDecisionLogRender(): void {
   if (decisionRenderTimer) return;
@@ -293,57 +256,23 @@ function refreshHarnessUI(): void {
   scheduleDecisionLogRender();
 }
 
-async function runHarnessAction(action: () => Promise<unknown>): Promise<void> {
-  try {
-    renderHarnessPanel();
-    await action();
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    flashHint(`Harness: ${msg}`, false);
-  } finally {
-    renderHarnessPanel();
-    renderDecisionLog();
-    renderHarnessGates();
-  }
+function closeChatDrawers(): void {
+  const page = byId('chatPage');
+  if (!page) return;
+  page.classList.remove('rail-open', 'inspector-open');
+  byId('btnChatRail')?.setAttribute('aria-expanded', 'false');
+  byId('btnChatInspector')?.setAttribute('aria-expanded', 'false');
 }
 
-function onStartClick(): void {
-  const modeSel = byId<HTMLSelectElement>('harnessModeSelect');
-  const waveInput = byId<HTMLInputElement>('harnessWaveSizeInput');
-  const batchInput = byId<HTMLInputElement>('harnessBatchSizeInput');
-  const aiSel = byId<HTMLSelectElement>('harnessAiPathSelect');
-  const mode = (modeSel?.value || 'H') as HarnessMode;
-  if (mode === 'C') {
-    const ok = window.confirm(
-      'Mode C (unattended) berjalan tanpa gerbang manusia setelah explore 100%. Pilihan ragu akan dicatat ke needs_review, bukan ditebak diam-diam.\n\nPilih Mode C secara eksplisit dan mulai sekarang?',
-    );
-    if (!ok) return;
-  }
-  const opts: StartHarnessOptions = {
-    mode,
-    waveSize: Number(waveInput?.value) || undefined,
-    batchSize: Number(batchInput?.value) || undefined,
-    aiPath: (aiSel?.value || 'auto') as StartHarnessOptions['aiPath'],
-    confirmUnattended: mode === 'C',
-  };
-  void runHarnessAction(async () => {
-    const summary = await startHarness(opts);
-    if (summary.message) flashHint(summary.message, false);
-  });
-}
-
-function onResumeClick(): void {
-  void runHarnessAction(async () => {
-    const summary = await resumeHarness();
-    if (summary.message) flashHint(summary.message, false);
-  });
-}
-
-function onPauseClick(): void {
-  void runHarnessAction(async () => {
-    await pauseHarness();
-    flashHint('Harness dijeda (gate runtime dibatalkan).', false);
-  });
+function toggleDrawer(drawer: 'rail' | 'inspector'): void {
+  const page = byId('chatPage');
+  if (!page) return;
+  const cls = drawer === 'rail' ? 'rail-open' : 'inspector-open';
+  const willOpen = !page.classList.contains(cls);
+  page.classList.remove('rail-open', 'inspector-open');
+  if (willOpen) page.classList.add(cls);
+  byId('btnChatRail')?.setAttribute('aria-expanded', String(willOpen && drawer === 'rail'));
+  byId('btnChatInspector')?.setAttribute('aria-expanded', String(willOpen && drawer === 'inspector'));
 }
 
 export function initHarnessUI(): void {
@@ -356,38 +285,35 @@ export function initHarnessUI(): void {
   h.__cstlOpenChatForGate = () => {
     if (currentPage !== 'chat') showWorkspacePage('chat');
   };
-  h.__cstlPauseHarnessForClose = () => { void pauseHarness(); };
 
   byId('btnNavEditor')?.addEventListener('click', () => showWorkspacePage('editor'));
   byId('btnNavChat')?.addEventListener('click', () => showWorkspacePage('chat'));
-  byId('btnHarnessStart')?.addEventListener('click', onStartClick);
-  byId('btnHarnessResume')?.addEventListener('click', onResumeClick);
-  byId('btnHarnessPause')?.addEventListener('click', onPauseClick);
   byId('btnChatDecisionsRefresh')?.addEventListener('click', renderHarnessDecisionLog);
+  byId('btnChatRail')?.addEventListener('click', () => toggleDrawer('rail'));
+  byId('btnChatInspector')?.addEventListener('click', () => toggleDrawer('inspector'));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && currentPage === 'chat') closeChatDrawers();
+  });
   byId('harnessDecisionLog')?.addEventListener('click', (e) => {
     const target = (e.target as HTMLElement | null)?.closest('.gate-line-link') as HTMLElement | null;
     if (target) jumpToEditorLine(Number(target.textContent?.replace(/\D+/g, '') || 0));
   });
 
   showWorkspacePage('editor');
-  syncHarnessControlsFromState();
   renderHarnessPanel();
-  renderHarnessGates();
   renderDecisionLog();
   void initSkillsAndMcpSettings();
 }
 
 export function onHarnessProjectOpened(): void {
-  syncHarnessControlsFromState();
   showWorkspacePage('editor');
   renderHarnessPanel();
-  renderHarnessGates();
   renderDecisionLog();
-  const pending = getPendingGateCount();
-  if (pending > 0) flashHint(`${pending} gate harness menunggu di menu Chat.`, true);
+  void refreshSkillsAfterProjectChange();
 }
 
 export function onHarnessProjectClosed(): void {
-  // Do not leave stale project cards visible next time; gate state is persisted.
-  renderHarnessGates();
+  closeChatDrawers();
+  renderHarnessPanel();
+  renderDecisionLog();
 }

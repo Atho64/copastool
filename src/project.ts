@@ -28,7 +28,7 @@ import { saveOrDownloadBlob } from './download-helper';
 import { isSaveAskEveryTime, setSaveAskEveryTime } from './native-save-folder';
 import { cstlPrompt, cstlConfirm } from './dialog';
 import { createEmptyHarnessState } from './harness-types';
-import { normalizeHarnessState, expireOrphanRuntimeGates, logDecision } from './harness-state';
+import { normalizeHarnessState } from './harness-state';
 
 export function isProjectFile(name: string): boolean {
   return name.endsWith(PROJECT_EXT) || name.endsWith(LEGACY_PROJECT_EXT);
@@ -1270,6 +1270,11 @@ function buildProjectPersistenceData(): Record<string, any> {
   };
 }
 
+/** Complete project payload used when exporting the active project to Copas-Skill's workdir. */
+export function buildProjectPersistenceSnapshot(): Record<string, any> {
+  return buildProjectPersistenceData();
+}
+
 function buildCurrentProjectBackupData(): Record<string, any> {
   return buildProjectPersistenceData();
 }
@@ -1809,17 +1814,6 @@ export async function openProject(id: string, data: any): Promise<void> {
   state.aiCheckOutputFormat = data.ai_check_output_format === 'json' ? 'json' : 'text';
   state.aiCheckDeepMode = !!data.ai_check_deep_mode;
   state.harness = normalizeHarnessState(data.harness);
-  const expiredGates = expireOrphanRuntimeGates();
-  if (expiredGates.length > 0) {
-    if (state.harness.status !== 'completed' && state.harness.status !== 'waiting_conventions' && state.harness.status !== 'waiting_checkpoint') {
-      state.harness.status = 'paused';
-    }
-    logDecision({
-      actor: 'system',
-      type: 'gate_expired',
-      summary: `${expiredGates.length} gate runtime kedaluwarsa saat proyek dibuka ulang; harness dapat dilanjutkan.`,
-    });
-  }
   
   const proofreadSettings = data.proofread_settings || {};
   if (ui.proofreadScope) (ui.proofreadScope as HTMLSelectElement).value = proofreadSettings.scope || 'all';
@@ -1920,10 +1914,6 @@ export async function closeProject(): Promise<void> {
 }
 
 export function finishClose(): void {
-  try {
-    const hooks = globalThis as unknown as { __cstlPauseHarnessForClose?: () => void };
-    hooks.__cstlPauseHarnessForClose?.();
-  } catch (_) {}
   try { (window as any).CSTL?.plugins?.onProjectClosed(); } catch (_) {}
   releaseProjectLock(state.currentProjectId);
   state.currentProjectId = null;

@@ -24,16 +24,20 @@ pub struct SkillToolResult {
     timed_out: bool,
 }
 
-fn clean_id(value: &str, label: &str) -> Result<String, String> {
+fn clean_id(value: &str, label: &str, allow_dot: bool) -> Result<String, String> {
     let s = value.trim();
-    if s.is_empty() || s.len() > 80 {
+    let max_len = if allow_dot { 140 } else { 80 };
+    if s.is_empty() || s.len() > max_len {
         return Err(format!("{} tidak valid.", label));
     }
-    if !s
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
-        return Err(format!("{} hanya boleh berisi huruf, angka, _, dan -.", label));
+    let ok = s.chars().all(|c| {
+        c.is_ascii_alphanumeric() || c == '_' || c == '-' || (allow_dot && c == '.')
+    });
+    if !ok || (allow_dot && (s == "." || s == "..")) {
+        return Err(format!(
+            "{} hanya boleh berisi huruf, angka, _, -, dan titik.",
+            label
+        ));
     }
     Ok(s.to_string())
 }
@@ -106,13 +110,13 @@ pub async fn native_run_skill_tool(
 
     #[cfg(not(mobile))]
     {
-        let skill_id = clean_id(&skill_id, "Skill ID")?;
-        let project_id = clean_id(&project_id, "Project ID")?;
+        let skill_id = clean_id(&skill_id, "Skill ID", false)?;
+        let project_id = clean_id(&project_id, "Project ID", true)?;
         let program = program.trim().to_string();
         if program.is_empty() {
             return Err("Program tool skill kosong.".to_string());
         }
-        let timeout = Duration::from_millis(timeout_ms.unwrap_or(15_000).clamp(100, 120_000));
+        let timeout = Duration::from_millis(timeout_ms.unwrap_or(15_000).clamp(100, 300_000));
         let output_limit = max_output_bytes.unwrap_or(65_536).clamp(1024, 1_048_576);
 
         let storage = crate::get_storage_dir(&app)?;
@@ -159,7 +163,10 @@ pub async fn native_run_skill_tool(
             .env("COPAS_SKILL_DIR", &skill_dir)
             .env("COPAS_PROJECT_DIR", &project_dir)
             .env("COPAS_SKILL_ID", &skill_id)
-            .env("COPAS_PROJECT_ID", &project_id);
+            .env("COPAS_PROJECT_ID", &project_id)
+            .env("PYTHONPATH", skill_dir.join("scripts"))
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUTF8", "1");
 
         let mut child = cmd
             .spawn()
@@ -225,5 +232,33 @@ pub async fn native_run_skill_tool(
             truncated,
             timed_out,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_id_allows_dots_but_rejects_traversal() {
+        assert_eq!(clean_id("proj_123.copas", "Project ID", true).unwrap(), "proj_123.copas");
+        assert!(clean_id("..", "Project ID", true).is_err());
+        assert!(clean_id("../x", "Project ID", true).is_err());
+        assert!(clean_id("proj_123.copas", "Skill ID", false).is_err());
+    }
+
+    #[test]
+    fn resolve_arg_keeps_relative_work_paths_and_resolves_skill_files() {
+        let base = std::env::temp_dir().join(format!("copas-skill-test-{}", std::process::id()));
+        let scripts = base.join("scripts");
+        fs::create_dir_all(&scripts).unwrap();
+        let file = scripts.join("tool.py");
+        fs::write(&file, "print('ok')").unwrap();
+        let canon = fs::canonicalize(&base).unwrap();
+        let resolved = resolve_arg("scripts/tool.py", &base, &canon);
+        assert_eq!(PathBuf::from(resolved), fs::canonicalize(&file).unwrap());
+        assert_eq!(resolve_arg("work/out.json", &base, &canon), "work/out.json");
+        assert_eq!(resolve_arg("../outside.py", &base, &canon), "../outside.py");
+        let _ = fs::remove_dir_all(&base);
     }
 }

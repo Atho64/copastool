@@ -63,15 +63,15 @@ function renderPlan(): void {
   el.innerHTML = '';
   const title = document.createElement('div');
   title.className = 'agent-plan-title';
-  title.textContent = '📋 Rencana';
+  title.textContent = 'Rencana';
   el.appendChild(title);
   const list = document.createElement('div');
   list.className = 'agent-plan-steps';
   plan.steps.forEach((s, i) => {
     const row = document.createElement('div');
     row.className = `agent-plan-step ${s.status}`;
-    const icon = s.status === 'done' ? '✅' : s.status === 'active' ? '⏳' : '⬚';
-    row.textContent = `${icon} ${i + 1}. ${s.text}`;
+    const mark = s.status === 'done' ? '[x]' : s.status === 'active' ? '[~]' : '[ ]';
+    row.textContent = `${mark} ${i + 1}. ${s.text}`;
     list.appendChild(row);
   });
   el.appendChild(list);

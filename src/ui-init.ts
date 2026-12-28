@@ -122,8 +122,8 @@ export function cacheElements(): void {
     'settingsIncrementCheck', 'dsIncrementCheck',
     'btnTabSettingsGeneral', 'btnTabSettingsPrompts', 'btnTabSettingsGlossary', 'btnTabSettingsShortcuts', 'btnTabSettingsPlugins', 'btnTabSettingsSkills',
     'btnNavEditor', 'btnNavChat', 'chatAttentionBadge', 'editorPage', 'chatPage', 'agentGateArea',
-    'harnessModeSelect', 'harnessWaveSizeInput', 'harnessBatchSizeInput', 'harnessAiPathSelect',
-    'btnHarnessStart', 'btnHarnessResume', 'btnHarnessPause', 'harnessStatusBadge', 'harnessStatusDetail',
+    'chatProjectName', 'chatSkillChip', 'chatRail', 'chatInspector', 'btnChatRail', 'btnChatInspector', 'chatActiveSkills',
+    'harnessStatusBadge', 'harnessStatusDetail',
     'harnessWaveProgressFill', 'harnessStageProgress', 'harnessNeedsReview', 'harnessDecisionLog', 'btnChatDecisionsRefresh',
     'settingsTabSkills', 'skillList', 'btnInstallSkillFolder', 'btnInstallBuiltinSkill', 'skillInstallStatus', 'skillsPlatformNote', 'skillFolderInput',
     'settingsMcpEnabled', 'settingsMcpStatus', 'settingsMcpConfig'
@@ -1402,7 +1402,7 @@ if (ui.settingsCheckSimilarity) {
         const historyEl = ui.agentChatHistory as HTMLElement;
         const steerDiv = document.createElement('div');
         steerDiv.className = 'agent-msg user agent-steer';
-        steerDiv.textContent = `📣 ${text}`;
+        steerDiv.textContent = `Steering: ${text}`;
         historyEl.appendChild(steerDiv);
         historyEl.scrollTop = historyEl.scrollHeight;
       }
@@ -1433,6 +1433,7 @@ if (ui.settingsCheckSimilarity) {
     const stopBtn = ui.btnAgentStop as HTMLButtonElement | null;
     if (sendBtn) sendBtn.disabled = true;
     if (stopBtn) stopBtn.style.display = '';
+    import('./harness-ui').then(m => m.renderHarnessPanel()).catch(() => {});
 
     const paint = createStreamThrottle();
 
@@ -1451,13 +1452,14 @@ if (ui.settingsCheckSimilarity) {
       respDiv.classList.remove('streaming');
       respDiv.style.color = aborted ? '' : 'var(--danger)';
       respDiv.textContent = aborted
-        ? '⏹ Dibatalkan.'
+        ? 'Dibatalkan.'
         : `Error: ${e.message}`;
     } finally {
       if (sendBtn) sendBtn.disabled = false;
       if (stopBtn) stopBtn.style.display = 'none';
       input.focus();
       import('./ai-agent').then(m => m.updateTokenMeter()).catch(() => {});
+      import('./harness-ui').then(m => m.renderHarnessPanel()).catch(() => {});
     }
   };
 

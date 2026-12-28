@@ -10,6 +10,8 @@ export interface SkillToolDecl {
   schema: Record<string, unknown>;
   timeoutMs: number;
   maxOutputBytes: number;
+  /** 'json' (default) expects JSON stdout; 'text' returns stdout/stderr raw. */
+  outputMode: 'json' | 'text';
 }
 
 export interface ParsedSkillDoc {
@@ -243,13 +245,15 @@ function parseTools(value: unknown): SkillToolDecl[] {
       : { type: 'object', properties: {}, additionalProperties: true };
     const timeout = Number(rec.timeout_ms ?? rec.timeoutMs);
     const maxOut = Number(rec.max_output_bytes ?? rec.maxOutputBytes);
+    const outRaw = String(rec.output ?? rec.output_mode ?? rec.outputMode ?? '').toLowerCase();
     tools.push({
       name,
       command,
       description: typeof rec.description === 'string' ? rec.description.trim() : '',
       schema,
-      timeoutMs: Number.isFinite(timeout) ? Math.max(100, Math.min(120000, Math.trunc(timeout))) : 15000,
+      timeoutMs: Number.isFinite(timeout) ? Math.max(100, Math.min(300000, Math.trunc(timeout))) : 15000,
       maxOutputBytes: Number.isFinite(maxOut) ? Math.max(1024, Math.min(1024 * 1024, Math.trunc(maxOut))) : 65536,
+      outputMode: outRaw === 'text' || outRaw === 'raw' ? 'text' : 'json',
     });
   }
   return tools;

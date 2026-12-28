@@ -60,22 +60,18 @@ Hubungkan aplikasi ke API AI supaya terjemahan, ekstraksi glosarium, AI Check, d
 - **Limit RPM** dengan jeda otomatis antar request.
 - **Ulangi jika gagal**: batch yang gagal diulang otomatis dengan jeda RPM sampai dihentikan.
 
-### Harness Terjemahan (Mode H / A / B / C)
+### Workflow Chat: Copas-Translate-Skill (workflow utama)
 
-Halaman **Chat** adalah permukaan utama harness dan AI Agent. Semua mode berbagi gerbang awal yang sama: **Explore 100%** seluruh baris → konvensi cerita + pratinjau suara diusulkan → disetujui (oleh manusia, atau otomatis khusus Mode C) → terjemahan dimulai. Gelombang, stage, dan decision log terlihat di sidebar Chat tanpa pindah halaman; gate tampil sebagai kartu di percakapan dan baris terkait bisa diklik untuk lompat ke Editor.
+Halaman **Chat** adalah permukaan utama workflow dan AI Agent. **Copas-Translate-Skill** dari [Atho64/Copas-Skill](https://github.com/Atho64/Copas-Skill) dibundel sebagai skill bawaan, otomatis terpasang di folder skill aplikasi (`_skills/builtin-copas-translate`), dan aktif per proyek.
 
-| Mode | Perilaku |
-|---|---|
-| **H — Human co-pilot** | Setelah konvensi disetujui, terjemahan berjalan per gelombang (default 1.500 baris, bisa diatur). Tiap gelombang berhenti di checkpoint: istilah baru, pertanyaan manusia (plesetan, lirik, istilah, sampel suara), ekspor/impor sheet edit manual per adegan, dan semua temuan review **A/B/C/D** ditahan untuk dipilih pengguna. Baris yang dipilih/diedit pengguna ditandai `human_locked` dan tidak ditimpa proses otomatis. |
-| **A — Otomatis** | Setujui konvensi + pratinjau suara di awal, lalu terjemah + review berjalan otomatis sampai selesai. Temuan review yang aman diterapkan otomatis dan dicatat; yang tidak bisa diterapkan aman masuk `needs_review`. |
-| **B — Batch approval** | Seperti Mode A, tetapi setiap batch ditampilkan sebagai kartu pratinjau dan baru ditulis setelah disetujui. |
-| **C — Unattended** | Hanya bisa dimulai setelah pengguna memilih Mode C secara eksplisit dan mengonfirmasi dialog. Explore 100%, konvensi disetujui otomatis, tanpa gerbang manusia; pilihan ragu dan kegagalan validasi dicatat ke `needs_review` beserta decision log, bukan ditebak diam-diam. |
-
-- **Validasi mekanis per batch** sebelum review manusia: jumlah/nomor baris, tipe dialog/narasi, nama konsisten dengan glosarium, sisa kana/kanji di luar pengecualian, tag ruby/kontrol utuh, terjemahan kosong, dan panjang mencurigakan. Temuan ditampilkan terstruktur (klik nomor baris untuk lompat). Kegagalan memicu retry koreksi otomatis terbatas; bila masih gagal di Mode H/B muncul kartu keputusan, di Mode A/C dicatat ke `needs_review`.
-- **Review A/B/C/D**: A = salah terjemahan/fakta, B = cacat bahasa target, C = translationese/register/AI slop, D = inkonsistensi lintas baris.
-- **Gelombang & resume**: ukuran gelombang dan batch bisa diatur di sidebar Chat. Checkpoint tiap gelombang disimpan di proyek (`harness.completedWaves`), jadi setelah aplikasi ditutup/dibuka lagi, tombol **Lanjutkan** melanjutkan dari gelombang yang belum selesai dan melewati baris yang sudah diterjemahkan/`human_locked`.
-- **Jalur copy-paste**: bila tidak ada API key (atau jalur AI diatur ke Copy-paste), setiap panggilan AI menjadi kartu **Tempel hasil** berisi prompt (dengan tombol salin) dan kotak tempel jawaban. Gate tetap sama seperti jalur API.
-- **Decision log**: setiap keputusan gate, istilah yang digabung, jawaban pertanyaan, temuan review yang diterapkan/ditolak, dan perubahan skill/MCP tercatat di proyek dan tampil di sidebar Chat.
+- **Mode H / A / B / C dibicarakan di chat**, bukan dipilih lewat menu. Contoh di layar kosong Chat tersedia untuk Mode H, Mode A, melanjutkan checkpoint, dan QA/review. Tulis mode yang diinginkan di pesan; agent mengikuti alur `SKILL.md` Copas-Translate-Skill (eksplorasi 100%, konvensi + voice preview, terjemahan per gelombang, QA, review, ekspor).
+- **Helper Python asli** dijalankan lewat tool `copas_translate` (`module` + `args`), misalnya `cstl_translate.explore`, `batch`, `state`, `glossary`, `verify`, `scan`, `audit`, `copilot`, `review`, atau `export`. Sebelum perintah, proyek aktif disinkronkan ke `project.copas` di folder kerja (`_skill_work/<projectId>`); perubahan terjemahan/glosarium pada `project.copas` disinkronkan kembali ke aplikasi setelah perintah berhasil.
+- **Subagent lewat chat**: `delegateAgents` menjalankan beberapa subagent otonom secara paralel (maks 6) untuk chunk eksplorasi, batch terjemahan, atau review. Subagent membaca file kerja dengan `readSkillWorkFile` dan menulis hasil dengan `writeSkillWorkFile` atau `copas_translate`; referensi skill dibaca dengan `readSkillFile`.
+- **Tidak ada mode copy-paste di Chat.** Bila API key belum diisi, agent meminta pengaturannya; tidak ada kartu tempel prompt. Panel Editor tetap menyediakan paste manual lama untuk mengedit terjemahan.
+- **`human_locked` tidak ditimpa**: baris yang dipilih/diedit pengguna dilewati oleh sinkronisasi Copas, mutasi AI Agent/MCP, auto-translate, AI Check, dan tool skill.
+- **Panel Chat tiga kolom**: sidebar kiri berisi proyek + sesi, tengah percakapan + composer, kanan inspector workflow (skill aktif, progres baris, `needs_review`, decision log). Di layar sempit panel menjadi drawer dengan tombol `Sesi` / `Panel`.
+- **Validasi mekanis** tetap tersedia untuk MCP (`run_validation`) dan helper Copas (`verify`, `scan`, `audit`) dengan pengecekan jumlah/nomor baris, tipe dialog/narasi, nama vs glosarium, sisa kana/kanji + pengecualian, tag kontrol, kosong, dan panjang mencurigakan.
+- **Decision log** mencatat perubahan skill/MCP, sinkronisasi Copas-Skill, keputusan pengguna, dan kejadian proyek.
 
 ### Skill Kustom
 
@@ -103,16 +99,17 @@ tools:
 Instruksi skill untuk model...
 ```
 
-- Skill terpasang tampil di tab pengaturan dan bisa **diaktifkan/dinonaktifkan per proyek** (default aktif saat dipasang). Instruksi skill aktif disuntikkan ke prompt tahap yang relevan (`explore` / `translate` / `review`) dalam blok `=== SKILL INSTRUCTIONS: nama === … === END SKILL INSTRUCTIONS: nama ===`.
-- Tool skill dipanggil model lewat native function calling saat tahap relevan berjalan. Aturannya: hanya skill aktif proyek; panggilan pertama tiap tool butuh persetujuan pengguna (kartu approval, keputusan dicatat); subprocess berjalan dengan working directory folder kerja proyek (`<app-data>/storage/_skill_work/<projectId>`), timeout dan batas ukuran output; input/output berupa JSON lewat stdin/stdout; setiap pemanggilan dicatat di decision log.
+- Skill bawaan utama: **Copas-Translate-Skill** (repo `Atho64/Copas-Skill`, commit `dcf092a`, file asli `SKILL.md`, `references/`, dan `scripts/cstl_translate`). Skill ini menjadi workflow utama Agent Chat dan prioritas pertama di daftar skill.
+- Skill contoh tambahan `honorific-jp-id` (konvensi honorifik JP→ID + skrip Python `check_honorifics.py`) tetap tersedia.
+- Skill terpasang bisa **diaktifkan/dinonaktifkan per proyek** (default aktif). Instruksi skill aktif disuntikkan ke system prompt Agent Chat; subagent menerima versi ringkas dan membaca referensi lewat `readSkillFile`.
+- Tool skill dipanggil lewat native function calling. Panggilan pertama tiap tool butuh persetujuan pengguna (kartu izin di Chat, keputusan dicatat); subprocess berjalan dengan working directory folder kerja proyek (`<app-data>/storage/_skill_work/<projectId>`), timeout dan batas ukuran output. Tool Copas memakai Python 3.10+ di PATH desktop dengan `PYTHONPATH` ke `scripts/` skill. Setiap pemanggilan dicatat di decision log.
 - Di **Android** dan browser/PWA tool kode nonaktif dengan pesan jelas; instruksi teks skill tetap dipakai.
-- Skill contoh bawaan `honorific-jp-id` (konvensi honorifik JP→ID + skrip Python `check_honorifics.py`) dipasang otomatis untuk membuktikan mekanismenya. Tool contoh membutuhkan `python` (Python 3) tersedia di PATH desktop.
-- **Model keamanan apa adanya**: kode skill adalah kode yang pengguna pasang sendiri. Harness membatasi cara menjalankannya (approval, cwd, timeout, batas output) — **bukan sandbox penuh**; proses berjalan dengan hak akses user yang sama seperti aplikasi.
-- **`human_locked` tidak bisa ditimpa proses otomatis.** Baris yang dipilih/diedit pengguna dilewati/ditolak oleh harness, auto-translate, AI Agent, AI Check, mutasi MCP, dan jalur tool skill, dan alasannya dilaporkan.
+- **Model keamanan apa adanya**: kode skill adalah kode yang pengguna pasang sendiri. Aplikasi membatasi cara menjalankannya (approval, cwd, timeout, batas output) — **bukan sandbox penuh**; proses berjalan dengan hak akses user yang sama seperti aplikasi.
+- **`human_locked` tidak bisa ditimpa proses otomatis.** Baris yang dipilih/diedit pengguna dilewati/ditolak oleh auto-translate, AI Agent, AI Check, mutasi MCP, dan sinkronisasi tool skill, dan alasannya dilaporkan.
 
 ### MCP Server
 
-CopasTool menyediakan MCP server lokal (stdio) agar agent eksternal seperti Claude Code, Codex, atau OpenCode bisa mengendalikan proyek: membuka proyek, membaca baris + konteks, membaca/mengubah glosarium, menjalankan validasi mekanis, menerapkan terjemahan, menjalankan tahap workflow (`explore`/`translate`/`review`), serta melihat status gelombang dan decision log.
+CopasTool menyediakan MCP server lokal (stdio) agar agent eksternal seperti Claude Code, Codex, atau OpenCode bisa mengendalikan proyek: membuka proyek, membaca baris + konteks, membaca/mengubah glosarium, menjalankan validasi mekanis, menerapkan terjemahan, serta melihat status workflow dan decision log. Workflow utama tetap dijalankan lewat Chat internal.
 
 - Centang izin di **Setting → Skill & MCP → Aktifkan izin MCP server lokal**. **Mati secara bawaan**, hanya desktop (Android menampilkan pesan nonaktif). Toggle ini adalah **flag izin**, bukan tombol yang menyalakan server dari GUI.
 - Server stdio **diluncurkan oleh klien MCP**, bukan dari aplikasi: klien menjalankan `CopasTool.exe --mcp` sebagai proses **headless tanpa jendela tampil**; stdout khusus JSON-RPC, log ke stderr. Saat diluncurkan, server memeriksa flag izin dari toggle; bila izin mati, server menolak jalan dengan pesan jelas di stderr dan exit non-zero.
@@ -129,12 +126,12 @@ CopasTool menyediakan MCP server lokal (stdio) agar agent eksternal seperti Clau
 }
 ```
 
-- Tool MCP: `list_projects`, `open_project`, `get_project_info`, `get_lines`, `get_context`, `search_lines`, `get_glossary`, `update_glossary`, `run_validation`, `apply_translations`, `clear_translations`, `run_workflow_stage`, `get_harness_status`, `get_pending_gates`, `get_decision_log`.
-- Tool MCP memakai inti yang sama dengan UI/harness (frontend tersembunyi mengeksekusi handler TS yang sama lewat event), bukan jalur logika kedua. Mutasi besar (terapkan banyak baris, hapus, timpa glosarium) melewati diff-preview + persetujuan pengguna dengan ambang yang sama seperti AI Agent internal (**>10 baris**, `PREVIEW_THRESHOLD` di `src/agent-review.ts`), dan baris `human_locked` dilewati/ditolak serta dilaporkan.
-- Bukti protokol: `npm run test:mcp` menjalankan `scripts/test-mcp-protocol.mjs` terhadap biner hasil build (`cd src-tauri && cargo build` lebih dulu): memeriksa penolakan saat izin mati, `initialize`, `tools/list`, `tools/call` (`get_project_info`, `list_projects`, tool tak dikenal), stdout murni JSON-RPC, dan log stderr. Logika handler tool MCP diuji di `npm run test:harness`.
+- Tool MCP: `list_projects`, `open_project`, `get_project_info`, `get_lines`, `get_context`, `search_lines`, `get_glossary`, `update_glossary`, `run_validation`, `apply_translations`, `clear_translations`, `get_harness_status`, `get_decision_log`.
+- Tool MCP memakai inti yang sama dengan UI/chat agent (frontend tersembunyi mengeksekusi handler TS yang sama lewat event), bukan jalur logika kedua. Mutasi besar (terapkan banyak baris, hapus, timpa glosarium) melewati diff-preview + persetujuan pengguna dengan ambang yang sama seperti AI Agent internal (**>10 baris**, `PREVIEW_THRESHOLD` di `src/agent-review.ts`), dan baris `human_locked` dilewati/ditolak serta dilaporkan. Pada server headless tanpa jendela persetujuan, mutasi yang mewajibkan approval ditolak dengan pesan jelas agar klien memecah batch ≤10 baris.
+- Bukti protokol: `npm run test:mcp` menjalankan `scripts/test-mcp-protocol.mjs` terhadap biner hasil build (`cd src-tauri && cargo build` lebih dulu): memeriksa penolakan saat izin mati, `initialize`, `tools/list`, `tools/call` (`get_project_info`, `get_harness_status`, tool tak dikenal), stdout murni JSON-RPC, dan log stderr. Logika handler tool MCP diuji di `npm run test:harness`.
 
 ### AI Agent
-Chat dengan AI yang punya akses langsung ke data proyek. Agent bisa membaca, menganalisis, dan mengubah terjemahan lewat percakapan. Permukaannya adalah halaman **Chat** layar penuh di navigasi utama workspace (tombol **Editor** / **Chat** di toolbar); riwayat percakapan disimpan per proyek dan bisa dibuka lagi dari sidebar Chat.
+Chat dengan AI yang punya akses langsung ke data proyek. Agent bisa membaca, menganalisis, dan mengubah terjemahan lewat percakapan. Permukaannya adalah halaman **Chat** tiga kolom (rail proyek/sesi, percakapan, inspector workflow) dengan tombol **Editor** / **Chat** di toolbar; riwayat percakapan disimpan per proyek. Workflow utama memakai Copas-Translate-Skill lewat tool `copas_translate`, `readSkillFile`, `readSkillWorkFile`, `writeSkillWorkFile`, dan subagent paralel `delegateAgents`.
 
 **Tool baca:**
 
@@ -422,7 +419,7 @@ TypeScript dan Vite, dikompilasi ke vanilla JS tanpa runtime framework.
 | `npm run test:text` | Test parsing teks tempelan dan pipeline terjemahan |
 | `npm run test:furigana` | Test keamanan HTML furigana |
 | `npm run test:merge` | Test dependensi build yang dipatch |
-| `npm run test:harness` | Test validasi mekanis, sheet, skill, alur Mode H/A/B/C + resume, copy-paste, dan handler tool MCP (AI diberi mock) |
+| `npm run test:harness` | Test validasi mekanis, instalasi native Copas-Translate-Skill, tool Python + sinkronisasi proyek, prompt skill/agent, dan handler tool MCP |
 | `npm run test:mcp` | Test protokol MCP headless `--mcp` end-to-end terhadap biner hasil build (gerbang izin, `initialize`, `tools/list`, `tools/call`, stdout murni) |
 | `npm run tauri:dev` | Aplikasi desktop Tauri mode dev |
 | `npm run tauri:build` | Build installer Windows (NSIS dan MSI) |

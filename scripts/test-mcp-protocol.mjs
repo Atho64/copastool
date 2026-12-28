@@ -158,7 +158,7 @@ try {
     const list = await request({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
     const tools = Array.isArray(list.result?.tools) ? list.result.tools : [];
     check(tools.length >= 10, `tools/list returns tool schemas (got ${tools.length})`);
-    for (const name of ['open_project', 'get_lines', 'get_context', 'get_glossary', 'update_glossary', 'run_validation', 'apply_translations', 'run_workflow_stage', 'get_harness_status', 'get_decision_log']) {
+    for (const name of ['list_projects', 'open_project', 'get_lines', 'get_context', 'get_glossary', 'update_glossary', 'run_validation', 'apply_translations', 'get_harness_status', 'get_decision_log']) {
       check(tools.some(t => t.name === name && t.inputSchema?.type === 'object'), `tools/list contains ${name} schema`);
     }
 
