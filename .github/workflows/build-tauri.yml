@@ -33,8 +33,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           # Node >=22.6 can execute TypeScript directly (type stripping), which
-          # test-copas-scripts.mjs relies on: it imports src/*.ts to assert on
-          # the real selector tables instead of a copy that silently drifts.
+          # the text-parsing and translation-pipeline tests rely on: they import
+          # src/*.ts to exercise the real modules instead of a copy that drifts.
           # Pinned per-job so the Tauri build jobs keep their tested Node 20.
           node-version: '24'
 
@@ -43,9 +43,6 @@ jobs:
 
       - name: Install test dependencies
         run: npm ci
-
-      - name: Test Auto Copas page-script invariants
-        run: npm run test:copas
 
       # Speaker-name parsing and stored-text normalization: both fail silently
       # (names swallowed into the message, trailing spaces dropped on reload).

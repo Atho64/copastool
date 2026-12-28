@@ -16,6 +16,10 @@ function tryDecodePath(p: string): string {
   try { return decodeURIComponent(p); } catch (_) { return p; }
 }
 
+function fileNameFromPath(p: string): string {
+  return p.includes('/') ? p.substring(p.lastIndexOf('/') + 1) : p;
+}
+
 // Cached JSZip and O(1) filename index for the active EPUB source.
 let activeZip: any = null;
 let activeZipSourceId: string | null = null;
@@ -40,7 +44,7 @@ export async function getActiveEpubZip(): Promise<any> {
       const index = new Map<string, string>();
       zip.forEach((relPath: string, entry: any) => {
         if (!entry.dir) {
-          const fn = relPath.includes('/') ? relPath.substring(relPath.lastIndexOf('/') + 1) : relPath;
+          const fn = fileNameFromPath(relPath);
           index.set(fn, relPath);
           index.set(tryDecodePath(fn), relPath);
         }
@@ -205,8 +209,8 @@ export async function loadEpubImage(targetSrc: string): Promise<string | null> {
 
     let zipEntry = zip.file(targetSrc);
     if (!zipEntry) zipEntry = zip.file(tryDecodePath(targetSrc));
+    const fileName = fileNameFromPath(targetSrc);
     if (!zipEntry && activeZipFileIndex) {
-      const fileName = targetSrc.includes('/') ? targetSrc.substring(targetSrc.lastIndexOf('/') + 1) : targetSrc;
       const indexedPath = activeZipFileIndex.get(fileName) || activeZipFileIndex.get(tryDecodePath(fileName));
       if (indexedPath) zipEntry = zip.file(indexedPath);
     }
@@ -215,7 +219,6 @@ export async function loadEpubImage(targetSrc: string): Promise<string | null> {
       const blob = await zipEntry.async('blob');
       const blobUrl = URL.createObjectURL(blob);
       epubImageCache.set(targetSrc, blobUrl);
-      const fileName = targetSrc.includes('/') ? targetSrc.substring(targetSrc.lastIndexOf('/') + 1) : targetSrc;
       epubImageCache.set(fileName, blobUrl);
       epubImageCache.set(tryDecodePath(targetSrc), blobUrl);
       epubImageCache.set(tryDecodePath(fileName), blobUrl);
@@ -243,7 +246,7 @@ export function getEpubImageBlobUrl(pathOrFilename: string): string | null {
   if (!pathOrFilename) return null;
   const direct = epubImageCache.get(pathOrFilename);
   if (direct) return direct;
-  const fileName = pathOrFilename.includes('/') ? pathOrFilename.substring(pathOrFilename.lastIndexOf('/') + 1) : pathOrFilename;
+  const fileName = fileNameFromPath(pathOrFilename);
   const byName = epubImageCache.get(fileName);
   if (byName) return byName;
   const decoded = tryDecodePath(pathOrFilename);

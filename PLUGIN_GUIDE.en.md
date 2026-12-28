@@ -1,6 +1,6 @@
 # CSTL plugin & parser development guide (official reference)
 
-> **The official guide to building CSTL (Copas Tool) plugins & custom parsers**
+> **The official guide to building CSTL (Copas Tool) plugins & parsers**
 
 > **Updated 2 October 2026**, synchronized with `src/plugins.ts`, `src/plugin-types.ts`, and `src/plugin-host-bridge.ts`. Host API version: **1**.
 
@@ -10,13 +10,13 @@
 
 ## Prompt templates for AI (copy-paste into ChatGPT / Claude / Gemini)
 
-How to use it: **attach the sample file** (or paste part of its contents), fill in the reference section if you have one, and ask the AI to read this guide. The expected answer is ready-to-use plugin package or parser code, complete with a simulated test run.
+How to use it: **attach the sample file** (or paste part of its contents), fill in the reference section if you have one, and ask the AI to read this guide. The expected answer is a ready-to-use plugin package, complete with a simulated test run.
 
 Full guide: **https://github.com/Atho64/cstl**, `PLUGIN_GUIDE.md` in the repo root.
 
 ---
 
-### 1. Prompt template: modern plugin package (`.zip` / `manifest.json` + `plugin.js`)
+### Prompt template: modern plugin package (`.zip` / `manifest.json` + `plugin.js`)
 
 ```text
 Build me a CSTL (Copas Tool) Plugin package for the visual novel script file format below.
@@ -64,39 +64,6 @@ ROUND-TRIP TEST & SELF-CHECK: do a MENTAL SIMULATION on 2 sample lines before an
 1. extract(): Show the extracted line entries.
 2. translate: Assume translation = "Hello, good morning!" and trans_name (if any).
 3. pack()   : Show the final output line character by character, and make sure no other byte/tag is broken or shifted.
-```
-
----
-
-### 2. Prompt template: single-script custom parser (JavaScript / Python)
-
-Use this template when you want a script parser for CSTL's **Custom Parser** editor:
-
-```text
-Build me a CSTL Custom Parser script (JavaScript / Python) for the script format below.
-
-MANDATORY REFERENCE:
-PLUGIN_GUIDE.md from the repo https://github.com/Atho64/cstl
-
-MY INPUT:
-1. Sample file   : <attach the original file, or paste its first 10-30 lines verbatim>
-2. Script language: <"js" (default Web Worker) or "python" (Pyodide)>
-3. Special notes : <optional, e.g. "Name: dialogue format">
-
-WHAT I NEED:
-parse(ctx) and serialize(ctx) function code ready to paste into the CSTL Custom Parser editor.
-
-PARSER CONTRACT:
-1. parse(ctx), import:
-   * ctx: { fileName, text, bytes, startLineNum, options, assets, progress }
-   * Return: an array of { name, message, raw, index }; message is mandatory and must not be empty.
-   * Skip comment / decoration lines (just leave them out of the array).
-2. serialize(ctx), round-trip export:
-   * ctx: { fileName, text, bytes, lines, options, assets }
-   * lines: an array of { name, message, trans_name, trans_message, is_translated, raw, index }
-   * Use trans_message when is_translated is true, or fall back to the original message.
-   * Return the whole text as a string (or Uint8Array / bytes for binary formats).
-3. Do a round-trip simulation on 2 sample lines after the code.
 ```
 
 ---
@@ -916,7 +883,6 @@ A plugin can also register its own shortcuts at any time through `api.registerSh
 | | Back to Dashboard | `Alt + B` |
 | | Open the Bookmark List | `Alt + M` |
 | | Run Auto Translate | `Alt + T` |
-| | Open Immersive Mode | `Alt + I` |
 | **Selection & Navigation** | Select All Lines | `Alt + A` |
 | | Clear Line Selection | `Alt + Q` |
 | | Select a Line Range | `Alt + L` |

@@ -1,19 +1,18 @@
 // @module epub-ruby.ts: EPUB ruby annotation extractor for glossary name collection.
 
 import { state, ui } from './state';
-import { addNameGlossaryEntry, mergeGlossaryEntries, hasKanji, isLikelyRubyNameCandidate, parseGlossaryToMap, serializeGlossaryMap } from './glossary';
+import { addNameGlossaryEntry, mergeGlossaryEntries, isLikelyRubyNameCandidate, parseGlossaryToMap, serializeGlossaryMap } from './glossary';
 import { normalizeKana, kanaToRomaji } from './string-utils';
-import { flashHint, updateButtonStates } from './render';
-import { getOpfsRoot } from './state';
+import { updateButtonStates } from './render';
 import { getActiveEpubZip } from './epub-images';
 
-export function getRubyBaseText(rubyEl: HTMLElement): string {
+function getRubyBaseText(rubyEl: HTMLElement): string {
   const clone = rubyEl.cloneNode(true) as HTMLElement;
   clone.querySelectorAll('rt, rp, rtc').forEach(el => el.remove());
   return (clone.textContent || '').replace(/\s+/g, '').trim();
 }
 
-export function collectKnownNameKeys(): Set<string> {
+function collectKnownNameKeys(): Set<string> {
   const keys = new Set<string>();
   for (const line of state.lines) {
     if (line.name) keys.add(line.name.replace(/\s+/g, '').trim());
@@ -26,7 +25,7 @@ export function collectKnownNameKeys(): Set<string> {
   return keys;
 }
 
-export function collectRubyGlossaryEntriesFromHtml(html: string, href: string, knownNameKeys: Set<string>): { autoEntries: Map<string, any>; candidateEntries: Map<string, any> } {
+function collectRubyGlossaryEntriesFromHtml(html: string, href: string, knownNameKeys: Set<string>): { autoEntries: Map<string, any>; candidateEntries: Map<string, any> } {
   const doc = new DOMParser().parseFromString(html, href.endsWith('.xhtml') ? 'application/xhtml+xml' : 'text/html');
   const autoEntries = new Map<string, any>();
   const candidateEntries = new Map<string, any>();

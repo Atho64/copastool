@@ -1,6 +1,6 @@
 # CSTL plugin & parser development guide (official reference)
 
-> **Panduan resmi pembuatan plugin & custom parser CSTL (Copas Tool)**
+> **Panduan resmi pembuatan plugin & parser CSTL (Copas Tool)**
 
 > **Diperbarui 2 Oktober 2026**, disinkronkan dengan `src/plugins.ts`, `src/plugin-types.ts`, dan `src/plugin-host-bridge.ts`. Versi Host API: **1**.
 
@@ -10,13 +10,13 @@
 
 ## Prompt template untuk AI (copy-paste ke ChatGPT / Claude / Gemini)
 
-Cara pakai: **Lampirkan file contoh** (atau tempel potongan isinya), isi bagian referensi bila ada, dan minta AI membaca panduan ini. Jawaban yang diharapkan berupa kode paket plugin atau parser siap pakai lengkap dengan simulasi uji coba.
+Cara pakai: **Lampirkan file contoh** (atau tempel potongan isinya), isi bagian referensi bila ada, dan minta AI membaca panduan ini. Jawaban yang diharapkan berupa kode paket plugin siap pakai lengkap dengan simulasi uji coba.
 
 Panduan lengkap: **https://github.com/Atho64/cstl**, `PLUGIN_GUIDE.md` di root repo.
 
 ---
 
-### 1. Prompt template: paket plugin modern (`.zip` / `manifest.json` + `plugin.js`)
+### Prompt template: paket plugin modern (`.zip` / `manifest.json` + `plugin.js`)
 
 ```text
 Buatkan paket Plugin CSTL (Copas Tool) untuk format file naskah visual novel di bawah ini.
@@ -63,39 +63,6 @@ ROUND-TRIP TEST & SELF-CHECK: lakukan SIMULASI mental pada 2 baris contoh sebelu
 1. extract(): Tampilkan entri baris hasil ekstraksi.
 2. translate: Anggap translation = "Halo, selamat pagi!" dan trans_name (bila ada).
 3. pack()   : Tampilkan baris hasil akhir karakter-per-karakter, pastikan tidak ada byte/tag lain yang rusak atau bergeser.
-```
-
----
-
-### 2. Prompt template: custom parser skrip tunggal (JavaScript / Python)
-
-Gunakan template ini jika ingin membuat parser skrip untuk editor **Custom Parser** CSTL:
-
-```text
-Buatkan skrip Custom Parser CSTL (JavaScript / Python) untuk format naskah di bawah ini.
-
-REFERENSI WAJIB:
-PLUGIN_GUIDE.md dari repo https://github.com/Atho64/cstl
-
-INPUT DARI SAYA:
-1. File contoh   : <lampirkan file asli, atau tempel 10–30 baris pertamanya verbatim>
-2. Bahasa script : <"js" (default Web Worker) atau "python" (Pyodide)>
-3. Catatan khusus: <opsional, misal: "format Nama: dialog">
-
-OUTPUT YANG SAYA BUTUHKAN:
-Kode fungsi parse(ctx) dan serialize(ctx) yang siap ditempel ke editor Custom Parser CSTL.
-
-KONTRAK PARSER:
-1. parse(ctx), impor:
-   • ctx: { fileName, text, bytes, startLineNum, options, assets, progress }
-   • Return: array of { name, message, raw, index }, message wajib dan tidak boleh kosong.
-   • Lewati baris komentar / dekorasi (cukup jangan dimasukkan ke array).
-2. serialize(ctx), ekspor round-trip:
-   • ctx: { fileName, text, bytes, lines, options, assets }
-   • lines: array of { name, message, trans_name, trans_message, is_translated, raw, index }
-   • Gunakan trans_message jika is_translated true, atau fallback ke message asli.
-   • Return string teks utuh (atau Uint8Array / bytes untuk format biner).
-3. Lakukan simulasi round-trip pada 2 baris contoh setelah kode.
 ```
 
 ---
@@ -915,7 +882,6 @@ Selain itu, plugin dapat mendaftarkan shortcut sendiri kapan saja lewat `api.reg
 | | Kembali ke Dashboard | `Alt + B` |
 | | Buka Daftar Bookmark | `Alt + M` |
 | | Jalankan Auto Translate | `Alt + T` |
-| | Buka Mode Immersif | `Alt + I` |
 | **Seleksi & Navigasi** | Pilih Semua Baris | `Alt + A` |
 | | Batal Pilih Baris | `Alt + Q` |
 | | Pilih Rentang Baris | `Alt + L` |
