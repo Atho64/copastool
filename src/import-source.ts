@@ -12,21 +12,6 @@ import { isAndroidNativeApp, pickAndroidFolderFiles } from './android-files';
 import { parseJsonEntriesAsync } from './storage-worker';
 import type { Line } from './types';
 
-    for (const f of sortedFiles) {
-      if (!f.name.toLowerCase().endsWith('.txt')) continue;
-      const baseName = f.name;
-      if (existingFiles.has(baseName)) { skippedFiles.push(baseName); continue; }
-      const buf = await f.arrayBuffer();
-      const bytes = new Uint8Array(buf);
-      const text = decodeArrayBuffer(bytes);
-      if (!existingFiles.has(baseName)) {
-        state.lucaRawBuffers[baseName] = arrayBufferToBase64(buf);
-      const parsed = parseLucaTxt(text, baseName, cur, state.lucaProfile, splitBufferToLines(bytes));
-      if (parsed.length > 0) {
-        existingFiles.add(baseName);
-        for (let i = 0; i < parsed.length; i++) newLines.push(parsed[i]);
-        cur += parsed.length;
-      await new Promise(r => setTimeout(r, 0));
 export async function handleImportLogic(filesObj: FileList | File[] | File, isZip = false): Promise<void> {
   flashHint('Memproses file... Mohon tunggu.', true);
   document.body.style.cursor = 'wait';

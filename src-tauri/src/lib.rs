@@ -17,8 +17,6 @@ use std::fs;
 use std::path::PathBuf;
 use tauri::Manager;
 
-mod camoufox;
-use camoufox::CamofoxState;
 
 
 /// Label of the trusted application window (created in `tauri.conf.json`).
@@ -332,8 +330,6 @@ pub fn run() {
             native_list_dir,
             get_build_stamp,
             clear_webview_browsing_data,
-            engine::engine_pick_file
-            proofread::native_proofread_replace_all
         ])
         .setup(|app| {
             if let Some(main_win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
