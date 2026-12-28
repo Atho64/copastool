@@ -4,7 +4,7 @@ type AndroidTreeFile = { name: string; relativePath: string; documentId: string 
 type PendingFolderIo = { resolve: (result: string) => void; reject: (error: Error) => void; timeout: number };
 
 function androidBridge(): any | null {
-  return (window as any).AndroidBridge || (window as any).AndroidAiOverlay || null;
+  return (window as any).AndroidBridge || null;
 }
 
 export function isAndroidNativeApp(): boolean {

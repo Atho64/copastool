@@ -5,22 +5,17 @@
 //! Every command below is reachable only through the IPC bridge. That bridge is
 //! restricted to the trusted main window (`src-tauri/capabilities/default.json`
 //! -> `"windows": ["main"]`), and on top of that each command re-checks the
-//! calling window label here. A remote page loaded into the Web AI companion
-//! webview therefore can never reach the filesystem, no matter how the
-//! capabilities files are configured.
+//! calling window label here. A remote page loaded into any child webview
+//! therefore can never reach the filesystem, no matter how the capabilities
+//! files are configured.
 //!
 //! Extra guards:
-//!   * `open_ai_window` only accepts https URLs on an allow-listed AI host.
-//!   * `eval_ai_script` only injects code while that webview still sits on an
-//!     allow-listed host, so it can never be aimed at an arbitrary page.
 //!   * Native storage paths are sanitized against `..` and absolute paths.
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use tauri::Manager;
-use url::Url;
 
 mod camoufox;
 use camoufox::CamofoxState;
@@ -28,76 +23,6 @@ use camoufox::CamofoxState;
 
 /// Label of the trusted application window (created in `tauri.conf.json`).
 const MAIN_WINDOW_LABEL: &str = "main";
-
-/// Label of the embedded Web AI companion window (remote third-party content).
-const AI_WINDOW_LABEL: &str = "ai-companion";
-
-/// Hosts the Web AI companion window may load - and receive injected scripts on.
-/// Keep in sync with `AI_TARGET_URLS` in `src/ai-webview-controller.ts`.
-const ALLOWED_AI_HOSTS: &[&str] = &[
-    "gemini.google.com",
-    "aistudio.google.com",
-    "chatgpt.com",
-    "chat.openai.com",
-    "chat.deepseek.com",
-    "meta.ai",
-    "claude.ai",
-    "chat.qwenlm.ai",
-    "lmarena.ai",
-    "arena.ai",
-];
-
-/// Prefix the injected automation writes into `document.title` to hand an AI
-/// response back to the app without touching the clipboard (and therefore
-/// without needing window focus).
-const CAPTURE_TITLE_PREFIX: &str = "CSTL::";
-
-/// Name of the event emitted to the main window for every capture chunk.
-const CAPTURE_EVENT: &str = "cstl-ai-capture";
-
-/// Upper bound for the capture fallback buffer so a forgotten workflow cannot
-/// grow memory without limit.
-const CAPTURE_BUFFER_LIMIT: usize = 256 * 1024;
-
-/// Pull-based fallback for the capture title channel. The frontend uses the
-/// `cstl-ai-capture` event by default; if it cannot subscribe (no event
-/// permission / listener error) it polls `take_ai_capture` instead.
-#[derive(Default)]
-struct AiCaptureBuffer(Mutex<String>);
-
-#[derive(Default)]
-struct CurrentAiOrigin(Mutex<Option<String>>);
-
-impl AiCaptureBuffer {
-    fn push(&self, payload: &str) {
-        if payload.is_empty() {
-            return;
-        }
-        if let Ok(mut buf) = self.0.lock() {
-            if buf.len() + payload.len() + 1 > CAPTURE_BUFFER_LIMIT {
-                // Keep the most recent data instead of growing forever.
-                let keep = CAPTURE_BUFFER_LIMIT / 2;
-                let cut = buf.len().saturating_sub(keep);
-                let boundary = buf[cut..].find('\n').map(|i| cut + i + 1).unwrap_or(cut);
-                *buf = buf[boundary..].to_string();
-            }
-            buf.push_str(payload);
-            buf.push('\n');
-        }
-    }
-}
-
-/// Accepts the host itself or any subdomain of it.
-fn host_is_allowed(host: &str) -> bool {
-    let host = host.to_ascii_lowercase();
-    ALLOWED_AI_HOSTS
-        .iter()
-        .any(|allowed| host == *allowed || host.ends_with(&format!(".{allowed}")))
-}
-
-fn is_allowed_ai_url(url: &Url) -> bool {
-    url.scheme() == "https" && url.host_str().map(host_is_allowed).unwrap_or(false)
-}
 
 /// Rejects any call that did not originate from the trusted main window.
 pub(crate) fn ensure_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
@@ -345,143 +270,6 @@ async fn native_list_dir(
     Ok(files)
 }
 
-#[tauri::command]
-async fn open_ai_window(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    url: String,
-) -> Result<(), String> {
-    ensure_main_window(&window)?;
-
-    let parsed_url = Url::parse(&url).map_err(|e| e.to_string())?;
-    if !is_allowed_ai_url(&parsed_url) {
-        return Err(format!(
-            "Host tidak diizinkan untuk jendela AI Companion: {}",
-            parsed_url.host_str().unwrap_or("(host tidak diketahui)")
-        ));
-    }
-    // Serialize through serde_json so the URL can never break out of the JS string literal.
-    let safe_url = serde_json::to_string(parsed_url.as_str()).map_err(|e| e.to_string())?;
-
-    let target_origin = parsed_url.origin().ascii_serialization();
-
-    if let Some(ai_window) = app.get_webview_window(AI_WINDOW_LABEL) {
-        let _ = ai_window.show();
-        #[cfg(desktop)]
-        let _ = ai_window.unminimize();
-        let _ = ai_window.set_focus();
-
-        let needs_nav = if let Some(origin_state) = app.try_state::<CurrentAiOrigin>() {
-            let mut origin_lock = origin_state.0.lock().unwrap();
-            let nav = match origin_lock.as_deref() {
-                Some(curr) => curr != target_origin,
-                None => false,
-            };
-            if nav {
-                *origin_lock = Some(target_origin.clone());
-            }
-            nav
-        } else {
-            false
-        };
-
-        if needs_nav {
-            let _ = ai_window.eval(&format!("window.location.href = {};", safe_url));
-        }
-        return Ok(());
-    }
-
-    if let Some(origin_state) = app.try_state::<CurrentAiOrigin>() {
-        if let Ok(mut origin_lock) = origin_state.0.lock() {
-            *origin_lock = Some(target_origin);
-        }
-    }
-
-    #[cfg(desktop)]
-    {
-        // The AI page cannot talk to the app over IPC (it deliberately has no
-        // capability), so the injected automation writes result chunks into
-        // `document.title` and they are forwarded here. This makes Auto Copas
-        // independent of clipboard access, which in turn requires window focus.
-        let capture_app = app.clone();
-        tauri::WebviewWindowBuilder::new(
-            &app,
-            AI_WINDOW_LABEL,
-            tauri::WebviewUrl::External(parsed_url.clone()),
-        )
-        .title("CopasTool AI Companion")
-        .inner_size(580.0, 750.0)
-        .resizable(true)
-        .on_document_title_changed(move |_window, title| {
-            let Some(payload) = title.strip_prefix(CAPTURE_TITLE_PREFIX) else {
-                return;
-            };
-            if let Some(buffer) = capture_app.try_state::<AiCaptureBuffer>() {
-                buffer.push(payload);
-            }
-            let _ = capture_app.emit_to(MAIN_WINDOW_LABEL, CAPTURE_EVENT, payload.to_string());
-        })
-        .build()
-        .map_err(|e| e.to_string())?;
-    }
-
-    #[cfg(not(desktop))]
-    {
-        use tauri_plugin_opener::OpenerExt;
-        let _ = app
-            .opener()
-            .open_url(parsed_url.as_str(), None::<&str>);
-    }
-
-    Ok(())
-}
-
-#[tauri::command]
-fn close_ai_window(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
-    ensure_main_window(&window)?;
-    if let Some(origin_state) = app.try_state::<CurrentAiOrigin>() {
-        if let Ok(mut origin_lock) = origin_state.0.lock() {
-            *origin_lock = None;
-        }
-    }
-    if let Some(ai_window) = app.get_webview_window(AI_WINDOW_LABEL) {
-        let _ = ai_window.destroy();
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn is_ai_window_open(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<bool, String> {
-    ensure_main_window(&window)?;
-    Ok(app.get_webview_window(AI_WINDOW_LABEL).is_some())
-}
-
-#[tauri::command]
-fn eval_ai_script(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    script: String,
-) -> Result<(), String> {
-    ensure_main_window(&window)?;
-    let ai_window = app
-        .get_webview_window(AI_WINDOW_LABEL)
-        .ok_or_else(|| "Jendela AI Companion belum dibuka.".to_string())?;
-
-    // Never inject into a page outside the allow-listed AI hosts. A platform that
-    // cannot report the current URL is treated as "unknown" and left alone, so
-    // automation keeps working there.
-    if let Ok(current) = ai_window.url() {
-        if !is_allowed_ai_url(&current) {
-            return Err(format!(
-                "Script tidak dijalankan: jendela AI Companion berada di host yang tidak diizinkan ({}).",
-                current.host_str().unwrap_or("(host tidak diketahui)")
-            ));
-        }
-    }
-
-    ai_window.eval(&script).map_err(|e| e.to_string())
-}
-
 /// Removes service workers and cache-storage buckets left behind by an older
 /// build. Executed from the native side so it also works while the *previous*
 /// app shell (with an outdated bootstrap) is the one being served — the
@@ -510,19 +298,6 @@ const CLEANUP_SCRIPT: &str = r#"(async function () {
   } catch (e) {}
 })();"#;
 
-/// Drains everything the AI companion window has handed back since the last
-/// call. Fallback transport for environments where the frontend cannot
-/// subscribe to `cstl-ai-capture` events.
-#[tauri::command]
-fn take_ai_capture(
-    window: tauri::WebviewWindow,
-    state: tauri::State<'_, AiCaptureBuffer>,
-) -> Result<String, String> {
-    ensure_main_window(&window)?;
-    let mut buf = state.0.lock().map_err(|e| e.to_string())?;
-    Ok(std::mem::take(&mut *buf))
-}
-
 /// Build identity of the native side. The frontend compares it with its own
 /// bundled `__APP_VERSION__`: a mismatch means the webview served a stale
 /// cached app shell, so the boot code clears the cache and reloads once.
@@ -540,50 +315,11 @@ async fn clear_webview_browsing_data(window: tauri::WebviewWindow) -> Result<(),
     window.clear_all_browsing_data().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn get_ai_window_title(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-) -> Result<String, String> {
-    ensure_main_window(&window)?;
-    if let Some(ai_window) = app.get_webview_window(AI_WINDOW_LABEL) {
-        ai_window.title().map_err(|e| e.to_string())
-    } else {
-        Err("Jendela AI Companion belum dibuka.".to_string())
-    }
-}
-
-#[tauri::command]
-fn set_ai_window_title(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    title: String,
-) -> Result<(), String> {
-    ensure_main_window(&window)?;
-    if let Some(ai_window) = app.get_webview_window(AI_WINDOW_LABEL) {
-        ai_window.set_title(&title).map_err(|e| e.to_string())
-    } else {
-        Err("Jendela AI Companion belum dibuka.".to_string())
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(AiCaptureBuffer::default())
-        .manage(CurrentAiOrigin::default())
-        .manage(std::sync::Arc::new(CamofoxState::default()))
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
-        .on_window_event(|window, event| {
-            if window.label() == AI_WINDOW_LABEL {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
-        })
         .invoke_handler(tauri::generate_handler![
             native_save_file,
             native_save_file_text,
@@ -594,18 +330,8 @@ pub fn run() {
             native_write_file_to,
             native_read_file_from,
             native_list_dir,
-            open_ai_window,
-            close_ai_window,
-            is_ai_window_open,
-            eval_ai_script,
-            take_ai_capture,
             get_build_stamp,
             clear_webview_browsing_data,
-            get_ai_window_title,
-            set_ai_window_title,
-            camoufox::copas_camofox_ensure,
-            camoufox::copas_camofox_request,
-            camoufox::copas_camofox_stop,
             engine::engine_pick_file
             proofread::native_proofread_replace_all
         ])
@@ -633,13 +359,5 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
-        .run(|app_handle, event| {
-            // Kill the Camoufox child we spawned so Auto Copas never leaves a
-            // stray browser process behind after the app closes.
-            if let tauri::RunEvent::Exit = event {
-                if let Some(state) = app_handle.try_state::<std::sync::Arc<CamofoxState>>() {
-                    state.stop();
-                }
-            }
-        });
+        .run(|_, _| {});
 }

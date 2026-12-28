@@ -83,8 +83,6 @@ export const UI_EN: Record<string, string> = {
   // ── Translate tab ───────────────────────────────────────────────────────
   'Hapus': 'Delete',
   'Copy (': 'Copy (',
-  'Buka Browser': 'Open Browser',
-  'Mulai Semi-Auto': 'Start Semi-Auto',
   'Ulangi jika gagal': 'Retry if it fails',
   'Glossary yang ikut terkirim': 'Glossary sent with the prompt',
   'Paste Terjemahan': 'Paste Translation',
@@ -96,13 +94,6 @@ export const UI_EN: Record<string, string> = {
   'Terjemahan': 'Translation',
   'Hapus Terjemahan': 'Delete Translation',
   'Hapus (': 'Delete (',
-  'Situs AI yang dijalankan browser otomatis': 'AI site the automated browser runs',
-  'Buka situs di browser otomatis untuk login sekali, sesi tersimpan':
-    'Open the site in the automated browser to log in once; the session is kept',
-  'Auto pantau clipboard: salin balasan AI, otomatis terapkan dan salin batch berikutnya':
-    'Auto-watch the clipboard: copy the AI reply, apply it, and copy the next batch automatically',
-  'Tampilkan bubble mengambang di atas aplikasi AI untuk copy-paste 1 ketukan':
-    'Show a floating bubble over the AI app for one-tap copy-paste',
   'Jika gagal, ulangi batch yang sama terus sampai dihentikan (jeda pakai RPM)':
     'If it fails, repeat the same batch until stopped (pacing uses RPM)',
   'Paste hasil dari AI di sini...': 'Paste the AI result here...',
@@ -113,8 +104,6 @@ export const UI_EN: Record<string, string> = {
   'Paste Glossary AI': 'Paste AI Glossary',
   'Simpan ke Glossary': 'Save to Glossary',
   'Import Eksternal (VNDB / AniList / Ruby)': 'External Import (VNDB / AniList / Ruby)',
-  'Mesin Auto Ekstrak: API (HTTP) atau Copas (browser otomatis)':
-    'Auto Extract engine: API (HTTP) or Copas (automated browser)',
   'v47937 atau URL VNDB': 'v47937 or a VNDB URL',
   'URL AniList manga/novel': 'AniList manga/novel URL',
   '[character] 速川麦 = Hayakawa Mugi {male name}\n[place] 渋谷 = Shibuya {place name}':
@@ -123,8 +112,6 @@ export const UI_EN: Record<string, string> = {
   // ── AI Check tab ────────────────────────────────────────────────────────
   'Paste Hasil AI Check': 'Paste AI Check Result',
   'Apply & Lanjut': 'Apply & Continue',
-  'Mesin Auto Check: API (HTTP) atau Copas (browser otomatis)':
-    'Auto Check engine: API (HTTP) or Copas (automated browser)',
   '[line 12]\ncategory: Grammar\nreason: alasan koreksi\ncorrection: Nama: Teks terjemahan yang sudah dikoreksi':
     '[line 12]\ncategory: Grammar\nreason: reason for the correction\ncorrection: Name: The corrected translation text',
 
@@ -174,14 +161,6 @@ export const UI_EN: Record<string, string> = {
     'Always ask where to save (Save As dialog) on every backup & export',
   'Aktif: dialog Save As muncul tiap simpan, folder & nama file bisa diganti. Nonaktif: otomatis ke folder simpan terpilih (Download di Android jika belum ada).':
     'On: the Save As dialog appears on every save and the folder & file name can be changed. Off: saves automatically to the selected folder (Downloads on Android when none is set).',
-  'Auto Copas (Browser Otomatis)': 'Auto Copas (Automated Browser)',
-  'Chat baru setiap': 'New chat every',
-  'batch': 'batch',
-  'Default situs': 'Site default',
-  'Selalu ON': 'Always ON',
-  'Selalu OFF': 'Always OFF',
-  'Chat baru: percakapan baru tiap X batch (0 = tidak pernah, 1 = tiap batch). Thinking: DeepSeek pakai tombol Pikir Mendalam/DeepThink, Gemini pakai varian Thinking/Penalaran di pemilih model. Diterapkan tiap batch sebelum kirim; target lain mengabaikannya.':
-    'New chat: a new conversation every X batches (0 = never, 1 = every batch). Thinking: DeepSeek uses the DeepThink toggle, Gemini uses the Thinking/Reasoning model variant. Applied before every batch; other targets ignore it.',
   'Preferensi & Tema': 'Preferences & Theme',
   'Tema': 'Theme',
   'Tema Warna (Color Palette)': 'Color Palette',

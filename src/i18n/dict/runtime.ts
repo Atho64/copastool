@@ -488,38 +488,6 @@ export const RUNTIME_EN: Record<string, string> = {
     'Import finished from {title}: {a} new, {b} updated.',
   'Gagal import AniList: {msg}': 'AniList import failed: {msg}',
 
-  // ── Semi-auto Copas ─────────────────────────────────────────────────────
-  'Tutup Bubble': 'Close Bubble',
-  'Tutup bubble mengambang di layar': 'Close the floating bubble on screen',
-  'Clipboard kosong (salin jawaban AI dulu)': 'The clipboard is empty (copy the AI reply first)',
-  'Teks di clipboard masih prompt CopasTool': 'The clipboard still holds the CopasTool prompt',
-  'Teks terjemahan sudah pernah diterapkan sebelumnya':
-    'This translation text has already been applied before',
-  'Format payload terjemahan tidak ditemukan': 'The translation payload format was not found',
-  'Gagal membaca format terjemahan': 'Failed to read the translation format',
-  'Tidak ditemukan baris terjemahan bernomor': 'No numbered translation lines were found',
-  'Baris #{n} bukan bagian dari batch yang ditunggu': 'Line #{n} is not part of the expected batch',
-  'Jumlah baris hasil terjemahan tidak cocok dengan batch aktif':
-    'The number of translated lines does not match the active batch',
-  'Bukan hasil terjemahan AI': 'Not an AI translation result',
-  'Menerapkan hasil AI untuk {n} baris...': 'Applying the AI result for {n} lines...',
-  'Gagal menerapkan: {msg}': 'Failed to apply: {msg}',
-  '{n} baris diterapkan': '{n} lines applied',
-  'Semua baris sudah diterjemahkan.': 'Every line is already translated.',
-  'Semua baris selesai diterjemahkan. Semi Auto berhenti.':
-    'Every line is translated. Semi Auto stopped.',
-  'Gagal membuat prompt batch berikutnya.': 'Failed to build the next batch prompt.',
-  'Batch ({n} baris: {range}) siap. Paste di AI chat, lalu salin balasannya.':
-    'Batch ({n} lines: {range}) is ready. Paste it into the AI chat, then copy the reply.',
-  'Buka atau muat proyek terlebih dahulu.': 'Open or load a project first.',
-  'Gagal membuat prompt terjemahan.': 'Failed to build the translation prompt.',
-  'Prompt {range} disalin. Paste di AI chat, lalu salin balasannya.':
-    'Prompt {range} copied. Paste it into the AI chat, then copy the reply.',
-  'Aktifkan Bubble mengambang untuk 1-tap copas': 'Enable the floating Bubble for one-tap copas',
-  'Bubble hanya tersedia di Android.': 'The Bubble is only available on Android.',
-  'Aktifkan izin "Tampil di atas aplikasi lain" untuk CopasTool.':
-    'Grant the "Display over other apps" permission to CopasTool.',
-
   // ── Import translated ───────────────────────────────────────────────────
   'JSZip tidak tersedia untuk membaca EPUB.': 'JSZip is unavailable for reading the EPUB.',
   'Impor file sumber dulu sebelum impor hasil terjemahan.':
@@ -582,57 +550,6 @@ export const RUNTIME_EN: Record<string, string> = {
   'Format field rusak pada line {n}: "{text}"': 'Broken field format on line {n}: "{text}"',
   '[Baris {n}] Format rusak (Harus "Angka. Teks") -> "{text}..."':
     '[Line {n}] Broken format (must be "Number. Text") -> "{text}..."',
-
-  // ── Auto Copas engine ───────────────────────────────────────────────────
-  'Membuka browser otomatis…': 'Opening the automated browser…',
-  'Gagal membuka browser: {msg}': 'Failed to open the browser: {msg}',
-  'Masih ada proses Auto Copas lain yang berjalan. Selesaikan atau batalkan dulu.':
-    'Another Auto Copas process is still running. Finish or cancel it first.',
-  'Auto Copas selesai: semua baris sudah diterjemahkan.':
-    'Auto Copas finished: every line is translated.',
-  'Selesai: {n} baris diterapkan.': 'Done: {n} lines applied.',
-  'Gagal menyusun prompt (pilih baris dulu).': 'Failed to build the prompt (select lines first).',
-  'Batch gagal ({detail}). Coba lagi ke-{n} dalam {s}s…':
-    'Batch failed ({detail}). Retry #{n} in {s}s…',
-  'Auto Copas Glossary selesai.': 'Auto Copas Glossary finished.',
-  'Membuka chat baru di {label}…': 'Opening a new chat in {label}…',
-  'Thinking: {detail}': 'Thinking: {detail}',
-  'Thinking: gagal diterapkan': 'Thinking: failed to apply',
-  'Clipboard tidak bisa ditulis.': 'The clipboard cannot be written.',
-  'Fokus ke kolom chat {label}…': 'Focusing the {label} chat box…',
-  'Kolom chat {label} tidak ditemukan, buka halaman chat & login dulu.':
-    'The {label} chat box was not found; open the chat page and log in first.',
-  'Prompt tidak masuk ke kolom chat {label}.': 'The prompt did not reach the {label} chat box.',
-  'Mengirim prompt ke {label}…': 'Sending the prompt to {label}…',
-  'Enter tidak mengirim, klik tombol kirim…': 'Enter did not send; clicking the send button…',
-  'Prompt tidak terkirim ke {label}.': 'The prompt was not sent to {label}.',
-  'Respons {label} tidak selesai dalam {s}s.': 'The {label} response did not finish within {s}s.',
-  'Teks respons {label} tidak terdeteksi: selector pesan situs mungkin berubah. ':
-    'The {label} response text was not detected: the site message selector may have changed. ',
-  'Coba buka halaman chat, pastikan respons benar-benar muncul, lalu jalankan ulang.':
-    'Try opening the chat page, make sure the response really appears, then run it again.',
-  'Menyalin respons dari {label}…': 'Copying the response from {label}…',
-  'Clipboard tidak bisa ditulis (sentinel).': 'The clipboard cannot be written (sentinel).',
-  'Tidak ada tombol Copy di {label}, membaca dari halaman…':
-    'No Copy button in {label}; reading from the page…',
-  'Menunggu clipboard dari {label} ({i}/{n})…': 'Waiting for the clipboard from {label} ({i}/{n})…',
-  'Clipboard kosong, teks respons dibaca langsung dari halaman.':
-    'The clipboard is empty; the response text was read straight from the page.',
-  'Tombol Copy/Salin {label} tidak menghasilkan teks.': 'The {label} Copy button produced no text.',
-  'Respons {label} kosong (kemungkinan diblokir filter).':
-    'The {label} response is empty (likely blocked by a filter).',
-  'camofox tidak bisa dihubungi.': 'camofox cannot be reached.',
-  'Camoufox gagal dijalankan.': 'Camoufox failed to start.',
-  'Camoufox tidak siap dalam batas waktu (unduhan pertama mungkin lambat). Coba lagi.':
-    'Camoufox was not ready in time (the first download can be slow). Try again.',
-  'Tidak bisa membuka tab {label} di browser otomatis.':
-    'Cannot open the {label} tab in the automated browser.',
-  'Tab {label} belum dibuka.': 'The {label} tab is not open yet.',
-  'Tab browser otomatis belum dibuka.': 'The automated browser tab is not open yet.',
-  'Versi APK ini belum mendukung Auto Copas. Update aplikasi dulu.':
-    'This APK version does not support Auto Copas yet. Update the app first.',
-  'Perintah {name} tidak selesai dalam {s}s.': 'The {name} command did not finish within {s}s.',
-  '{name} gagal.': '{name} failed.',
 
   // ── Plugin manager / consent ────────────────────────────────────────────
   'Sumber paket tidak valid.': 'Invalid package source.',

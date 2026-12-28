@@ -1,6 +1,5 @@
 // Automated AI translation pipeline (auto translate, glossary, AI check).
 
-import * as CopasUiModule from './auto-copas/ui';
 import * as RenderModule from './render';
 import * as SelectionModule from './selection';
 import * as AiCheckLinterModule from './ai-check-linter';
@@ -18,7 +17,6 @@ import { normalizeForNoopCheck } from './ai-check-linter';
 import { escapeStoredNewlines } from './string-utils';
 import { appendProjectLog, updateStreamingLog, finishStreamingLog } from './logging';
 import { chatCompletionText, abortActiveRequests } from './ai-client';
-import { normalizeCopasTarget } from './auto-copas/targets';
 import { getDisplayOrderedLines } from './selection';
 
 const API_STORAGE_KEY = 'cstl_api_settings';
@@ -60,12 +58,9 @@ export function loadApiSettings(): void {
       if (p.aiStreaming !== undefined) state.aiStreaming = !!p.aiStreaming;
       if (p.aiBackupKeys !== undefined) state.aiBackupKeys = p.aiBackupKeys;
       if (p.aiKeyStrategy) state.aiKeyStrategy = p.aiKeyStrategy;
-      if (p.aiTranslateMode === 'auto' || p.aiTranslateMode === 'agent' || p.aiTranslateMode === 'copas') {
+      if (p.aiTranslateMode === 'auto' || p.aiTranslateMode === 'agent') {
         state.aiTranslateMode = p.aiTranslateMode;
       }
-      if (p.glossaryEngine === 'api' || p.glossaryEngine === 'copas') state.glossaryEngine = p.glossaryEngine;
-      if (p.aiCheckEngine === 'api' || p.aiCheckEngine === 'copas') state.aiCheckEngine = p.aiCheckEngine;
-      if (p.copasTarget) state.copasTarget = normalizeCopasTarget(p.copasTarget);
       if (p.tavilyApiKey !== undefined) state.tavilyApiKey = p.tavilyApiKey;
       if (p.autoRepeatOnFailure !== undefined) state.autoRepeatOnFailure = !!p.autoRepeatOnFailure;
     }
@@ -74,17 +69,6 @@ export function loadApiSettings(): void {
   }
   const modeSelect = document.getElementById('aiTranslateModeSelect') as HTMLSelectElement;
   if (modeSelect) modeSelect.value = state.aiTranslateMode || 'auto';
-  const glossaryEngineSelect = document.getElementById('glossaryEngineSelect') as HTMLSelectElement | null;
-  if (glossaryEngineSelect) glossaryEngineSelect.value = state.glossaryEngine || 'api';
-  const aiCheckEngineSelect = document.getElementById('aiCheckEngineSelect') as HTMLSelectElement | null;
-  if (aiCheckEngineSelect) aiCheckEngineSelect.value = state.aiCheckEngine || 'api';
-  for (const id of ['copasTargetSelectTranslate', 'copasTargetSelectGlossary', 'copasTargetSelectAiCheck']) {
-    const el = document.getElementById(id) as HTMLSelectElement | null;
-    if (el) el.value = state.copasTarget || 'gemini';
-  }
-  // Re-run after saved settings are restored so the Copas rows match the
-  // restored engine selection (a reload otherwise leaves the rows hidden).
-  Promise.resolve(CopasUiModule).then((m) => m.syncCopasUi());
   const repeatCheck = document.getElementById('checkAutoRepeatOnFailure') as HTMLInputElement | null;
   if (repeatCheck) repeatCheck.checked = !!state.autoRepeatOnFailure;
   const repeatCached = ui.checkAutoRepeatOnFailure as HTMLInputElement | undefined;
@@ -112,10 +96,8 @@ export function saveApiSettings(): void {
     aiMergeSystemPrompt: state.aiMergeSystemPrompt,
     aiStreaming: state.aiStreaming,
     aiBackupKeys: state.aiBackupKeys,
-    aiKeyStrategy: state.aiKeyStrategy, aiTranslateMode: state.aiTranslateMode,
-    glossaryEngine: state.glossaryEngine,
-    aiCheckEngine: state.aiCheckEngine,
-    copasTarget: state.copasTarget,
+    aiKeyStrategy: state.aiKeyStrategy,
+    aiTranslateMode: state.aiTranslateMode,
     tavilyApiKey: state.tavilyApiKey,
     autoRepeatOnFailure: state.autoRepeatOnFailure,
   };
@@ -522,10 +504,6 @@ export async function onAutoTranslate(): Promise<void> {
     const { onAgentTranslate } = await import('./agent-translate');
     return onAgentTranslate();
   }
-  if (state.aiTranslateMode === 'copas') {
-    const { toggleCopasTranslate } = await import('./auto-copas/bridge');
-    return toggleCopasTranslate();
-  }
   const btn = ui.btnAutoTranslate as HTMLButtonElement;
 
   if (isAutoTranslating) {
@@ -793,10 +771,6 @@ export async function fetchApiResult(prompt: string, opts: { rateLimited?: boole
 
 let isAutoGlossary = false;
 export async function onAutoGlossary(): Promise<void> {
-  if (state.glossaryEngine === 'copas') {
-    const { toggleCopasGlossary } = await import('./auto-copas/bridge');
-    return toggleCopasGlossary();
-  }
   const btn = ui.btnAutoGlossaryAi as HTMLButtonElement;
   if (isAutoGlossary) {
     isAutoGlossary = false;
@@ -878,10 +852,6 @@ export async function onAutoGlossary(): Promise<void> {
 let isAutoAiCheck = false;
 let autoAiCheckStats = { totalChecked: 0, totalCorrections: 0, totalApplied: 0, byCategory: new Map<string, number>() };
 export async function onAutoAiCheck(): Promise<void> {
-  if (state.aiCheckEngine === 'copas') {
-    const { toggleCopasAiCheck } = await import('./auto-copas/bridge');
-    return toggleCopasAiCheck();
-  }
   const btn = ui.btnAutoAiCheck as HTMLButtonElement;
   if (isAutoAiCheck) {
     isAutoAiCheck = false;
@@ -1137,10 +1107,6 @@ function waitForReviewAction(): Promise<string> {
     }, 300000);
   });
 }
-// Shared with the Auto Copas AI-check loop (auto-copas/bridge.ts), which pauses
-// on the same Apply/Skip buttons.
-export { waitForReviewAction };
-
 export function resolveReviewAction(action: 'apply' | 'skip' | 'stop'): void {
   if (reviewResolve) {
     const r = reviewResolve;

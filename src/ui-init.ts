@@ -39,8 +39,6 @@ import {
 import { getLang, setLang, onLangChange, type UiLang } from './i18n';
 import { handleTranslatedImport, onImportTranslatedFileChange, onImportTranslatedFolderChange } from './import-translated';
 import { isAndroidNativeApp, pickAndroidFolderFiles } from './android-files';
-import { normalizeCopasTarget } from './auto-copas/targets';
-import { populateCopasTargetSelects, syncCopasUi } from './auto-copas/ui';
 import {
   createNewProject, closeProject, onRestoreProject, renderDashboardProjects,
   openDashboardSettings, saveDashboardSettings, resetDashboardSettings,
@@ -78,7 +76,7 @@ export function cacheElements(): void {
     'dashboardView', 'workspaceView', 'projectList', 'projectFilterInput', 'projectSortSelect', 'projectCountBadge', 'btnNewProject', 'btnRestoreProject', 'btnBackupAllProjects', 'btnFolderBackup', 'btnFolderRestore',
     'btnBackToDashboard', 'btnBackupProject', 'btnBatchPrev', 'btnBatchNext', 'projectNameDisplay', 'restoreProjectInput', 'btnDropdownImport', 'dropdownImportMenu', 'btnDropdownImportOther', 'dropdownImportOtherMenu', 'btnImportFile', 'btnDropdownTools', 'dropdownToolsMenu',
     'btnDropdownDashboardSettings', 'dropdownDashboardSettingsMenu', 'btnDashboardSettings', 'dashboardSettingsModal', 'btnDashboardSettingsSave', 'btnDashboardSettingsReset', 'paletteSelect', 'btnDashboardSettingsCancel', 'btnDashboardPrompts', 'dashboardPromptsModal', 'dpPromptInput', 'dpPromptTemplateSelect', 'dpGlossaryPromptInput', 'dpAiCheckPromptInput', 'dpAgentPromptInput', 'dpSummaryPromptInput', 'btnDashboardPromptsSave', 'btnDashboardPromptsReset', 'btnDashboardPromptsCancel',
-    'dsSourceLang', 'dsTargetLang', 'dsTranslationMode', 'dsAiFormat', 'dsContextLines', 'dsContextLinesAfter', 'dsContextType', 'dsSelectionBatch', 'dsGlossaryBatch', 'dsAiCheckBatch', 'dsParallelBatch', 'dsSubagentWorkers', 'dsShowFurigana', 'dsFuriganaType', 'dsFontSize',  'dsRegexFilter', 'dsRegexFilterCase', 'dsDisableEmptyLineValidation', 'dsCheckKanaResidue', 'dsCheckSimilarity', 'dsSimilarityThreshold', 'dsSimilarityThresholdWrap', 'dsCheckLengthRatio', 'dsLengthRatioThreshold', 'dsLengthRatioWrap', 'dsCheckLinebreak', 'dsCheckLanguage', 'dsCheckPunctuation', 'dsCheckUntransName', 'dsIgnorePasteNames', 'dsEnableBackgroundChaining', 'dsEnableUncertainMarking', 'dsSafeTagsForChatgpt', 'dsAgentMaxTurns', 'dsEpubTags', 'dsShowEpubImages', 'dsEnableLogging',
+    'dsSourceLang', 'dsTargetLang', 'dsAiFormat', 'dsContextLines', 'dsContextLinesAfter', 'dsContextType', 'dsSelectionBatch', 'dsGlossaryBatch', 'dsAiCheckBatch', 'dsParallelBatch', 'dsSubagentWorkers', 'dsShowFurigana', 'dsFuriganaType', 'dsFontSize',  'dsRegexFilter', 'dsRegexFilterCase', 'dsDisableEmptyLineValidation', 'dsCheckKanaResidue', 'dsCheckSimilarity', 'dsSimilarityThreshold', 'dsSimilarityThresholdWrap', 'dsCheckLengthRatio', 'dsLengthRatioThreshold', 'dsLengthRatioWrap', 'dsCheckLinebreak', 'dsCheckLanguage', 'dsCheckPunctuation', 'dsCheckUntransName', 'dsIgnorePasteNames', 'dsEnableBackgroundChaining', 'dsEnableUncertainMarking', 'dsSafeTagsForChatgpt', 'dsAgentMaxTurns', 'dsEpubTags', 'dsShowEpubImages', 'dsEnableLogging',
     'btnImportFolder', 'btnImportZip', 'btnImportTranslatedFile', 'btnImportTranslatedFolder', 'btnExport', 'btnProofread',
     'previewViewport', 'previewContainer', 'currentFileBar', 'progressFill', 'progressText', 'btnSelectAll',
     'btnClearSelection', 'copyCount', 'btnCopyForAi', 'copyStatus', 'pasteArea', 'btnApply',
@@ -108,7 +106,7 @@ export function cacheElements(): void {
     'settingsCheckKanaResidue', 'settingsCheckSimilarity', 'settingsSimilarityThreshold', 'settingsSimilarityThresholdWrap',
     'settingsContextTypeSelect',
     'btnQaCheck', 'qaModal', 'qaCheckGlossary', 'qaCheckKana', 'qaCheckSimilarity', 'qaCheckLinebreak', 'qaCheckLength', 'qaCheckLanguage', 'qaCheckPunctuation', 'btnRunQa', 'btnQaReset', 'qaStats', 'qaResults', 'btnQaClose', 'btnRetranslateFlagged', 'settingsCheckLengthRatio', 'settingsLengthRatioThreshold', 'settingsLengthRatioWrap', 'settingsCheckLinebreak', 'settingsCheckLanguage', 'settingsCheckPunctuation', 'settingsCheckUntransName', 'settingsIgnorePasteNames', 'settingsEnableUncertainMarking', 'settingsSafeTagsForChatgpt', 'qaCheckUncertain', 'qaCheckUntransName', 'aiTranslateModeSelect', 'settingsAgentMaxTurns',
-    'btnAutoTranslate', 'btnSemiAutoCopas', 'btnToggleFloatingBubble', 'semiAutoCopasStatus', 'btnAutoGlossaryAi', 'btnAutoAiCheck', 'btnFloatingApiSettings', 'apiSettingsModal', 'apiTypeSelect', 'apiUrlInput', 'apiKeyInput', 'apiModelInput', 'apiModelSelect', 'apiContextWindowInput', 'btnFetchModels', 'apiModelFetchStatus', 'apiTemperatureInput', 'apiTopPInput', 'apiMaxTokensInput', 'apiFrequencyPenaltyInput', 'apiPresencePenaltyInput', 'apiSeedInput', 'apiTimeoutInput', 'apiReasoningEffortSelect', 'apiRpmInput', 'apiDelayPreview', 'apiThinkingSelect', 'apiFilterThinkingCheck', 'apiMergeSystemCheck', 'apiStreamingCheck', 'apiBackupKeysInput', 'apiKeyStrategySelect', 'btnApiSettingsCancel', 'btnApiSettingsSave', 'tavilyKeyInput', 'apiProfileSelect', 'btnLoadProfile', 'btnDeleteProfile', 'apiProfileNameInput', 'btnSaveProfile',
+    'btnAutoTranslate', 'btnAutoGlossaryAi', 'btnAutoAiCheck', 'btnFloatingApiSettings', 'apiSettingsModal', 'apiTypeSelect', 'apiUrlInput', 'apiKeyInput', 'apiModelInput', 'apiModelSelect', 'apiContextWindowInput', 'btnFetchModels', 'apiModelFetchStatus', 'apiTemperatureInput', 'apiTopPInput', 'apiMaxTokensInput', 'apiFrequencyPenaltyInput', 'apiPresencePenaltyInput', 'apiSeedInput', 'apiTimeoutInput', 'apiReasoningEffortSelect', 'apiRpmInput', 'apiDelayPreview', 'apiThinkingSelect', 'apiFilterThinkingCheck', 'apiMergeSystemCheck', 'apiStreamingCheck', 'apiBackupKeysInput', 'apiKeyStrategySelect', 'btnApiSettingsCancel', 'btnApiSettingsSave', 'tavilyKeyInput', 'apiProfileSelect', 'btnLoadProfile', 'btnDeleteProfile', 'apiProfileNameInput', 'btnSaveProfile',
  'aiCheckReviewActions', 'btnReviewApply', 'btnReviewSkip',
     'btnFloatingAiAgent', 'btnFloatingLogging', 'loggingPanel', 'loggingHistory', 'btnLoggingClear', 'btnLoggingClose', 'aiAgentChatPanel', 'btnAgentClose', 'btnAgentClear', 'btnAgentMemory', 'btnAgentStop', 'agentChatHistory', 'agentInput', 'btnAgentSend', 'agentTokenMeter', 'btnAgentSessions', 'agentSessionsPanel', 'agentSessionsList', 'btnAgentNewSession',
     'agentMemoryModal', 'agentMemoryList', 'agentMemoryKey', 'agentMemoryCategory', 'agentMemoryScope', 'agentMemoryValue', 'btnAgentMemoryCancel', 'btnAgentMemorySave',
@@ -419,7 +417,7 @@ export function bindEvents(): void {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
     try {
-      ((window as any).AndroidBridge || (window as any).AndroidAiOverlay)?.resumeMainWebView?.();
+      (window as any).AndroidBridge?.resumeMainWebView?.();
     } catch (_) {}
   });
 
@@ -909,62 +907,13 @@ if (ui.settingsCheckSimilarity) {
 
 
   ui.btnAutoTranslate?.addEventListener('click', onAutoTranslate);
-  ui.btnSemiAutoCopas?.addEventListener('click', () => {
-    void import('./semi-auto-copas').then(m => m.toggleSemiAutoCopas());
-  });
-  ui.btnToggleFloatingBubble?.addEventListener('click', () => {
-    void import('./semi-auto-copas').then(m => m.toggleFloatingBubble());
-  });
-  if ((window as any).AndroidBridge || (window as any).AndroidAiOverlay) {
-    if (ui.btnToggleFloatingBubble) {
-      ui.btnToggleFloatingBubble.style.display = 'inline-flex';
-    }
-  }
   const modeSelect = document.getElementById('aiTranslateModeSelect') as HTMLSelectElement;
   if (modeSelect) {
     modeSelect.addEventListener('change', () => {
-      state.aiTranslateMode = (modeSelect.value as 'auto' | 'agent' | 'copas');
+      state.aiTranslateMode = modeSelect.value === 'agent' ? 'agent' : 'auto';
       import('./auto-translate').then(m => m.saveApiSettings());
-      syncCopasUi();
     });
   }
-
-  // Auto Copas (browser otomatis): engine selects, target picker, login.
-  // Row visibility and select values live in auto-copas/ui.ts (syncCopasUi) so
-  // loadApiSettings can re-run them after restoring saved settings on reload.
-  const copasTargetSelectIds = ['copasTargetSelectTranslate', 'copasTargetSelectGlossary', 'copasTargetSelectAiCheck'];
-  populateCopasTargetSelects();
-  for (const id of copasTargetSelectIds) {
-    const sel = document.getElementById(id) as HTMLSelectElement | null;
-    sel?.addEventListener('change', () => {
-      state.copasTarget = normalizeCopasTarget(sel.value);
-      import('./auto-translate').then(m => m.saveApiSettings());
-      syncCopasUi();
-      // Keep every target picker on the same site: one shared browser tab.
-      for (const otherId of copasTargetSelectIds) {
-        const other = document.getElementById(otherId) as HTMLSelectElement | null;
-        if (other && other !== sel) other.value = state.copasTarget;
-      }
-    });
-  }
-  for (const btnId of ['btnCopasOpenBrowserTranslate', 'btnCopasOpenBrowserGlossary', 'btnCopasOpenBrowserAiCheck']) {
-    document.getElementById(btnId)?.addEventListener('click', () => {
-      void import('./auto-copas/bridge').then(m => m.openCopasBrowser());
-    });
-  }
-  const glossaryEngineSelect = document.getElementById('glossaryEngineSelect') as HTMLSelectElement | null;
-  glossaryEngineSelect?.addEventListener('change', () => {
-    state.glossaryEngine = glossaryEngineSelect.value === 'copas' ? 'copas' : 'api';
-    import('./auto-translate').then(m => m.saveApiSettings());
-    syncCopasUi();
-  });
-  const aiCheckEngineSelect = document.getElementById('aiCheckEngineSelect') as HTMLSelectElement | null;
-  aiCheckEngineSelect?.addEventListener('change', () => {
-    state.aiCheckEngine = aiCheckEngineSelect.value === 'copas' ? 'copas' : 'api';
-    import('./auto-translate').then(m => m.saveApiSettings());
-    syncCopasUi();
-  });
-  syncCopasUi();
   const repeatCheck = (ui.checkAutoRepeatOnFailure || document.getElementById('checkAutoRepeatOnFailure')) as HTMLInputElement | null;
   if (repeatCheck) {
     repeatCheck.checked = !!state.autoRepeatOnFailure;

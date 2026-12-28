@@ -242,12 +242,6 @@ export function openDashboardSettings(): void {
   const dsSaveAsk = document.getElementById('dsSaveAskEveryTime') as HTMLInputElement | null;
   if (dsSaveAsk) dsSaveAsk.checked = isSaveAskEveryTime();
 
-  const dsNewChat = document.getElementById('dsCopasNewChatEvery') as HTMLInputElement | null;
-  if (dsNewChat) dsNewChat.value = String(Math.max(0, parseInt(String(d.copasNewChatEvery ?? 0), 10) || 0));
-
-  const dsThinking = document.getElementById('dsCopasThinking') as HTMLSelectElement | null;
-  if (dsThinking) dsThinking.value = d.copasThinking === 'on' || d.copasThinking === 'off' ? d.copasThinking : 'default';
-
   if (ui.dsSimilarityThresholdWrap) {
     (ui.dsSimilarityThresholdWrap as HTMLElement).style.display = (ui.dsCheckSimilarity as HTMLInputElement)?.checked ? 'flex' : 'none';
   }
@@ -307,17 +301,6 @@ export function saveDashboardSettings(): void {
 
   const dsSaveAsk = document.getElementById('dsSaveAskEveryTime') as HTMLInputElement | null;
   if (dsSaveAsk) setSaveAskEveryTime(dsSaveAsk.checked);
-
-  const dsNewChat = document.getElementById('dsCopasNewChatEvery') as HTMLInputElement | null;
-  if (dsNewChat) {
-    const n = parseInt(dsNewChat.value, 10);
-    d.copasNewChatEvery = Number.isFinite(n) ? Math.min(999, Math.max(0, n)) : 0;
-  }
-
-  const dsThinking = document.getElementById('dsCopasThinking') as HTMLSelectElement | null;
-  if (dsThinking) {
-    d.copasThinking = dsThinking.value === 'on' || dsThinking.value === 'off' ? dsThinking.value : 'default';
-  }
 
   localStorage.setItem(DS_STORAGE_KEY, JSON.stringify(d));
   applyPalette(d.palette);

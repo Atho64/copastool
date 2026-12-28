@@ -1235,21 +1235,6 @@ input.dashboard-search-input,
   margin-bottom: 10px;
 }
 
-/* Beta feature tag (e.g. Auto Copas settings section). */
-.beta-badge {
-  display: inline-block;
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 1.5;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--warning, #f59e0b);
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  flex-shrink: 0;
-}
 .checkbox-grid {
   display: grid;
   grid-template-columns: 1fr;

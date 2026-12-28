@@ -9,7 +9,7 @@ import { isDesktopTauriApp, isSaveAskEveryTime, saveBase64ToNativeFolder, saveBa
  * Sheet), then anchor download.
  */
 export async function saveOrDownloadBlob(blob: Blob, filename: string): Promise<boolean> {
-  const androidBridge = (window as any).AndroidBridge || (window as any).AndroidAiOverlay;
+  const androidBridge = (window as any).AndroidBridge;
   const onAndroid = isAndroidNativeApp();
   const onDesktopTauri = isDesktopTauriApp();
 

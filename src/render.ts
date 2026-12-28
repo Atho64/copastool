@@ -791,8 +791,6 @@ function _runUpdateButtonStates(): void {
   setDisabled('btnClearSelection', !hasSelection);
   setDisabled('btnCopyForAi', untranslatedSelectionCount === 0);
   setDisabled('btnAutoTranslate', untranslatedCount === 0);
-  setDisabled('btnSemiAutoCopas', untranslatedCount === 0);
-  setDisabled('btnToggleFloatingBubble', untranslatedCount === 0);
   setDisabled('btnCopyNamesForAi', !hasCharacterNames);
   setDisabled('btnResetNameTranslations', translatedNameCount === 0);
   setDisabled('btnCopyForGlossaryAi', glossarySelectionCount === 0);
