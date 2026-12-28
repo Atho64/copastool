@@ -69,3 +69,24 @@ All commands executed from repo root with Node v26.13.1:
 - **No cargo lock regeneration.** Direct dependency entries are pruned manually; stale transitive entries may remain in `Cargo.lock` until the next online Cargo operation. Rust compiler/feature validation for narrowed `tokio = ["rt"]` is unverified (code usage is `tokio::task::spawn_blocking` only).
 - **Pre-existing user WIP preserved uncommitted** in worktree, including `src-tauri/Cargo.lock`, parts of `src-tauri/src/lib.rs` (worktree contains full trim; selective commits left user-WIP-attributed lines out), `src/native-backend.ts`, untracked `src-tauri/src/project_store.rs`/`proofread.rs`/`qa.rs`, `src/export.ts`, `src/import-source.ts`, `src/proofread.ts`, `src/qa.ts`, `src/project.ts`, `src/render.ts`, and remaining diff on `src/overlay-controller.ts`. Branch HEAD alone does not include those user lines; the worktree is the intended final trimmed state.
 - No runtime browser end-to-end smoke of old `.copas`/`.cstl` files was run; compatibility was checked statically (explicit field mapping ignores unknown saved keys) plus the `normalizeLineDict` smoke above.
+
+## Final verification update (2026-12-28)
+
+- Remaining trim leftovers committed in `a07d13b`: overlay-controller
+  remnant, Luca txt import block, stale camoufox/engine lines in
+  `src-tauri/src/lib.rs` (plus a stray WIP proofread handler line that
+  had slipped into trim commits without its module).
+- `node_modules/deepmerge` junction was an untrusted mount point;
+  recreated via rmdir + `npm install`. `package-lock.json` gained
+  safe-deepmerge name/dev metadata only (`1e3543a`).
+- Verified on this PC: `npm run build` exit 0 (PWA precache 40 entries),
+  `test:merge`, `typecheck`, `test:text` (97 checks),
+  `test:furigana` all exit 0.
+- Still uncommitted, deliberately: user native-backend WIP
+  (`src/native-backend.ts`, `src/export.ts`, `src/project.ts`,
+  `src/proofread.ts`, `src/qa.ts`, `src/render.ts`, parts of
+  `src-tauri/src/lib.rs`, untracked `project_store.rs` /
+  `proofread.rs` / `qa.rs`) and the manually pruned
+  `src-tauri/Cargo.lock` (regenerating it bumps many versions beyond
+  trim scope, so it was left as-is).
+- Rust/Tauri and Android builds remain unverified.
