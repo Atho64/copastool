@@ -178,6 +178,15 @@ export function onOpenSettings(tabName: SettingsTabName = 'general'): void {
       hideEditorTools.checked = false;
     }
   }
+  const mobileEditorView = document.getElementById('settingsMobileEditorView') as HTMLSelectElement | null;
+  if (mobileEditorView) {
+    try {
+      const savedView = localStorage.getItem('cstl_mobile_view_mode');
+      mobileEditorView.value = savedView === 'text' || savedView === 'tools' ? savedView : 'split';
+    } catch {
+      mobileEditorView.value = 'split';
+    }
+  }
   if (ui.settingsFontSize) (ui.settingsFontSize as HTMLInputElement).value = String(state.fontSize || 14);
   if (ui.settingsCheckKanaResidue) (ui.settingsCheckKanaResidue as HTMLInputElement).checked = !!state.checkKanaResidue;
   if (ui.settingsCheckSimilarity) {
@@ -375,6 +384,16 @@ export function onSavePromptSettings(): void {
       // The event still applies the choice for this session.
     }
     document.dispatchEvent(new CustomEvent('cstl:editor-tools-preference', { detail: hideEditorTools.checked }));
+  }
+  const mobileEditorView = document.getElementById('settingsMobileEditorView') as HTMLSelectElement | null;
+  if (mobileEditorView) {
+    const mode = mobileEditorView.value === 'text' || mobileEditorView.value === 'tools' ? mobileEditorView.value : 'split';
+    try {
+      localStorage.setItem('cstl_mobile_view_mode', mode);
+    } catch {
+      // The event still applies the choice for this session.
+    }
+    document.dispatchEvent(new CustomEvent('cstl:mobile-view-preference', { detail: mode }));
   }
 
   import('./ai-check').then(m => m.renderAiCheckSettingsUI()).catch(() => {});

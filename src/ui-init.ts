@@ -1751,18 +1751,16 @@ export async function init(): Promise<void> {
 
   Shortcuts.init();
 
-  initMobileViewSwitcher();
+  initMobileEditorView();
 }
 
-export function initMobileViewSwitcher(): void {
-  const switcher = document.getElementById('mobileViewSwitcher');
+export function initMobileEditorView(): void {
   const splitLayout = document.querySelector('.split-layout');
   const editorPage = document.getElementById('editorPage');
-  if (!switcher || !splitLayout || !editorPage) return;
+  if (!splitLayout || !editorPage) return;
 
   const toolsKey = 'cstl_editor_tools_hidden';
   const viewKey = 'cstl_mobile_view_mode';
-  const buttons = switcher.querySelectorAll<HTMLButtonElement>('.mobile-view-btn');
   let currentMode: 'split' | 'text' | 'tools' = 'split';
   let lastVisibleMode: 'split' | 'tools' = 'split';
   let toolsHidden = false;
@@ -1784,11 +1782,6 @@ export function initMobileViewSwitcher(): void {
     if (mode !== 'text') lastVisibleMode = mode;
     splitLayout.classList.remove('mobile-view-split', 'mobile-view-text', 'mobile-view-tools');
     splitLayout.classList.add(`mobile-view-${mode}`);
-    buttons.forEach(btn => {
-      const isMatch = btn.dataset.view === mode;
-      btn.classList.toggle('active', isMatch);
-      btn.setAttribute('aria-selected', isMatch ? 'true' : 'false');
-    });
     if (persist) {
       try {
         localStorage.setItem(viewKey, mode);
@@ -1804,19 +1797,12 @@ export function initMobileViewSwitcher(): void {
     else if (currentMode === 'text') setViewMode(lastVisibleMode, false);
   };
 
-  buttons.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const mode = (btn.dataset.view as 'split' | 'text' | 'tools') || 'split';
-      if (mode !== 'text' && toolsHidden) {
-        toolsHidden = false;
-        editorPage.classList.remove('is-tools-hidden');
-        persistTools();
-      }
-      setViewMode(mode);
-    });
-  });
   document.addEventListener('cstl:editor-tools-preference', (event) => {
     applyToolsHidden(Boolean((event as CustomEvent<boolean>).detail));
+  });
+  document.addEventListener('cstl:mobile-view-preference', (event) => {
+    const requested = (event as CustomEvent<string>).detail;
+    setViewMode(requested === 'text' || requested === 'tools' ? requested : 'split');
   });
 
   let initialMode: 'split' | 'text' | 'tools' = 'split';

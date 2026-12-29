@@ -541,4 +541,10 @@ export const UI_EN: Record<string, string> = {
   'Sembunyikan panel alat di Editor': 'Hide the tool panel in Editor',
   'Daftar teks memakai lebar penuh. Panel alat dapat ditampilkan lagi dari Pengaturan ini.':
     'The text list uses the full width. Show the tool panel again from this Settings page.',
+  'Tampilan Editor di Ponsel': 'Mobile Editor View',
+  'Split: daftar teks dan area kerja': 'Split: text list and work area',
+  'Daftar Teks saja': 'Text List only',
+  'Area Kerja saja': 'Work Area only',
+  'Berlaku pada layar sempit. Pilihan ini tidak menambah bar kontrol di editor.':
+    'Applies to narrow screens. This choice adds no control bar in the editor.',
 };
