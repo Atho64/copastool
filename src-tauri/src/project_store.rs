@@ -679,6 +679,7 @@ pub fn build_zip_bytes(entries: &[ZipEntryInput], compression_level: Option<i64>
     let mut cursor = Cursor::new(Vec::with_capacity(64 * 1024));
     {
         let mut writer = ZipWriter::new(&mut cursor);
+        let mut added_dirs: HashSet<String> = HashSet::new();
         for entry in entries {
             let mut opts = SimpleFileOptions::default().compression_method(if entry.store {
                 CompressionMethod::Stored
@@ -688,6 +689,19 @@ pub fn build_zip_bytes(entries: &[ZipEntryInput], compression_level: Option<i64>
             if !entry.store {
                 if let Some(level) = compression_level {
                     opts = opts.compression_level(Some(level.clamp(0, 9)));
+                }
+            }
+            // JSZip materializes folder entries for nested paths; mirror them.
+            let normalized = entry.path.replace('\\', "/");
+            let parts: Vec<&str> = normalized.split('/').collect();
+            for end in 1..parts.len() {
+                let dir = format!("{}/", parts[..end].join("/"));
+                if added_dirs.insert(dir.clone()) {
+                    let dir_opts = SimpleFileOptions::default()
+                        .compression_method(CompressionMethod::Stored);
+                    writer
+                        .start_file(&dir, dir_opts)
+                        .map_err(|e| format!("Gagal memulai folder ZIP {}: {}", dir, e))?;
                 }
             }
             writer
@@ -767,8 +781,105 @@ fn resolve_child_in_dir(storage_dir: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// Reads all requested projects + their sidecars directly from `storage/` on disk,
-/// merges them identically to `prepareProjectBackupData`, and streams them into a
-/// single ZIP archive using native Rust DEFLATE.
+/// merges epub/custom sidecars, and streams them into one DEFLATE archive.
+pub fn build_backup_all_projects_zip(
+    storage_dir: &Path,
+    projects: &[BackupAllProjectSpec],
+) -> Result<Vec<u8>, String> {
+    let mut cursor = Cursor::new(Vec::with_capacity(256 * 1024));
+    {
+        let mut writer = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .compression_level(Some(6));
+        let mut used_names: HashSet<String> = HashSet::new();
+
+        for spec in projects {
+            let Some(proj_path) = resolve_child_in_dir(storage_dir, &spec.id) else {
+                continue;
+            };
+            let raw = fs::read(&proj_path)
+                .map_err(|e| format!("Gagal membaca proyek \"{}\": {}", spec.name, e))?;
+            let mut obj: Map<String, Value> = serde_json::from_slice(&raw)
+                .map_err(|e| format!("Proyek \"{}\" korup: {}", spec.name, e))?;
+
+            let proj_type = obj
+                .get("projectType")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+
+            if proj_type == "epub" {
+                if let Some(epub_id) = obj.get("epubSourceId").and_then(|v| v.as_str()) {
+                    if !epub_id.is_empty() {
+                        if let Some(epub_path) = resolve_child_in_dir(storage_dir, epub_id) {
+                            if let Ok(epub_bytes) = fs::read(&epub_path) {
+                                obj.insert(
+                                    "epub_source".to_string(),
+                                    serde_json::json!({
+                                        "name": epub_id,
+                                        "type": "application/epub+zip",
+                                        "data": BASE64.encode(&epub_bytes),
+                                    }),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            if proj_type == "custom" {
+                let custom_id = get_project_sidecar_id(&spec.id, "_custom_src.json");
+                if let Some(custom_path) = resolve_child_in_dir(storage_dir, &custom_id) {
+                    if let Ok(custom_raw) = fs::read(&custom_path) {
+                        if let Ok(custom_val) =
+                            serde_json::from_slice::<Map<String, Value>>(&custom_raw)
+                        {
+                            obj.insert(
+                                "customRawFiles".to_string(),
+                                custom_val
+                                    .get("customRawFiles")
+                                    .cloned()
+                                    .unwrap_or_else(|| Value::Object(Map::new())),
+                            );
+                            obj.insert(
+                                "customRawBuffers".to_string(),
+                                custom_val
+                                    .get("customRawBuffers")
+                                    .cloned()
+                                    .unwrap_or_else(|| Value::Object(Map::new())),
+                            );
+                        }
+                    }
+                }
+            }
+
+            let safe_stem = sanitize_backup_stem(if spec.name.is_empty() {
+                &spec.id
+            } else {
+                &spec.name
+            });
+            let mut entry_name = format!("{}_backup{}", safe_stem, PROJECT_EXT);
+            let mut suffix = 2usize;
+            while used_names.contains(&entry_name) {
+                entry_name = format!("{}_{}_backup{}", safe_stem, suffix, PROJECT_EXT);
+                suffix += 1;
+            }
+            used_names.insert(entry_name.clone());
+
+            let serialized =
+                serde_json::to_vec(&Value::Object(obj)).map_err(|e| e.to_string())?;
+            writer
+                .start_file(&entry_name, opts)
+                .map_err(|e| e.to_string())?;
+            writer.write_all(&serialized).map_err(|e| e.to_string())?;
+        }
+
+        writer.finish().map_err(|e| e.to_string())?;
+    }
+    Ok(cursor.into_inner())
+}
+
 #[tauri::command]
 pub async fn native_backup_all_projects_zip(
     app: tauri::AppHandle,
@@ -778,99 +889,8 @@ pub async fn native_backup_all_projects_zip(
     ensure_main_window(&window)?;
     let storage_dir = get_storage_dir(&app)?;
 
-    let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
-        let mut cursor = Cursor::new(Vec::with_capacity(256 * 1024));
-        {
-            let mut writer = ZipWriter::new(&mut cursor);
-            let opts = SimpleFileOptions::default()
-                .compression_method(CompressionMethod::Deflated)
-                .compression_level(Some(6));
-            let mut used_names: HashSet<String> = HashSet::new();
-
-            for spec in &projects {
-                let Some(proj_path) = resolve_child_in_dir(&storage_dir, &spec.id) else {
-                    continue;
-                };
-                let raw = fs::read(&proj_path)
-                    .map_err(|e| format!("Gagal membaca proyek \"{}\": {}", spec.name, e))?;
-                let mut obj: Map<String, Value> = serde_json::from_slice(&raw)
-                    .map_err(|e| format!("Proyek \"{}\" korup: {}", spec.name, e))?;
-
-                let proj_type = obj
-                    .get("projectType")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-
-                if proj_type == "epub" {
-                    if let Some(epub_id) = obj.get("epubSourceId").and_then(|v| v.as_str()) {
-                        if !epub_id.is_empty() {
-                            if let Some(epub_path) = resolve_child_in_dir(&storage_dir, epub_id) {
-                                if let Ok(epub_bytes) = fs::read(&epub_path) {
-                                    obj.insert(
-                                        "epub_source".to_string(),
-                                        serde_json::json!({
-                                            "name": epub_id,
-                                            "type": "application/epub+zip",
-                                            "data": BASE64.encode(&epub_bytes),
-                                        }),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if proj_type == "custom" {
-                    let custom_id = get_project_sidecar_id(&spec.id, "_custom_src.json");
-                    if let Some(custom_path) = resolve_child_in_dir(&storage_dir, &custom_id) {
-                        if let Ok(custom_raw) = fs::read(&custom_path) {
-                            if let Ok(custom_val) =
-                                serde_json::from_slice::<Map<String, Value>>(&custom_raw)
-                            {
-                                obj.insert(
-                                    "customRawFiles".to_string(),
-                                    custom_val
-                                        .get("customRawFiles")
-                                        .cloned()
-                                        .unwrap_or_else(|| Value::Object(Map::new())),
-                                );
-                                obj.insert(
-                                    "customRawBuffers".to_string(),
-                                    custom_val
-                                        .get("customRawBuffers")
-                                        .cloned()
-                                        .unwrap_or_else(|| Value::Object(Map::new())),
-                                );
-                            }
-                        }
-                    }
-                }
-
-                let safe_stem = sanitize_backup_stem(if spec.name.is_empty() {
-                    &spec.id
-                } else {
-                    &spec.name
-                });
-                let mut entry_name = format!("{}_backup{}", safe_stem, PROJECT_EXT);
-                let mut suffix = 2usize;
-                while used_names.contains(&entry_name) {
-                    entry_name = format!("{}_{}_backup{}", safe_stem, suffix, PROJECT_EXT);
-                    suffix += 1;
-                }
-                used_names.insert(entry_name.clone());
-
-                let serialized =
-                    serde_json::to_vec(&Value::Object(obj)).map_err(|e| e.to_string())?;
-                writer
-                    .start_file(&entry_name, opts)
-                    .map_err(|e| e.to_string())?;
-                writer.write_all(&serialized).map_err(|e| e.to_string())?;
-            }
-
-            writer.finish().map_err(|e| e.to_string())?;
-        }
-        Ok(cursor.into_inner())
+    let bytes = tokio::task::spawn_blocking(move || {
+        build_backup_all_projects_zip(&storage_dir, &projects)
     })
     .await
     .map_err(|e| format!("Task backup semua proyek gagal: {}", e))??;

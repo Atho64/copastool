@@ -7,6 +7,7 @@
 
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
 use crate::ensure_main_window;
 
@@ -214,9 +215,9 @@ const EN_MARKERS: &[&str] = &[
     "known", "let", "look", "looked", "made", "make", "making", "me", "more", "most", "my", "need",
     "needed", "not", "now", "of", "on", "only", "or", "our", "really", "said", "same", "saw",
     "say", "saying", "see", "seen", "she", "should", "so", "some", "take", "taken", "than", "that",
-    "the", "their", "them", "then", "they", "think", "this", "thought", "to", "too", "us", "very",
-    "want", "wanted", "was", "we", "went", "were", "what", "when", "where", "who", "why", "will",
-    "with", "would", "you", "your",
+    "the", "their", "them", "then", "they", "think", "this", "thought", "to", "too", "took", "us",
+    "very", "want", "wanted", "was", "we", "went", "were", "what", "when", "where", "who", "why",
+    "will", "with", "would", "you", "your",
 ];
 
 const EN_CONTRACTIONS: &[&str] = &[
@@ -235,32 +236,9 @@ const EN_SUFFIXES: &[&str] = &[
     "ing", "ed", "tion", "ment", "ness", "ful", "less", "able", "ible",
 ];
 
-/// Approximates JS `[\s\p{P}]+` splitting (preserving ASCII apostrophe inside
-/// contractions is NOT done by JS `\p{P}` either, wait: in JS `\p{P}` DOES split
-/// `'`, so `don't` splits into `don` and `t` — we match JS `[\s\p{P}]+` exactly).
-#[inline]
-fn is_split_char(c: char) -> bool {
-    c.is_whitespace() || c.is_ascii_punctuation() || is_unicode_punctuation(c)
-}
-
-#[inline]
-fn is_unicode_punctuation(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00A1}'..='\u{00BF}'
-            | '\u{2010}'..='\u{2027}'
-            | '\u{2030}'..='\u{205E}'
-            | '\u{3001}'..='\u{3003}'
-            | '\u{3008}'..='\u{3011}'
-            | '\u{3014}'..='\u{301F}'
-            | '\u{3030}'
-            | '\u{30FB}'
-            | '\u{FF01}'..='\u{FF0F}'
-            | '\u{FF1A}'..='\u{FF20}'
-            | '\u{FF3B}'..='\u{FF40}'
-            | '\u{FF5B}'..='\u{FF65}'
-    )
-}
+static WORD_SPLIT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\s\p{P}\u{FEFF}]+").expect("valid word split regex")
+});
 
 pub fn detect_english_fallback(text: &str) -> bool {
     let lower = text.to_lowercase();
@@ -268,7 +246,7 @@ pub fn detect_english_fallback(text: &str) -> bool {
     let mut id_score = 0usize;
     let mut en_score = 0usize;
 
-    for word in lower.split(is_split_char).filter(|w| !w.is_empty()) {
+    for word in WORD_SPLIT_RE.split(&lower).filter(|w| !w.is_empty()) {
         word_count += 1;
         if ID_MARKERS.binary_search(&word).is_ok() {
             id_score += 1;
@@ -276,7 +254,7 @@ pub fn detect_english_fallback(text: &str) -> bool {
         if EN_MARKERS.binary_search(&word).is_ok() {
             en_score += 1;
         }
-        let char_len = word.chars().count();
+        let char_len = word.encode_utf16().count();
         if char_len >= 4 {
             if ID_PREFIXES.iter().any(|p| word.starts_with(p)) {
                 id_score += 1;
@@ -328,7 +306,10 @@ pub fn run_qa_sync(
             .iter()
             .filter(|g| !g.source.is_empty() && !g.target.is_empty())
             .filter_map(|g| {
-                let pat = format!(r"\b{}\b", regex::escape(&g.target));
+                let pat = format!(
+                    r"(?-u:\b){}(?-u:\b)",
+                    regex::escape(&g.target)
+                );
                 RegexBuilder::new(&pat)
                     .case_insensitive(true)
                     .build()
