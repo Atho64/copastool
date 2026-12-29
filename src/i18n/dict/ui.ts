@@ -547,4 +547,6 @@ export const UI_EN: Record<string, string> = {
   'Area Kerja saja': 'Work Area only',
   'Berlaku pada layar sempit. Pilihan ini tidak menambah bar kontrol di editor.':
     'Applies to narrow screens. This choice adds no control bar in the editor.',
+  'Batch Paralel (Terjemahan Otomatis)': 'Parallel Batches (Auto Translate)',
+  'Tema Warna': 'Color Palette',
 };
