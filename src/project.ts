@@ -46,6 +46,7 @@ import { flushSubagentRunPersistence, releaseSubagentProject, reloadSubagentRuns
 import { deleteLegacySessions, legacyArchive } from './agent-sessions';
 import { activeArchive, archiveFields, archiveSaved, bindArchive, readArchive, releaseArchive, removeArchive } from './agent-history-store';
 import { isAgentRunning } from './agent-plan';
+import { normalizeAgentMaxTurns, resolveStoredAgentMaxTurns } from './agent-max-turns';
 
 export function isProjectFile(name: string): boolean {
   return name.endsWith(PROJECT_EXT) || name.endsWith(LEGACY_PROJECT_EXT);
@@ -164,6 +165,15 @@ export function getDefaultSettings(): Record<string, any> {
       if (parsed.agentPrompt) parsed.agentPrompt = migrateLegacyPrompt(parsed.agentPrompt, parsed.agentPrompt);
       if (parsed.summaryPrompt) parsed.summaryPrompt = migrateLegacyPrompt(parsed.summaryPrompt, parsed.summaryPrompt);
       if (parsed.aiCheckSummaryPrompt) parsed.aiCheckSummaryPrompt = migrateLegacyPrompt(parsed.aiCheckSummaryPrompt, parsed.aiCheckSummaryPrompt);
+      // One-time migration: a stored 10 from before the unlimited default
+      // must not keep defeating it. The marker preserves a later deliberate 10.
+      if (parsed.agentMaxTurnsDefaultMigrated !== true) {
+        parsed.agentMaxTurns = resolveStoredAgentMaxTurns(parsed.agentMaxTurns, parsed.agentMaxTurnsDefaultMigrated);
+        parsed.agentMaxTurnsDefaultMigrated = true;
+        try { localStorage.setItem(DS_STORAGE_KEY, JSON.stringify(parsed)); } catch (e) {}
+      } else {
+        parsed.agentMaxTurns = normalizeAgentMaxTurns(parsed.agentMaxTurns);
+      }
       return parsed;
     }
   } catch (e) {}
@@ -208,6 +218,7 @@ export function getDefaultSettings(): Record<string, any> {
     enableUncertainMarking: false,
     safeTagsForChatgpt: false,
     agentMaxTurns: 0,
+    agentMaxTurnsDefaultMigrated: true,
     enableBackgroundChaining: false,
     epubTags: 'p',
     showEpubImages: true,
@@ -247,7 +258,7 @@ export function openDashboardSettings(): void {
   if (ui.dsEnableBackgroundChaining) (ui.dsEnableBackgroundChaining as HTMLInputElement).checked = !!d.enableBackgroundChaining;
   if (ui.dsEnableUncertainMarking) (ui.dsEnableUncertainMarking as HTMLInputElement).checked = !!d.enableUncertainMarking;
   if (ui.dsSafeTagsForChatgpt) (ui.dsSafeTagsForChatgpt as HTMLInputElement).checked = !!d.safeTagsForChatgpt;
-  if (ui.dsAgentMaxTurns) (ui.dsAgentMaxTurns as HTMLInputElement).value = String(Number.isFinite(d.agentMaxTurns) ? d.agentMaxTurns : 0);
+  if (ui.dsAgentMaxTurns) (ui.dsAgentMaxTurns as HTMLInputElement).value = String(normalizeAgentMaxTurns(d.agentMaxTurns));
   if (ui.dsEpubTags) (ui.dsEpubTags as HTMLInputElement).value = d.epubTags || 'p';
   const dsShowEpub = (document.getElementById('dsShowEpubImages') || ui.dsShowEpubImages) as HTMLInputElement | null;
   if (dsShowEpub) dsShowEpub.checked = d.showEpubImages !== false;
@@ -306,7 +317,8 @@ export function saveDashboardSettings(): void {
   if (ui.dsAgentMaxTurns) {
     // 0 = unlimited; otherwise 3–999. `|| 10` would turn 0 back into 10.
     const dsAmt = parseInt((ui.dsAgentMaxTurns as HTMLInputElement).value);
-    d.agentMaxTurns = (!isNaN(dsAmt) && (dsAmt === 0 || (dsAmt >= 3 && dsAmt <= 999))) ? dsAmt : 0;
+    d.agentMaxTurns = normalizeAgentMaxTurns(dsAmt);
+    d.agentMaxTurnsDefaultMigrated = true;
   }
   if (ui.dsEpubTags) d.epubTags = (ui.dsEpubTags as HTMLInputElement).value || 'p';
   const dsShowEpub = (document.getElementById('dsShowEpubImages') || ui.dsShowEpubImages) as HTMLInputElement | null;
@@ -942,7 +954,8 @@ export function buildProjectScaffold(
     use_dialogue_tags: d.useDialogueTags !== false,
     enable_uncertain_marking: !!d.enableUncertainMarking,
     safe_tags_for_chatgpt: !!d.safeTagsForChatgpt,
-    agent_max_turns: Number.isFinite(d.agentMaxTurns) ? d.agentMaxTurns : 0,
+    agent_max_turns: normalizeAgentMaxTurns(d.agentMaxTurns),
+    agent_max_turns_default_migrated: true,
     enableBackgroundChaining: !!d.enableBackgroundChaining,
     summary_prompt: d.summaryPrompt !== undefined ? d.summaryPrompt : '',
     enable_ai_check_chaining: d.enableAiCheckChaining !== undefined ? !!d.enableAiCheckChaining : false,
@@ -1314,7 +1327,8 @@ function buildProjectPersistenceData(includeHistory = true): Record<string, any>
     ignore_paste_names: state.ignorePasteNames,
     use_dialogue_tags: state.useDialogueTags,
     enable_uncertain_marking: state.enableUncertainMarking,
-    safe_tags_for_chatgpt: state.safeTagsForChatgpt, agent_max_turns: state.agentMaxTurns,
+    safe_tags_for_chatgpt: state.safeTagsForChatgpt, agent_max_turns: normalizeAgentMaxTurns(state.agentMaxTurns),
+    agent_max_turns_default_migrated: true,
     show_furigana: state.showFurigana, furigana_type: state.furiganaType || 'hiragana',
     font_size: state.fontSize,
     similarity_threshold: state.similarityThreshold,
@@ -1873,7 +1887,7 @@ export async function openProject(id: string, data: any): Promise<void> {
   if (ui.settingsIgnorePasteNames) (ui.settingsIgnorePasteNames as HTMLInputElement).checked = state.ignorePasteNames;
   state.enableUncertainMarking = !!data.enable_uncertain_marking;
   state.safeTagsForChatgpt = data.safe_tags_for_chatgpt !== undefined ? !!data.safe_tags_for_chatgpt : false;
-  state.agentMaxTurns = (typeof data.agent_max_turns === 'number' && (data.agent_max_turns === 0 || data.agent_max_turns >= 3)) ? data.agent_max_turns : 0;
+  state.agentMaxTurns = resolveStoredAgentMaxTurns(data.agent_max_turns, data.agent_max_turns_default_migrated);
   state.showFurigana = !!data.show_furigana;
   state.furiganaType = data.furigana_type || 'hiragana';
   if (state.showFurigana) {
@@ -2166,7 +2180,8 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
       use_dialogue_tags: p.use_dialogue_tags !== false,
       enable_uncertain_marking: !!p.enable_uncertain_marking,
       safe_tags_for_chatgpt: p.safe_tags_for_chatgpt !== undefined ? !!p.safe_tags_for_chatgpt : false,
-      agent_max_turns: (typeof p.agent_max_turns === 'number' && (p.agent_max_turns === 0 || p.agent_max_turns >= 3)) ? p.agent_max_turns : 0,
+      agent_max_turns: resolveStoredAgentMaxTurns(p.agent_max_turns, p.agent_max_turns_default_migrated),
+      agent_max_turns_default_migrated: true,
       show_furigana: !!p.show_furigana,
       furigana_type: p.furigana_type || 'hiragana',
       font_size: typeof p.font_size === 'number' ? p.font_size : 14,

@@ -1,5 +1,6 @@
 // @module settings.ts: tabbed settings modal for project configuration.
 
+import { normalizeAgentMaxTurns } from './agent-max-turns';
 import { state, ui } from './state';
 import {
   DEFAULT_PROMPT_HEADER_NUMBERED, DEFAULT_PROMPT_HEADER_BLOCK,
@@ -341,7 +342,7 @@ export function onSavePromptSettings(): void {
   state.safeTagsForChatgpt = !!((ui.settingsSafeTagsForChatgpt as HTMLInputElement)?.checked);
   const amtRaw = parseInt((ui.settingsAgentMaxTurns as HTMLInputElement)?.value);
   // 0 = unlimited; otherwise 3–999.
-  state.agentMaxTurns = (!isNaN(amtRaw) && (amtRaw === 0 || (amtRaw >= 3 && amtRaw <= 999))) ? amtRaw : 0;
+  state.agentMaxTurns = normalizeAgentMaxTurns(amtRaw);
   state.aiTranslationFormat = aiTranslationFormat;
   state.contextLines = contextLines;
   state.contextLinesAfter = contextLinesAfter;

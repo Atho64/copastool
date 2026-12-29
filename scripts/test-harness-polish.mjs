@@ -388,6 +388,7 @@ function createRuntime(dom, { clock = Date, root } = {}) {
   state.aiStreaming = true;
   state.aiRetryMaxAttempts = 3;
   state.aiRequestTimeoutMs = 120000;
+  const initialAgentMaxTurns = state.agentMaxTurns;
   state.agentMaxTurns = 0;
   state.currentProjectId = 'proj_test.copas';
   state.projectName = 'Test Project';
@@ -399,6 +400,7 @@ function createRuntime(dom, { clock = Date, root } = {}) {
     ui: stateMod.ui || null,
     setFetch: fn => { fetchImpl = fn; },
     localStorage,
+    initialAgentMaxTurns,
   };
 }
 
@@ -429,6 +431,23 @@ async function main() {
   const state = rt.state;
   const uiObj = (rt.load('state').ui) || {};
   Object.assign(state, {});
+
+  section('Agent Max Turns default');
+  {
+    const turns = rt.load('agent-max-turns');
+    check(turns.DEFAULT_AGENT_MAX_TURNS === 0, 'default Agent Max Turns is 0 (unlimited)');
+    check(rt.initialAgentMaxTurns === 0, `fresh state defaults to 0/unlimited (got ${rt.initialAgentMaxTurns})`);
+    check(turns.normalizeAgentMaxTurns(undefined) === 0, 'missing stored Agent Max Turns resolves to 0/unlimited');
+    check(turns.resolveStoredAgentMaxTurns(10, undefined) === 0,
+      'legacy stored 10 without migration marker becomes 0/unlimited');
+    check(turns.resolveStoredAgentMaxTurns(10, true) === 10,
+      'deliberate 10 after migration is respected');
+    check(turns.resolveStoredAgentMaxTurns(20, undefined) === 20,
+      'stored positive limit other than legacy default is respected');
+    check(turns.normalizeAgentMaxTurns(3) === 3 && turns.normalizeAgentMaxTurns(999) === 999,
+      'positive Agent Max Turns limits stay valid');
+  }
+
 
   check(aiClient.backoffDelayMs(1, null, () => 0) === 1500, 'backoff attempt 1 lower bound = 1500 ms');
   check(aiClient.backoffDelayMs(2, null, () => 0) === 3000, 'backoff attempt 2 doubles base');
