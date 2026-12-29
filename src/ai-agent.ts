@@ -532,8 +532,10 @@ function attachBranchAction(el: HTMLElement, message: ChatMessage): void {
   if (message._displayOnly || message._internal || !message.content.trim()) return;
   const action = document.createElement('button');
   action.type = 'button';
-  action.className = 'agent-branch-action btn btn-outline btn-xs';
-  action.textContent = t('Cabangkan dari sini');
+  action.className = 'agent-branch-action icon-btn';
+  action.title = t('Cabangkan dari sini');
+  action.setAttribute('aria-label', action.title);
+  action.innerHTML = '<svg class="lucide-icon" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6v12m12-9a9 9 0 0 1-9 9"/><circle cx="6" cy="4" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="18" cy="6" r="2"/></svg>';
   action.addEventListener('click', () => {
     if (forkAgentSession(message)) (ui.agentInput as HTMLElement | undefined)?.focus();
   });

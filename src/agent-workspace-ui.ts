@@ -279,6 +279,8 @@ function renderWorkspace(): void {
   if (back) back.hidden = !focused;
   const clearChat = byId('btnAgentClear');
   if (clearChat) clearChat.hidden = !!focused;
+  const compact = byId('btnAgentCompact');
+  if (compact) compact.hidden = !!focused;
 
   const input = byId<HTMLTextAreaElement>('agentInput');
   const send = byId<HTMLButtonElement>('btnAgentSend');
@@ -291,7 +293,7 @@ function renderWorkspace(): void {
     if (title) title.textContent = 'Agent';
     if (input) {
       input.disabled = false;
-      input.placeholder = 'Tulis tugas terjemahan atau QA di sini. Mode H, A, B, C cukup disebut di chat.';
+      input.placeholder = t('Tulis pesan…');
     }
     if (send) send.disabled = isAgentRunning();
     if (stop) {
