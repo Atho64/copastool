@@ -6718,4 +6718,5 @@ input[type="search"]:focus-visible {
   .panel-header { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 10px 12px; align-items: center; }
   .panel-header .current-file-bar { grid-column: 1 / -1; grid-row: 2; max-width: 100%; width: 100%; justify-self: stretch; }
   .panel-header .current-file-bar .cfb-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+  .status-bar { white-space: normal; overflow: visible; line-height: 1.45; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
 }
