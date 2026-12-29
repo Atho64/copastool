@@ -20,6 +20,7 @@ import { prefillIncrement } from './increment';
 import { clearFuriganaCache, initFurigana } from './furigana';
 import { Shortcuts } from './shortcuts';
 import { renderSkillsSettings } from './skills-ui';
+import { isPlanHidden, setPlanHidden } from './agent-plan';
 import {
   getAiCacheSettings,
   loadAiCache,
@@ -179,6 +180,8 @@ export function onOpenSettings(tabName: SettingsTabName = 'general'): void {
   if (ui.settingsDisableEmptyLineValidation) (ui.settingsDisableEmptyLineValidation as HTMLInputElement).checked = !!state.disableEmptyLineValidation;
   if (ui.settingsShowFurigana) (ui.settingsShowFurigana as HTMLInputElement).checked = !!state.showFurigana;
   if (ui.settingsFuriganaType) (ui.settingsFuriganaType as HTMLSelectElement).value = state.furiganaType || 'hiragana';
+  const hideTodo = document.getElementById('settingsHideChatTodo') as HTMLInputElement | null;
+  if (hideTodo) hideTodo.checked = isPlanHidden();
   const hideInspector = document.getElementById('settingsHideChatInspector') as HTMLInputElement | null;
   if (hideInspector) {
     try {
@@ -394,6 +397,8 @@ export function onSavePromptSettings(): void {
     state.glossaryText = (ui.settingsGlossaryInput as HTMLTextAreaElement).value.trim();
   }
 
+  const hideTodo = document.getElementById('settingsHideChatTodo') as HTMLInputElement | null;
+  if (hideTodo) setPlanHidden(hideTodo.checked);
   const hideInspector = document.getElementById('settingsHideChatInspector') as HTMLInputElement | null;
   if (hideInspector) {
     try {
