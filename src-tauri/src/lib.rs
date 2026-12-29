@@ -17,6 +17,9 @@ use std::fs;
 use std::path::PathBuf;
 use tauri::Manager;
 
+pub mod project_store;
+pub mod proofread;
+pub mod qa;
 pub mod skills;
 pub mod mcp_bridge;
 
@@ -57,7 +60,7 @@ fn sanitize_relative_path(name: &str) -> Result<PathBuf, String> {
     Ok(relative)
 }
 
-fn get_storage_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn get_storage_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_data_dir()
@@ -68,7 +71,7 @@ fn get_storage_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Resolves a frontend-supplied relative path inside the app storage directory.
-fn resolve_storage_path(app: &tauri::AppHandle, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_storage_path(app: &tauri::AppHandle, name: &str) -> Result<PathBuf, String> {
     let dir = get_storage_dir(app)?;
     let target = dir.join(sanitize_relative_path(name)?);
     // Defense in depth: the resolved path must stay inside the storage directory.
@@ -86,18 +89,15 @@ async fn native_save_file(
     content: String,
 ) -> Result<(), String> {
     ensure_main_window(&window)?;
-    // Binary travels as base64 — an order of magnitude smaller and cheaper to
-    // parse than the old JSON number array, and it never blocks the event loop:
-    // async commands run on the async runtime, not the main/webview thread.
-    let bytes = BASE64
-        .decode(content.as_bytes())
-        .map_err(|e| format!("Payload biner tidak valid (base64): {}", e))?;
     let target_path = resolve_storage_path(&app, &name)?;
-    if let Some(parent) = target_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    fs::write(&target_path, &bytes).map_err(|e| e.to_string())?;
-    Ok(())
+    tokio::task::spawn_blocking(move || {
+        let bytes = BASE64
+            .decode(content.as_bytes())
+            .map_err(|e| format!("Payload biner tidak valid (base64): {}", e))?;
+        project_store::atomic_write_bytes(&target_path, &bytes)
+    })
+    .await
+    .map_err(|e| format!("Task simpan file gagal: {}", e))?
 }
 
 #[tauri::command]
@@ -109,11 +109,11 @@ async fn native_save_file_text(
 ) -> Result<(), String> {
     ensure_main_window(&window)?;
     let target_path = resolve_storage_path(&app, &name)?;
-    if let Some(parent) = target_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    fs::write(&target_path, content.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(())
+    tokio::task::spawn_blocking(move || {
+        project_store::atomic_write_bytes(&target_path, content.as_bytes())
+    })
+    .await
+    .map_err(|e| format!("Task simpan file teks gagal: {}", e))?
 }
 
 #[tauri::command]
@@ -124,10 +124,14 @@ async fn native_read_file(
 ) -> Result<tauri::ipc::Response, String> {
     ensure_main_window(&window)?;
     let target_path = resolve_storage_path(&app, &name)?;
-    if !target_path.exists() {
-        return Err("File not found".to_string());
-    }
-    let bytes = fs::read(&target_path).map_err(|e| e.to_string())?;
+    let bytes = tokio::task::spawn_blocking(move || {
+        if !target_path.exists() {
+            return Err("File not found".to_string());
+        }
+        fs::read(&target_path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Task baca file gagal: {}", e))??;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -139,10 +143,14 @@ async fn native_read_file_text(
 ) -> Result<String, String> {
     ensure_main_window(&window)?;
     let target_path = resolve_storage_path(&app, &name)?;
-    if !target_path.exists() {
-        return Err("File not found".to_string());
-    }
-    fs::read_to_string(&target_path).map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || {
+        if !target_path.exists() {
+            return Err("File not found".to_string());
+        }
+        fs::read_to_string(&target_path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Task baca file teks gagal: {}", e))?
 }
 
 #[tauri::command]
@@ -216,12 +224,15 @@ async fn native_write_file_to(
     content: String,
 ) -> Result<(), String> {
     ensure_main_window(&window)?;
-    let bytes = BASE64
-        .decode(content.as_bytes())
-        .map_err(|e| format!("Payload biner tidak valid (base64): {}", e))?;
     let target_path = resolve_picked_path(&folder, &name)?;
-    fs::write(&target_path, &bytes).map_err(|e| e.to_string())?;
-    Ok(())
+    tokio::task::spawn_blocking(move || {
+        let bytes = BASE64
+            .decode(content.as_bytes())
+            .map_err(|e| format!("Payload biner tidak valid (base64): {}", e))?;
+        project_store::atomic_write_bytes(&target_path, &bytes)
+    })
+    .await
+    .map_err(|e| format!("Task tulis file gagal: {}", e))?
 }
 
 #[tauri::command]
@@ -232,10 +243,14 @@ async fn native_read_file_from(
 ) -> Result<tauri::ipc::Response, String> {
     ensure_main_window(&window)?;
     let target_path = resolve_picked_path(&folder, &name)?;
-    if !target_path.exists() {
-        return Err("File not found".to_string());
-    }
-    let bytes = fs::read(&target_path).map_err(|e| e.to_string())?;
+    let bytes = tokio::task::spawn_blocking(move || {
+        if !target_path.exists() {
+            return Err("File not found".to_string());
+        }
+        fs::read(&target_path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Task baca file eksternal gagal: {}", e))??;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -332,6 +347,7 @@ fn run_app(headless_mcp: bool) {
     #[cfg(target_os = "android")]
     let builder = builder.plugin(skills::python_plugin());
     builder
+        .manage(proofread::ProofreadState::default())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -346,6 +362,14 @@ fn run_app(headless_mcp: bool) {
             native_list_dir,
             get_build_stamp,
             clear_webview_browsing_data,
+            project_store::native_scan_projects_meta,
+            project_store::native_repair_project,
+            project_store::native_pack_zip,
+            project_store::native_backup_all_projects_zip,
+            qa::native_run_qa,
+            proofread::native_proofread_sync,
+            proofread::native_proofread_search,
+            proofread::native_proofread_replace_all,
             skills::native_list_skill_work_files,
             skills::native_run_skill_tool,
             mcp_bridge::mcp_set_permission,

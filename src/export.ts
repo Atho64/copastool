@@ -4,7 +4,12 @@ import { state, ui } from './state';
 import { isTranslated, isIlustrasiLine } from './state';
 import { unescapeStoredNewlines } from './string-utils';
 import { buildSafeFileNameGlossary as buildSafeFileName } from './glossary';
-import { joinLinesToBuffer, latin1BytesToString } from './binary-utils';
+import { isTauri } from './native-storage';
+import {
+  nativePackZip,
+  u8ToBase64Chunked,
+  type NativeZipEntryInput,
+} from './native-backend';
 import { WINDOWS_FILE_ORDER_COLLATOR } from './constants';
 import { flashHint } from './render';
 import { waitForCustomSourcesLoad, readCustomSourceFile, customLazySourceHas } from './project';
@@ -216,19 +221,35 @@ export async function onExport(): Promise<void> {
         });
         if (++fileIndex % 2 === 0) await new Promise(resolve => setTimeout(resolve, 0));
       }
-      if ((window as any).JSZip && res.length > 1) {
-        const zip = new (window as any).JSZip();
-        res.forEach(f => zip.file(f.fn, f.content));
-        const b = await zip.generateAsync({ type: 'blob' });
-        if (!exportStillActive()) return;
+      if (res.length > 1 && (isTauri() || (window as any).JSZip)) {
         const safeName = state.projectName.replace(/[<>:"\/\\|?*]/g, '_').trim() || 'export';
-        await saveOrDownloadBlob(b, `${safeName}_export.zip`);
-      } else {
-        for (const f of res) {
-          if (!exportStillActive()) return;
-          const b = new Blob([f.content], { type: 'application/json;charset=utf-8' });
-          await saveOrDownloadBlob(b, f.fn);
+        let zipBlob: Blob | null = null;
+        if (isTauri()) {
+          try {
+            const bytes = await nativePackZip(
+              res.map((f) => ({ path: f.fn, text: f.content })),
+              6,
+            );
+            if (bytes) zipBlob = new Blob([bytes], { type: 'application/zip' });
+          } catch (err) {
+            console.warn('[Export] Native ZIP pack failed, falling back to JSZip:', err);
+          }
         }
+        if (!zipBlob && (window as any).JSZip) {
+          const zip = new (window as any).JSZip();
+          res.forEach(f => zip.file(f.fn, f.content));
+          zipBlob = await zip.generateAsync({ type: 'blob' });
+        }
+        if (!exportStillActive()) return;
+        if (zipBlob) {
+          await saveOrDownloadBlob(zipBlob, `${safeName}_export.zip`);
+          return;
+        }
+      }
+      for (const f of res) {
+        if (!exportStillActive()) return;
+        const b = new Blob([f.content], { type: 'application/json;charset=utf-8' });
+        await saveOrDownloadBlob(b, f.fn);
       }
     };
 
@@ -338,13 +359,38 @@ export async function onExport(): Promise<void> {
         }
         if (!exportStillActive()) return;
 
-        if ((window as any).JSZip && res.length > 1) {
-          const zip = new (window as any).JSZip();
-          for (const f of res) zip.file(f.fn, f.content);
-          const b = await zip.generateAsync({ type: 'blob' });
-          if (!exportStillActive()) return;
+        if (res.length > 1 && (isTauri() || (window as any).JSZip)) {
           const safeName = state.projectName.replace(/[<>:"\/\\|?*]/g, '_').trim() || 'export';
-          await saveOrDownloadBlob(b, `${safeName}_custom_export.zip`);
+          let zipBlob: Blob | null = null;
+          if (isTauri()) {
+            try {
+              const zipEntries: NativeZipEntryInput[] = res.map((f) =>
+                f.content instanceof Uint8Array
+                  ? { path: f.fn, base64: u8ToBase64Chunked(f.content) }
+                  : { path: f.fn, text: f.content },
+              );
+              const bytes = await nativePackZip(zipEntries, 6);
+              if (bytes) zipBlob = new Blob([bytes], { type: 'application/zip' });
+            } catch (err) {
+              console.warn('[Export] Native custom ZIP pack failed, falling back to JSZip:', err);
+            }
+          }
+          if (!zipBlob && (window as any).JSZip) {
+            const zip = new (window as any).JSZip();
+            for (const f of res) zip.file(f.fn, f.content);
+            zipBlob = await zip.generateAsync({ type: 'blob' });
+          }
+          if (!exportStillActive()) return;
+          if (zipBlob) {
+            await saveOrDownloadBlob(zipBlob, `${safeName}_custom_export.zip`);
+          } else {
+            for (const f of res) {
+              if (!exportStillActive()) return;
+              const isBytes = f.content instanceof Uint8Array;
+              const b = new Blob([f.content as unknown as BlobPart], { type: isBytes ? 'application/octet-stream' : 'text/plain;charset=utf-8' });
+              await saveOrDownloadBlob(b, f.fn);
+            }
+          }
         } else {
           for (const f of res) {
             if (!exportStillActive()) return;

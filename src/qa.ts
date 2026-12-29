@@ -7,7 +7,11 @@ import { stringSimilarity, escapeRegex, unescapeStoredNewlines } from './string-
 import { parseGlossaryToMap } from './glossary';
 import { openLineEditor } from './render';
 import { openModal, closeModal } from './project';
+import { isTauri } from './native-storage';
+import { nativeRunQa } from './native-backend';
 import type { QaMatch } from './types';
+
+let qaRunSeq = 0;
 
 function countLinebreaks(text: string): number {
   const stored = (text.match(/\\n/g) || []).length;
@@ -118,7 +122,8 @@ export function onResetQa(): void {
   if (btn) btn.style.display = 'none';
 }
 
-export function runQaCheck(): void {
+export async function runQaCheck(): Promise<void> {
+  const runId = ++qaRunSeq;
   ui.qaStats.textContent = 'Status: Sedang memeriksa...';
   state.qaMatches = [];
 
@@ -146,137 +151,181 @@ export function runQaCheck(): void {
   let uncertainCount = 0;
   let untransNameCount = 0;
 
-  for (const l of state.lines) {
-    if (!isTranslated(l) || !l.trans_message) continue;
-
-    const origRawMsg = unescapeStoredNewlines(l.message || '');
-    const transRawMsg = unescapeStoredNewlines(l.trans_message);
-    const origRawName = unescapeStoredNewlines(l.name || '');
-    const transRawName = unescapeStoredNewlines(l.trans_name || '');
-
-    const errors: string[] = [];
-    // Kana (hiragana/katakana, termasuk ー dan tanda iterasi) + Kanji (termasuk 々〆〇), tanpa simbol (・ ゛ ゜ ゠)
-    const kanaRegex = /[\u3041-\u3096\u309D-\u309F\u30A1-\u30FA\u30FC-\u30FF\u4E00-\u9FFF\u3005-\u3007]/;
-
-    if (checkKana) {
-      if (kanaRegex.test(transRawMsg) || (transRawName && kanaRegex.test(transRawName))) {
-        errors.push('Kana/Kanji Residue');
-        kanaCount++;
-      }
-    }
-
-    if (checkUntransName) {
-      const origName = (l.name || '').trim();
-      if (origName && kanaRegex.test(origName)) {
-        const transName = (l.trans_name || '').trim();
-        if (!transName) {
-          errors.push('Name Not Translated');
-          untransNameCount++;
-        } else if (transName === origName) {
-          errors.push('Name Copied (JP)');
-          untransNameCount++;
-        } else if (kanaRegex.test(transName)) {
-          errors.push('Name JP Residue');
-          untransNameCount++;
+  let ranNatively = false;
+  if (isTauri()) {
+    try {
+      const glossaryEntries: Array<{ source: string; target: string }> = [];
+      for (const [source, entry] of glossaryMap) {
+        if (source && entry?.target) {
+          glossaryEntries.push({ source, target: entry.target });
         }
       }
+      const res = await nativeRunQa(state.lines, glossaryEntries, {
+        check_kana: checkKana,
+        check_sim: checkSim,
+        check_gloss: checkGloss,
+        check_linebreak: checkLinebreak,
+        check_length: checkLength,
+        check_language: checkLanguage,
+        check_punct: checkPunct,
+        check_uncertain: checkUncertain,
+        check_untrans_name: checkUntransName,
+        disable_empty_line_validation: Boolean(state.disableEmptyLineValidation),
+        sim_threshold: simThreshold,
+        length_threshold: lengthThreshold,
+      });
+      if (runId !== qaRunSeq) return;
+      if (res) {
+        ranNatively = true;
+        state.qaMatches = res.matches;
+        kanaCount = res.counts.kana;
+        simCount = res.counts.sim;
+        glossCount = res.counts.gloss;
+        linebreakCount = res.counts.linebreak;
+        lengthCount = res.counts.length;
+        langCount = res.counts.lang;
+        punctCount = res.counts.punct;
+        uncertainCount = res.counts.uncertain;
+        untransNameCount = res.counts.untrans_name;
+      }
+    } catch (err) {
+      console.warn('[QA] Native Rust QA failed, falling back to JS:', err);
     }
+  }
 
-    if (checkSim) {
-      let flagged = false;
-      if (origRawMsg.length >= 2 || transRawMsg.length >= 2) {
-        const simMsg = stringSimilarity(origRawMsg, transRawMsg);
-        if (simMsg >= simThreshold) {
-          errors.push(`Sim: Teks (${Math.round(simMsg * 100)}%)`);
-          flagged = true;
+  if (!ranNatively) {
+    for (const l of state.lines) {
+      if (!isTranslated(l) || !l.trans_message) continue;
+
+      const origRawMsg = unescapeStoredNewlines(l.message || '');
+      const transRawMsg = unescapeStoredNewlines(l.trans_message);
+      const origRawName = unescapeStoredNewlines(l.name || '');
+      const transRawName = unescapeStoredNewlines(l.trans_name || '');
+
+      const errors: string[] = [];
+      // Kana (hiragana/katakana, termasuk ー dan tanda iterasi) + Kanji (termasuk 々〆〇), tanpa simbol (・ ゛ ゜ ゠)
+      const kanaRegex = /[\u3041-\u3096\u309D-\u309F\u30A1-\u30FA\u30FC-\u30FF\u4E00-\u9FFF\u3005-\u3007]/;
+
+      if (checkKana) {
+        if (kanaRegex.test(transRawMsg) || (transRawName && kanaRegex.test(transRawName))) {
+          errors.push('Kana/Kanji Residue');
+          kanaCount++;
         }
       }
-      if (origRawName && transRawName && (origRawName.length >= 2 || transRawName.length >= 2)) {
-        const simName = stringSimilarity(origRawName, transRawName);
-        if (simName >= simThreshold) {
-          errors.push(`Sim: Nama (${Math.round(simName * 100)}%)`);
-          flagged = true;
-        }
-      }
-      if (flagged) simCount++;
-    }
 
-    if (checkGloss) {
-      const missingTerms: string[] = [];
-      const combinedOrig = (origRawName ? origRawName + '\n' : '') + origRawMsg;
-      const combinedTrans = (transRawName ? transRawName + '\n' : '') + transRawMsg;
-
-      for (const [src, entry] of glossaryMap) {
-        if (!entry.target) continue;
-        if (combinedOrig.includes(src)) {
-          const re = new RegExp('\\b' + escapeRegex(entry.target) + '\\b', 'i');
-          if (!re.test(combinedTrans)) {
-            missingTerms.push(src);
+      if (checkUntransName) {
+        const origName = (l.name || '').trim();
+        if (origName && kanaRegex.test(origName)) {
+          const transName = (l.trans_name || '').trim();
+          if (!transName) {
+            errors.push('Name Not Translated');
+            untransNameCount++;
+          } else if (transName === origName) {
+            errors.push('Name Copied (JP)');
+            untransNameCount++;
+          } else if (kanaRegex.test(transName)) {
+            errors.push('Name JP Residue');
+            untransNameCount++;
           }
         }
       }
-      if (missingTerms.length > 0) {
-        errors.push(`Glossary (${missingTerms.join(', ')})`);
-        glossCount++;
-      }
-    }
 
-    if (checkLinebreak) {
-      const origBrk = countLinebreaks(l.message || '');
-      const transBrk = countLinebreaks(l.trans_message || '');
-      if (origBrk !== transBrk) {
-        errors.push(`Linebreak (${transBrk}/${origBrk})`);
-        linebreakCount++;
+      if (checkSim) {
+        let flagged = false;
+        if (origRawMsg.length >= 2 || transRawMsg.length >= 2) {
+          const simMsg = stringSimilarity(origRawMsg, transRawMsg);
+          if (simMsg >= simThreshold) {
+            errors.push(`Sim: Teks (${Math.round(simMsg * 100)}%)`);
+            flagged = true;
+          }
+        }
+        if (origRawName && transRawName && (origRawName.length >= 2 || transRawName.length >= 2)) {
+          const simName = stringSimilarity(origRawName, transRawName);
+          if (simName >= simThreshold) {
+            errors.push(`Sim: Nama (${Math.round(simName * 100)}%)`);
+            flagged = true;
+          }
+        }
+        if (flagged) simCount++;
       }
-    }
 
-    if (checkLength) {
-      const origLen = countGraphemes(origRawMsg);
-      const transLen = countGraphemes(transRawMsg);
-      if (origLen > 0 && transLen > 0) {
-        const ratio = transLen / origLen;
-        if (ratio > lengthThreshold) {
-          errors.push(`Length ${ratio.toFixed(1)}x (${transLen}/${origLen})`);
-          lengthCount++;
+      if (checkGloss) {
+        const missingTerms: string[] = [];
+        const combinedOrig = (origRawName ? origRawName + '\n' : '') + origRawMsg;
+        const combinedTrans = (transRawName ? transRawName + '\n' : '') + transRawMsg;
+
+        for (const [src, entry] of glossaryMap) {
+          if (!entry.target) continue;
+          if (combinedOrig.includes(src)) {
+            const re = new RegExp('\\b' + escapeRegex(entry.target) + '\\b', 'i');
+            if (!re.test(combinedTrans)) {
+              missingTerms.push(src);
+            }
+          }
+        }
+        if (missingTerms.length > 0) {
+          errors.push(`Glossary (${missingTerms.join(', ')})`);
+          glossCount++;
         }
       }
-    }
 
-    if (checkLanguage) {
-      const combined = (transRawName ? transRawName + ' ' : '') + transRawMsg;
-      if (detectEnglishFallback(combined)) {
-        errors.push('Wrong Language (EN?)');
-        langCount++;
+      if (checkLinebreak) {
+        const origBrk = countLinebreaks(l.message || '');
+        const transBrk = countLinebreaks(l.trans_message || '');
+        if (origBrk !== transBrk) {
+          errors.push(`Linebreak (${transBrk}/${origBrk})`);
+          linebreakCount++;
+        }
       }
-    }
 
-    if (checkPunct) {
-      const combined = (transRawName || '') + transRawMsg;
-      const jpPuncts = findJpPunctuation(combined);
-      if (jpPuncts.length > 0) {
-        errors.push(`JP Punct (${jpPuncts.join('')})`);
-        punctCount++;
+      if (checkLength) {
+        const origLen = countGraphemes(origRawMsg);
+        const transLen = countGraphemes(transRawMsg);
+        if (origLen > 0 && transLen > 0) {
+          const ratio = transLen / origLen;
+          if (ratio > lengthThreshold) {
+            errors.push(`Length ${ratio.toFixed(1)}x (${transLen}/${origLen})`);
+            lengthCount++;
+          }
+        }
       }
-    }
 
-    if (checkUncertain) {
-      const combined = (transRawName || '') + ' ' + transRawMsg;
-      if (combined.includes('[?]')) {
-        errors.push('Uncertain [?]');
-        uncertainCount++;
+      if (checkLanguage) {
+        const combined = (transRawName ? transRawName + ' ' : '') + transRawMsg;
+        if (detectEnglishFallback(combined)) {
+          errors.push('Wrong Language (EN?)');
+          langCount++;
+        }
       }
-    }
 
-    if (errors.length > 0) {
-      state.qaMatches.push({
-        num: l.line_num,
-        file: l.file,
-        origName: l.name,
-        origMsg: l.message,
-        transName: l.trans_name,
-        transMsg: l.trans_message,
-        errors,
-      });
+      if (checkPunct) {
+        const combined = (transRawName || '') + transRawMsg;
+        const jpPuncts = findJpPunctuation(combined);
+        if (jpPuncts.length > 0) {
+          errors.push(`JP Punct (${jpPuncts.join('')})`);
+          punctCount++;
+        }
+      }
+
+      if (checkUncertain) {
+        const combined = (transRawName || '') + ' ' + transRawMsg;
+        if (combined.includes('[?]')) {
+          errors.push('Uncertain [?]');
+          uncertainCount++;
+        }
+      }
+
+      if (errors.length > 0) {
+        state.qaMatches.push({
+          num: l.line_num,
+          file: l.file,
+          origName: l.name,
+          origMsg: l.message,
+          transName: l.trans_name,
+          transMsg: l.trans_message,
+          errors,
+        });
+      }
     }
   }
 

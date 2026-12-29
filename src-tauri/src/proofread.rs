@@ -1,0 +1,504 @@
+//! Native Proofread Search & Bulk Replace engine.
+//!
+//! Keeps a lightweight synced snapshot of project lines inside Tauri state so
+//! every search keystroke and filter toggle runs completely off the UI thread
+//! with zero IPC re-serialization of the full project.
+
+use regex::{Captures, NoExpand, Regex, RegexBuilder};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::sync::{Arc, RwLock};
+
+use crate::ensure_main_window;
+
+const EPUB_ILUSTRASI_MARKER: &str = "[Ilustrasi]";
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProofreadLineInput {
+    pub line_num: u64,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub trans_name: Option<String>,
+    #[serde(default)]
+    pub trans_message: Option<String>,
+    #[serde(default)]
+    pub is_translated: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub epub_img_src: Option<String>,
+}
+
+impl ProofreadLineInput {
+    #[inline]
+    fn is_ilustrasi(&self) -> bool {
+        self.message == EPUB_ILUSTRASI_MARKER
+            && self
+                .epub_img_src
+                .as_deref()
+                .map(|s| !s.is_empty())
+                .unwrap_or(false)
+    }
+
+    #[inline]
+    fn effective_translated(&self, disable_empty_validation: bool) -> bool {
+        if self.is_ilustrasi() {
+            return true;
+        }
+        self.is_translated
+            && (disable_empty_validation
+                || self
+                    .trans_message
+                    .as_deref()
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false))
+    }
+}
+
+#[derive(Default)]
+struct ProofreadStoreInner {
+    disable_empty_validation: bool,
+    lines: Vec<ProofreadLineInput>,
+}
+
+#[derive(Default)]
+pub struct ProofreadState {
+    inner: Arc<RwLock<ProofreadStoreInner>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProofreadSearchQuery {
+    pub query: String,
+    pub is_regex: bool,
+    pub is_case: bool,
+    pub is_exact: bool,
+    pub only_trans: bool,
+    pub is_jump: bool,
+    pub scope: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProofreadReplaceQuery {
+    pub query: String,
+    pub replacement: String,
+    pub is_regex: bool,
+    pub is_case: bool,
+    pub is_exact: bool,
+    pub preserve_case: bool,
+    pub only_trans: bool,
+    pub scope: String,
+    pub excluded_line_nums: Vec<u64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProofreadLinePatch {
+    pub line_num: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trans_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trans_message: Option<String>,
+}
+
+fn compile_search_regex(
+    query: &str,
+    is_regex: bool,
+    is_case: bool,
+    is_exact: bool,
+) -> Result<Regex, String> {
+    let mut pattern = if is_regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    if is_exact {
+        pattern = format!(r"\b(?:{})\b", pattern);
+    }
+    RegexBuilder::new(&pattern)
+        .case_insensitive(!is_case)
+        .build()
+        .map_err(|e| format!("REGEX_COMPILE_ERROR: {}", e))
+}
+
+/// Converts JS `String.prototype.replace` replacement syntax (`$&`, `$$`, `$1`)
+/// into Rust `regex` replacement syntax (`$0`, `$$`, `${1}`).
+fn expand_js_replacement(caps: &Captures<'_>, rep: &str) -> String {
+    if !rep.contains('$') {
+        return rep.to_string();
+    }
+    let mut out = String::with_capacity(rep.len());
+    let bytes = rep.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' && i + 1 < bytes.len() {
+            match bytes[i + 1] {
+                b'$' => {
+                    out.push('$');
+                    i += 2;
+                    continue;
+                }
+                b'&' => {
+                    out.push_str(caps.get(0).map(|m| m.as_str()).unwrap_or(""));
+                    i += 2;
+                    continue;
+                }
+                b'0'..=b'9' => {
+                    let mut end = i + 2;
+                    if end < bytes.len() && bytes[end].is_ascii_digit() {
+                        end += 1;
+                    }
+                    if let Ok(idx) = rep[i + 1..end].parse::<usize>() {
+                        if idx < caps.len() {
+                            if let Some(m) = caps.get(idx) {
+                                out.push_str(m.as_str());
+                            }
+                            i = end;
+                            continue;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let ch = rep[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn apply_preserve_case(matched: &str, replaced: &str) -> String {
+    let upper = matched.to_uppercase();
+    let lower = matched.to_lowercase();
+    if matched == upper && matched != lower {
+        return replaced.to_uppercase();
+    }
+    if let Some(first) = matched.chars().next() {
+        let f_upper: String = first.to_uppercase().collect();
+        let f_lower: String = first.to_lowercase().collect();
+        let f_str = first.to_string();
+        if f_str == f_upper && f_str != f_lower {
+            let mut chars = replaced.chars();
+            return match chars.next() {
+                Some(c) => {
+                    let head: String = c.to_uppercase().collect();
+                    let tail = chars.as_str().to_lowercase();
+                    format!("{}{}", head, tail)
+                }
+                None => String::new(),
+            };
+        }
+    }
+    replaced.to_lowercase()
+}
+
+fn replace_text(original: &str, regex: &Regex, rep: &str, is_regex: bool, preserve_case: bool) -> String {
+    if !preserve_case {
+        if !is_regex && !rep.contains('$') {
+            return regex.replace_all(original, NoExpand(rep)).into_owned();
+        }
+        return regex
+            .replace_all(original, |caps: &Captures<'_>| expand_js_replacement(caps, rep))
+            .into_owned();
+    }
+
+    regex
+        .replace_all(original, |caps: &Captures<'_>| {
+            let matched = caps.get(0).map(|m| m.as_str()).unwrap_or("");
+            let mut replaced = if is_regex || rep.contains('$') {
+                expand_js_replacement(caps, rep)
+            } else {
+                rep.to_string()
+            };
+            if replaced == matched && rep != matched {
+                replaced = rep.to_string();
+            }
+            apply_preserve_case(matched, &replaced)
+        })
+        .into_owned()
+}
+
+impl ProofreadStoreInner {
+    fn search(&self, q: &ProofreadSearchQuery) -> Result<Vec<u64>, String> {
+        let compiled = if !q.query.is_empty() {
+            Some(compile_search_regex(&q.query, q.is_regex, q.is_case, q.is_exact)?)
+        } else {
+            None
+        };
+
+        let search_orig_msg = !q.only_trans && (q.scope == "all" || q.scope == "message");
+        let search_trans_msg = q.only_trans && (q.scope == "all" || q.scope == "message");
+        let search_orig_name = !q.only_trans && (q.scope == "all" || q.scope == "name");
+        let search_trans_name = q.only_trans && (q.scope == "all" || q.scope == "name");
+
+        let mut matched_nums = Vec::new();
+        for line in &self.lines {
+            if line.hidden || line.is_ilustrasi() {
+                continue;
+            }
+            let is_trans = line.effective_translated(self.disable_empty_validation);
+            if q.only_trans && !is_trans {
+                continue;
+            }
+
+            if let Some(ref re) = compiled {
+                let d_name = line.name.as_deref().unwrap_or("");
+                let f_name = if is_trans {
+                    let trimmed = line.trans_name.as_deref().unwrap_or("").trim();
+                    if !trimmed.is_empty() {
+                        Some(trimmed)
+                    } else {
+                        line.name.as_deref()
+                    }
+                } else {
+                    None
+                };
+
+                let mut hit = false;
+                if !hit && search_orig_msg && !line.message.is_empty() && re.is_match(&line.message)
+                {
+                    hit = true;
+                }
+                if !hit && search_trans_msg {
+                    if let Some(ref tm) = line.trans_message {
+                        if !tm.is_empty() && re.is_match(tm) {
+                            hit = true;
+                        }
+                    }
+                }
+                if !hit && search_orig_name {
+                    if q.is_jump {
+                        let s = format!("{}. {}", line.line_num, d_name);
+                        if re.is_match(&s) {
+                            hit = true;
+                        }
+                    } else if !d_name.is_empty() && re.is_match(d_name) {
+                        hit = true;
+                    }
+                }
+                if !hit && search_trans_name {
+                    if q.is_jump {
+                        let s = format!("{}. {}", line.line_num, f_name.unwrap_or(d_name));
+                        if re.is_match(&s) {
+                            hit = true;
+                        }
+                    } else if let Some(fn_str) = f_name {
+                        if !fn_str.is_empty() && re.is_match(fn_str) {
+                            hit = true;
+                        }
+                    }
+                }
+
+                if !hit {
+                    continue;
+                }
+            }
+
+            matched_nums.push(line.line_num);
+        }
+
+        Ok(matched_nums)
+    }
+
+    fn replace_all(&mut self, q: &ProofreadReplaceQuery) -> Result<Vec<ProofreadLinePatch>, String> {
+        let re = compile_search_regex(&q.query, q.is_regex, q.is_case, q.is_exact)?;
+        let excluded: HashSet<u64> = q.excluded_line_nums.iter().copied().collect();
+        let disable_empty = self.disable_empty_validation;
+
+        let mut patches = Vec::new();
+        for line in &mut self.lines {
+            if line.is_ilustrasi() || excluded.contains(&line.line_num) {
+                continue;
+            }
+            if q.only_trans {
+                if !line.effective_translated(disable_empty) {
+                    continue;
+                }
+                let mut patch = ProofreadLinePatch {
+                    line_num: line.line_num,
+                    name: None,
+                    message: None,
+                    trans_name: None,
+                    trans_message: None,
+                };
+                let mut changed = false;
+                if q.scope == "all" || q.scope == "message" {
+                    if let Some(ref tm) = line.trans_message {
+                        if !tm.is_empty() && re.is_match(tm) {
+                            let next = replace_text(tm, &re, &q.replacement, q.is_regex, q.preserve_case);
+                            line.trans_message = Some(next.clone());
+                            patch.trans_message = Some(next);
+                            changed = true;
+                        }
+                    }
+                }
+                if q.scope == "all" || q.scope == "name" {
+                    if let Some(ref tn) = line.trans_name {
+                        if !tn.is_empty() && re.is_match(tn) {
+                            let next = replace_text(tn, &re, &q.replacement, q.is_regex, q.preserve_case);
+                            line.trans_name = Some(next.clone());
+                            patch.trans_name = Some(next);
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    patches.push(patch);
+                }
+            } else {
+                let mut patch = ProofreadLinePatch {
+                    line_num: line.line_num,
+                    name: None,
+                    message: None,
+                    trans_name: None,
+                    trans_message: None,
+                };
+                let mut changed = false;
+                if (q.scope == "all" || q.scope == "message") && !line.message.is_empty() && re.is_match(&line.message) {
+                    let next = replace_text(&line.message, &re, &q.replacement, q.is_regex, q.preserve_case);
+                    line.message = next.clone();
+                    patch.message = Some(next);
+                    changed = true;
+                }
+                if q.scope == "all" || q.scope == "name" {
+                    if let Some(ref nm) = line.name {
+                        if !nm.is_empty() && re.is_match(nm) {
+                            let next = replace_text(nm, &re, &q.replacement, q.is_regex, q.preserve_case);
+                            line.name = Some(next.clone());
+                            patch.name = Some(next);
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    patches.push(patch);
+                }
+            }
+        }
+
+        Ok(patches)
+    }
+}
+
+#[tauri::command]
+pub async fn native_proofread_sync(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, ProofreadState>,
+    lines: Vec<ProofreadLineInput>,
+    disable_empty_validation: bool,
+) -> Result<usize, String> {
+    ensure_main_window(&window)?;
+    let inner = state.inner.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut guard = inner.write().map_err(|e| e.to_string())?;
+        guard.disable_empty_validation = disable_empty_validation;
+        guard.lines = lines;
+        Ok(guard.lines.len())
+    })
+    .await
+    .map_err(|e| format!("Task sinkronisasi proofread gagal: {}", e))?
+}
+
+#[tauri::command]
+pub async fn native_proofread_search(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, ProofreadState>,
+    query: ProofreadSearchQuery,
+) -> Result<Vec<u64>, String> {
+    ensure_main_window(&window)?;
+    let inner = state.inner.clone();
+    tokio::task::spawn_blocking(move || {
+        let guard = inner.read().map_err(|e| e.to_string())?;
+        guard.search(&query)
+    })
+    .await
+    .map_err(|e| format!("Task pencarian proofread gagal: {}", e))?
+}
+
+#[tauri::command]
+pub async fn native_proofread_replace_all(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, ProofreadState>,
+    query: ProofreadReplaceQuery,
+) -> Result<Vec<ProofreadLinePatch>, String> {
+    ensure_main_window(&window)?;
+    let inner = state.inner.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut guard = inner.write().map_err(|e| e.to_string())?;
+        guard.replace_all(&query)
+    })
+    .await
+    .map_err(|e| format!("Task replace all proofread gagal: {}", e))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_and_replace_with_preserve_case() {
+        let mut store = ProofreadStoreInner {
+            disable_empty_validation: false,
+            lines: vec![
+                ProofreadLineInput {
+                    line_num: 1,
+                    name: Some("Shio".into()),
+                    message: "おはよう".into(),
+                    trans_name: Some("Shio".into()),
+                    trans_message: Some("Halo dunia! HALO lagi, halo.".into()),
+                    is_translated: true,
+                    hidden: false,
+                    epub_img_src: None,
+                },
+                ProofreadLineInput {
+                    line_num: 2,
+                    name: None,
+                    message: "テスト".into(),
+                    trans_name: None,
+                    trans_message: Some("Halo tersembunyi".into()),
+                    is_translated: true,
+                    hidden: true,
+                    epub_img_src: None,
+                },
+            ],
+        };
+
+        let found = store
+            .search(&ProofreadSearchQuery {
+                query: "halo".into(),
+                is_regex: false,
+                is_case: false,
+                is_exact: true,
+                only_trans: true,
+                is_jump: false,
+                scope: "message".into(),
+            })
+            .unwrap();
+        assert_eq!(found, vec![1]);
+
+        let patches = store
+            .replace_all(&ProofreadReplaceQuery {
+                query: "halo".into(),
+                replacement: "hai".into(),
+                is_regex: false,
+                is_case: false,
+                is_exact: true,
+                preserve_case: true,
+                only_trans: true,
+                scope: "message".into(),
+                excluded_line_nums: vec![2],
+            })
+            .unwrap();
+        assert_eq!(patches.len(), 1);
+        assert_eq!(
+            patches[0].trans_message.as_deref(),
+            Some("Hai dunia! HAI lagi, hai.")
+        );
+    }
+}

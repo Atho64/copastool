@@ -28,6 +28,14 @@ import { stringifyAsync, parseAsync } from './storage-worker';
 import { saveOrDownloadBlob } from './download-helper';
 import { isSaveAskEveryTime, setSaveAskEveryTime } from './native-save-folder';
 import { captureCheckpoint, hasWorkData, restoreWorkData } from './skill-work-backup';
+import { isTauri } from './native-storage';
+import {
+  nativeScanProjectsMeta,
+  nativeRepairProject,
+  nativePackZip,
+  nativeBackupAllProjectsZip,
+  type NativeZipEntryInput,
+} from './native-backend';
 import { cstlPrompt, cstlConfirm } from './dialog';
 import { createEmptyHarnessState } from './harness-types';
 import { normalizeHarnessState } from './harness-state';
@@ -518,85 +526,111 @@ export async function loadDashboardProjects(): Promise<void> {
       renderDashboardMessage('Memuat daftar proyek...');
     }
 
-    const diskFiles = new Map<string, FileSystemHandle>();
-    for await (const [name, handle] of (root as any).entries()) {
-      if (isProjectFile(name) && handle.kind === 'file') {
-        diskFiles.set(name, handle);
-      }
-    }
-
     let cacheChanged = false;
-    for (const cachedId of Object.keys(cache)) {
-      if (!diskFiles.has(cachedId)) {
-        delete cache[cachedId];
-        cacheChanged = true;
+
+    // Fast path in Tauri: scan & index uncached projects directly on disk in Rust
+    // so multi-MB project files never cross IPC just to count lines.
+    let scannedNatively = false;
+    if (isTauri()) {
+      try {
+        const scan = await nativeScanProjectsMeta(Object.keys(cache));
+        if (scan) {
+          scannedNatively = true;
+          const diskSet = new Set(scan.disk_ids);
+          for (const cachedId of Object.keys(cache)) {
+            if (!diskSet.has(cachedId)) {
+              delete cache[cachedId];
+              cacheChanged = true;
+            }
+          }
+          for (const entry of scan.entries) {
+            cache[entry.id] = entry;
+            cacheChanged = true;
+          }
+        }
+      } catch (e) {
+        console.warn('[Project] Native metadata scan failed, falling back to JS:', e);
       }
     }
 
-    for (const [name, handle] of diskFiles.entries()) {
-      if (!cache[name]) {
-        try {
-          const file = await (handle as any).getFile();
-          const text = await file.text();
-          let data: any = null;
-          // Parsing a multi-MB project on the UI thread froze the dashboard for
-          // seconds, so it runs in the worker.
-          try {
-            data = await parseAsync(text);
-          } catch (_) {
-            try { data = JSON.parse(text); } catch (_) { data = null; }
-          }
-          if (!data || typeof data !== 'object') data = null;
+    if (!scannedNatively) {
+      const diskFiles = new Map<string, FileSystemHandle>();
+      for await (const [name, handle] of (root as any).entries()) {
+        if (isProjectFile(name) && handle.kind === 'file') {
+          diskFiles.set(name, handle);
+        }
+      }
 
-          if (!data) {
-            cache[name] = {
-              id: name,
-              name: stripProjectExt(name),
-              updatedAt: file.lastModified,
-              fileCount: 0,
-              lineCount: 0,
-              totalLines: 0,
-              translatedLines: 0,
-              projectType: undefined,
-              translationMode: undefined,
-              corrupt: true,
-            };
-          } else {
-            const lines = Array.isArray(data.lines) ? data.lines : [];
-            let totalLines = 0;
-            let translatedLines = 0;
-            for (let i = 0; i < lines.length; i++) {
-              const line = lines[i];
-              if (!isIlustrasiLine(line)) totalLines++;
-              if (line && !isIlustrasiLine(line) && line.is_translated && (data.disable_empty_line_validation || !!String(line.trans_message || '').trim())) {
-                translatedLines++;
-              }
-              // First-time indexing can touch hundreds of thousands of lines.
-              // Yield regularly so dashboard animations and input keep frames.
-              if ((i + 1) % 2048 === 0) {
-                await new Promise<void>(resolve => setTimeout(resolve, 0));
-              }
-            }
-            const fileCount = Array.isArray(data.imported_files) && data.imported_files.length > 0
-              ? data.imported_files.length
-              : (Array.isArray(data.file_order) ? data.file_order.length : 0);
-
-            cache[name] = {
-              id: name,
-              name: data.projectName || stripProjectExt(name),
-              updatedAt: data.updatedAt || file.lastModified,
-              fileCount,
-              lineCount: totalLines,
-              totalLines,
-              translatedLines,
-              projectType: data.projectType,
-              translationMode: data.translationMode,
-              customParserId: data.custom_parser_id || null,
-            };
-          }
+      for (const cachedId of Object.keys(cache)) {
+        if (!diskFiles.has(cachedId)) {
+          delete cache[cachedId];
           cacheChanged = true;
-        } catch (e) {
-          console.warn('[Project] Failed to index project:', name, e);
+        }
+      }
+
+      for (const [name, handle] of diskFiles.entries()) {
+        if (!cache[name]) {
+          try {
+            const file = await (handle as any).getFile();
+            const text = await file.text();
+            let data: any = null;
+            // Parsing a multi-MB project on the UI thread froze the dashboard for
+            // seconds, so it runs in the worker.
+            try {
+              data = await parseAsync(text);
+            } catch (_) {
+              try { data = JSON.parse(text); } catch (_) { data = null; }
+            }
+            if (!data || typeof data !== 'object') data = null;
+
+            if (!data) {
+              cache[name] = {
+                id: name,
+                name: stripProjectExt(name),
+                updatedAt: file.lastModified,
+                fileCount: 0,
+                lineCount: 0,
+                totalLines: 0,
+                translatedLines: 0,
+                projectType: undefined,
+                corrupt: true,
+              };
+            } else {
+              const lines = Array.isArray(data.lines) ? data.lines : [];
+              let totalLines = 0;
+              let translatedLines = 0;
+              for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                if (!isIlustrasiLine(line)) totalLines++;
+                if (line && !isIlustrasiLine(line) && line.is_translated && (data.disable_empty_line_validation || !!String(line.trans_message || '').trim())) {
+                  translatedLines++;
+                }
+                // First-time indexing can touch hundreds of thousands of lines.
+                // Yield regularly so dashboard animations and input keep frames.
+                if ((i + 1) % 2048 === 0) {
+                  await new Promise<void>(resolve => setTimeout(resolve, 0));
+                }
+              }
+              const fileCount = Array.isArray(data.imported_files) && data.imported_files.length > 0
+                ? data.imported_files.length
+                : (Array.isArray(data.file_order) ? data.file_order.length : 0);
+
+              cache[name] = {
+                id: name,
+                name: data.projectName || stripProjectExt(name),
+                updatedAt: data.updatedAt || file.lastModified,
+                fileCount,
+                lineCount: totalLines,
+                totalLines,
+                translatedLines,
+                projectType: data.projectType,
+                customParserId: data.custom_parser_id || null,
+              };
+            }
+            cacheChanged = true;
+          } catch (e) {
+            console.warn('[Project] Failed to index project:', name, e);
+          }
         }
       }
     }
@@ -1075,6 +1109,17 @@ export async function deleteProject(id: string, data: any): Promise<void> {
  * under the same id, and keep the original bytes as `<id>.corrupt-bak`.
  */
 export async function tryRepairProject(id: string): Promise<{ repaired: boolean; message: string }> {
+  if (isTauri()) {
+    try {
+      const res = await nativeRepairProject(id);
+      if (res) {
+        if (res.repaired) removeProjectMetaFromCache(id);
+        return { repaired: res.repaired, message: res.message };
+      }
+    } catch (err) {
+      console.warn('[Project] Native repair failed, falling back to JS:', err);
+    }
+  }
   const root = await getOpfsRoot();
   const fileHandle = await root.getFileHandle(id);
   const text = await (await fileHandle.getFile()).text();
@@ -1182,9 +1227,29 @@ async function buildBackupBlob(backupData: any): Promise<{ blob: Blob; isZip: bo
   if (customRawPayloadSize(backupData) < CUSTOM_BACKUP_RAW_LIMIT) {
     return { blob: new Blob([JSON.stringify(backupData)], { type: 'application/json' }), isZip: false };
   }
+  const { customRawFiles, customRawBuffers, ...rest } = backupData;
+  if (isTauri()) {
+    try {
+      const entries: NativeZipEntryInput[] = [{ path: 'project.json', text: JSON.stringify(rest) }];
+      const written = new Set<string>();
+      for (const [fname, text] of Object.entries(customRawFiles || {})) {
+        entries.push({ path: `custom_sources/${fname}`, text: String(text) });
+        written.add(fname);
+      }
+      for (const [fname, b64] of Object.entries(customRawBuffers || {})) {
+        if (written.has(fname)) continue;
+        entries.push({ path: `custom_sources/${fname}`, base64: String(b64) });
+      }
+      const bytes = await nativePackZip(entries, 6);
+      if (bytes) {
+        return { blob: new Blob([bytes], { type: 'application/zip' }), isZip: true };
+      }
+    } catch (err) {
+      console.warn('[Project] Native ZIP backup failed, falling back to JSZip:', err);
+    }
+  }
   const JSZipCtor = (window as any).JSZip;
   if (!JSZipCtor) throw new Error('JSZip tidak tersedia untuk backup proyek besar.');
-  const { customRawFiles, customRawBuffers, ...rest } = backupData;
   const zip = new JSZipCtor();
   zip.file('project.json', JSON.stringify(rest));
   const folder = zip.folder('custom_sources');
@@ -1307,7 +1372,7 @@ export async function backupCurrentProject(): Promise<void> {
 }
 
 export async function backupAllProjectsAsZip(): Promise<void> {
-  if (!(window as any).JSZip) { alert('JSZip tidak tersedia.'); return; }
+  if (!isTauri() && !(window as any).JSZip) { alert('JSZip tidak tersedia.'); return; }
   // Corrupt files cannot be read into the ZIP, so skip them instead of failing
   // the whole backup; the dashboard already flags them.
   const projects = (state.dashboardProjects || []).filter((p: any) => !p.corrupt);
@@ -1321,6 +1386,35 @@ export async function backupAllProjectsAsZip(): Promise<void> {
   }
   try {
     flashHint('Menyiapkan backup semua proyek...', true);
+    const filename = `cstl_projects_backup_${new Date().toISOString().slice(0, 10)}.zip`;
+    // Native ZIP reads files directly. Merge any pending history in the JS path.
+    let nativeZip = isTauri();
+    if (nativeZip) {
+      for (const p of projects) {
+        const history = await projectArchive(p.id, null);
+        if (history.revision || history.sessions.length || history.runs !== '[]' || await hasWorkData(p.id)) {
+          nativeZip = false;
+          break;
+        }
+      }
+    }
+    if (nativeZip) {
+      if (activeAutoSavePromise) {
+        try { await activeAutoSavePromise; } catch (_) {}
+      }
+      if (button) button.textContent = `Mengemas ${projects.length} proyek...`;
+      const specs = projects.map((p: any) => ({
+        id: p.id,
+        name: p.name || p.id,
+      }));
+      const zipBytes = await nativeBackupAllProjectsZip(specs);
+      if (zipBytes) {
+        const blob = new Blob([zipBytes], { type: 'application/zip' });
+        await saveOrDownloadBlob(blob, filename);
+        flashHint('Backup semua proyek selesai.');
+        return;
+      }
+    }
     const zip = new (window as any).JSZip();
     const usedBackupNames = new Set<string>();
     for (let index = 0; index < projects.length; index++) {
@@ -1340,7 +1434,6 @@ export async function backupAllProjectsAsZip(): Promise<void> {
       zip.file(entryName, JSON.stringify(backupData));
     }
     const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-    const filename = `cstl_projects_backup_${new Date().toISOString().slice(0, 10)}.zip`;
     await saveOrDownloadBlob(blob, filename);
     flashHint('Backup semua proyek selesai.');
   } catch (e: any) {

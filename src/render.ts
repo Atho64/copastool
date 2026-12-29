@@ -895,7 +895,8 @@ export function onSaveLineEditor(): void {
   closeModal(ui.lineEditorModal as HTMLElement);
   updateEditedLine(l);
   import('./proofread').then(m => {
-    if ((ui.proofreadModal as HTMLElement).classList.contains('open')) m.renderProofreadResults(true);
+    m.invalidateProofreadIndex();
+    if ((ui.proofreadModal as HTMLElement).classList.contains('open')) void m.renderProofreadResults(true);
   });
   queueAutoSave();
 }
