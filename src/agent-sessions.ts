@@ -5,13 +5,22 @@
 import { state } from './state';
 import { t } from './i18n';
 import { activeArchive, updateArchive, type AgentArchive } from './agent-history-store';
+import type { PlanStep } from './agent-plan';
+import type { AgentRunSummary } from './agent-stop';
 
 export interface AgentSessionMeta {
   id: string;
   name: string;
   updatedAt: number;
   messageCount: number;
+  createdAt?: number;
+  parentId?: string;
+  branchFromIndex?: number;
+  plan?: PlanStep[];
+  stop?: AgentRunSummary | null;
 }
+
+type SessionProgress = Pick<AgentSessionMeta, 'plan' | 'stop' | 'parentId' | 'branchFromIndex'>;
 
 const SESSIONS_INDEX_KEY = (projectId: string) => `cstl_agent_sessions_${projectId || 'global'}`;
 const SESSION_DATA_KEY = (projectId: string, sessionId: string) => `cstl_agent_chat_${projectId || 'global'}_${sessionId}`;
@@ -89,6 +98,10 @@ export function listSessions(): AgentSessionMeta[] {
   return loadIndex().sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+export function getSessionMeta(sessionId: string): AgentSessionMeta | undefined {
+  return loadIndex().find(s => s.id === sessionId);
+}
+
 export function getSessionData(sessionId: string): string | null {
   const archive = activeArchive(state.currentProjectId);
   if (archive) return archive.sessions.find(s => s.id === sessionId)?.data ?? null;
@@ -119,7 +132,7 @@ export function deleteSessionData(sessionId: string): void {
   } catch { /* ignore */ }
 }
 
-function upsertIndex(sessionId: string, name: string, messageCount: number): void {
+function upsertIndex(sessionId: string, name: string, messageCount: number, progress: SessionProgress): void {
   const list = loadIndex();
   const existing = list.find(s => s.id === sessionId);
   if (existing) {
@@ -128,8 +141,10 @@ function upsertIndex(sessionId: string, name: string, messageCount: number): voi
     }
     existing.updatedAt = Date.now();
     existing.messageCount = messageCount;
+    Object.assign(existing, progress);
   } else {
-    list.push({ id: sessionId, name, updatedAt: Date.now(), messageCount });
+    const now = Date.now();
+    list.push({ id: sessionId, name, updatedAt: now, createdAt: now, messageCount, ...progress });
   }
   saveIndex(list);
 }
@@ -148,20 +163,22 @@ export function renameSession(sessionId: string, newName: string): void {
   saveIndex(list);
 }
 
-export function persistActiveSession(sessionId: string, name: string, serialized: string, messageCount: number): void {
+export function persistActiveSession(sessionId: string, name: string, serialized: string, messageCount: number, progress: SessionProgress = {}): void {
   const archive = activeArchive(state.currentProjectId);
   if (archive) {
     const existing = archive.sessions.find(s => s.id === sessionId);
-    if (existing?.data === serialized) return;
+    if (existing?.data === serialized && Object.entries(progress).every(([k, v]) =>
+      JSON.stringify(existing[k as keyof SessionProgress]) === JSON.stringify(v))) return;
+    const now = Date.now();
     const session = {
-      id: sessionId, data: serialized, updatedAt: Date.now(), messageCount,
+      ...existing, ...progress, id: sessionId, data: serialized, updatedAt: now, createdAt: existing?.createdAt ?? existing?.updatedAt ?? now, messageCount,
       name: existing?.name && existing.name !== 'Sesi baru' ? existing.name : name,
     };
     updateArchive(state.currentProjectId, { sessions: [...archive.sessions.filter(s => s.id !== sessionId), session] });
     return;
   }
   saveSessionData(sessionId, serialized);
-  upsertIndex(sessionId, name, messageCount);
+  upsertIndex(sessionId, name, messageCount, progress);
 }
 
 /** Auto session name from the first user message. */
@@ -190,15 +207,34 @@ export function renderSessionList(
     container.appendChild(empty);
     return;
   }
+  const children = new Map<string, AgentSessionMeta[]>();
+  const ids = new Set(sessions.map(s => s.id));
   for (const s of sessions) {
+    const parent = s.parentId && ids.has(s.parentId) ? s.parentId : '';
+    const group = children.get(parent);
+    if (group) group.push(s);
+    else children.set(parent, [s]);
+  }
+  const visited = new Set<string>();
+  function* tree(group: AgentSessionMeta[], depth: number): Generator<{ s: AgentSessionMeta; depth: number }> {
+    for (const s of group) {
+      if (visited.has(s.id)) continue;
+      visited.add(s.id);
+      yield { s, depth };
+      yield* tree(children.get(s.id) ?? [], depth + 1);
+    }
+  }
+  for (const { s, depth } of tree([...(children.get('') ?? []), ...sessions.filter(s => s.parentId)], 0)) {
     const row = document.createElement('div');
     row.className = 'agent-session-row' + (s.id === activeId ? ' active' : '');
+    row.style.marginInlineStart = `${Math.min(depth, 4) * 8}px`;
 
     const nameBtn = document.createElement('button');
     nameBtn.type = 'button';
     nameBtn.className = 'agent-session-name';
     nameBtn.title = t(s.messageCount === 1 ? '1 pesan, klik untuk buka' : '{n} pesan, klik untuk buka', { n: s.messageCount });
-    nameBtn.textContent = s.name === 'Sesi baru' ? t(s.name) : s.name;
+    nameBtn.textContent = (s.parentId ? `${t('Cabang')}: ` : '') + (s.name === 'Sesi baru' ? t(s.name) : s.name);
+    if (s.id === activeId) nameBtn.setAttribute('aria-current', 'true');
     nameBtn.addEventListener('click', () => callbacks.onSwitch(s.id));
 
     const startRename = () => {

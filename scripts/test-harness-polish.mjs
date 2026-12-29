@@ -827,6 +827,47 @@ async function main() {
     check(sawFallbackMsg, 'failing AI summarizer falls back to local compaction and keeps run going');
   }
 
+  section('Plan and session branches');
+  {
+    const env = createRuntime(makeDocument());
+    const history = env.load('agent-history-store'), sessions = env.load('agent-sessions');
+    const agent = env.load('ai-agent'), plan = env.load('agent-plan'), api = env.load('ai-client');
+    const project = env.state.currentProjectId;
+    history.bindArchive(project, { version: 1, revision: 0, activeId: '', sessions: [], runs: '[]' }, () => {});
+    const parent = agent.createNewSession();
+    plan.toolSetPlan(['Baca naskah', 'Terapkan gelombang']);
+    plan.toolUpdatePlanStep(1, 'done');
+    const first = { role: 'user', content: 'Baca bab 1' };
+    agent.chatHistory.push(first,
+      { role: 'assistant', content: '', _internal: true, _nativeToolCalls: [{ id: 'x', name: 'getLines', arguments: {} }] },
+      { role: 'user', content: 'hasil lengkap', _internal: true, _toolCallId: 'x', _toolName: 'getLines' },
+      { role: 'assistant', content: 'Cabang di sini' },
+      { role: 'user', content: 'Hanya di asal' },
+    );
+    env.setFetch(async () => sseResponse([{ choices: [{ delta: { content: 'Terpotong' }, finish_reason: 'length' }] }, '[DONE]']));
+    await agent.sendAgentMessage('Teruskan', () => {});
+    check(plan.getPlanSnapshot().map(s => s.status).join() === 'done,failed', 'token limit fails active step without erasing completed work');
+    const before = sessions.getSessionData(parent);
+    const branch = agent.forkAgentSession(agent.chatHistory.find(m => m.content === 'Cabang di sini'));
+    check(branch && sessions.getSessionMeta(branch)?.parentId === parent && sessions.getSessionData(parent) === before,
+      'branch preserves original history and parent');
+    const branchHistory = JSON.parse(sessions.getSessionData(branch));
+    check(branchHistory[2]._toolCallId === 'x' && branchHistory.at(-1).content === 'Cabang di sini'
+      && !branchHistory.some(m => m.content === 'Hanya di asal'), 'branch includes only prefix with complete tool exchange');
+    agent.chatHistory.push({ role: 'user', content: 'Lanjut cabang' });
+    agent.saveChatHistory();
+    const persisted = JSON.parse(JSON.stringify(history.archiveFields(history.activeArchive(project))));
+    history.releaseArchive(project);
+    history.bindArchive(project, await history.readArchive(project, persisted), () => {});
+    agent.loadChatHistory();
+    check(agent.getActiveSessionId() === branch && sessions.getSessionMeta(branch)?.branchFromIndex === 3
+      && agent.chatHistory.some(m => m.content === 'Lanjut cabang'), 'restart reopens branch and keeps branch point after save');
+    agent.switchToSession(parent);
+    check(agent.getLastAgentRunSummary()?.reason === 'token_limit' && plan.getPlanSnapshot()[1]?.status === 'failed',
+      'original plan and stop reason are restored when switching back');
+    void api;
+  }
+
   section('Gate and question integrity');
   {
     // Ensure ai-client/ai-agent bindings restored cleanly by reloading check.

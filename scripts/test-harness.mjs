@@ -174,6 +174,7 @@ modules['./i18n'] = {
   t: (text, args) => (chatLang === 'en' ? chatEnglish[text] || text : text)
     .replace(/\{(\w+)\}/g, (s, key) => String(args?.[key] ?? s)),
 };
+loadTs('agent-plan');
 const skillApproval = loadTs('skill-approval');
 modules['./skill-approval'] = skillApproval;
 
@@ -392,7 +393,12 @@ modules['./ai-client'] = aiClient;
 const agentContext = loadTs('agent-context', { './state': stateModule });
 modules['./agent-context'] = agentContext;
 modules['./agent-plan'] = {
-  resetPlanForNewRun() {},
+  restorePlan() {},
+  getPlanSnapshot: () => [],
+  getPlanPromptSection: () => '',
+  failActivePlanStep() {},
+  drainSteerMessages: () => null,
+  beginPlanActivity: () => () => {},
   setAgentRunning() {},
   isAgentRunning: () => false,
   toolSetPlan: () => 'Rencana dibuat.',
@@ -403,6 +409,7 @@ modules['./agent-sessions'] = {
   getActiveSessionPointer: () => '',
   writeSessionPointer() {},
   getSessionData: () => null,
+  getSessionMeta: () => undefined,
   deleteSessionData() {},
   deriveSessionName: text => String(text || 'Sesi baru').slice(0, 32),
   legacyChatKey: () => 'test_agent_chat',

@@ -3349,22 +3349,17 @@ h3 .lucide-icon { width: 18px; height: 18px; vertical-align: -3px; margin-right:
   color: var(--primary);
 }
 
-.agent-plan-card {
-  border-color: var(--primary);
-}
-.agent-plan-title {
-  font-weight: 700;
-  font-size: 12px;
-  margin-bottom: 6px;
-  color: var(--primary);
-}
-.agent-plan-step {
-  font-size: 12px;
-  line-height: 1.7;
-}
-.agent-plan-step.done { color: var(--muted); text-decoration: line-through; }
-.agent-plan-step.active { color: var(--text); font-weight: 600; }
-.agent-plan-step.pending { color: var(--muted); }
+.agent-todo { min-width: 0; padding: 8px 12px; border-bottom: 1px solid var(--line-2); background: var(--panel); }
+.agent-todo-head { display: flex; justify-content: space-between; gap: 8px; color: var(--text); font-size: 13px; }
+.agent-todo-head span { color: var(--muted); }
+.agent-todo-steps { max-height: min(20vh, 132px); overflow: auto; list-style: none; padding: 0; margin: 4px 0 0; }
+.agent-todo-step { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: 8px; padding: 3px 0; font-size: 12px; overflow-wrap: anywhere; }
+.agent-todo-step strong { color: var(--muted); }
+.agent-todo-step.is-active strong { color: var(--primary); }
+.agent-todo-step.is-failed strong { color: var(--danger-text); }
+#btnAgentTodo[hidden], .agent-todo[hidden] { display: none; }
+.agent-branch-action { display: block; margin-top: 6px; }
+@media (pointer: coarse) { .agent-branch-action, #btnClearAiCache { min-height: 44px; } }
 
 .agent-token-meter {
   font-size: 10.5px;
@@ -5485,8 +5480,7 @@ h3 .lucide-icon { width: 18px; height: 18px; vertical-align: -3px; margin-right:
 .agent-markdown img { max-width: 100%; height: auto; }
 .agent-glossary-diff { margin-top: 8px; }
 .chat-history .agent-question-card,
-.chat-history .agent-mutation-card,
-.chat-history .agent-plan-card {
+.chat-history .agent-mutation-card {
   width: min(760px, 100%);
   max-width: 100%;
   border-color: var(--line-2);
@@ -6739,7 +6733,6 @@ input[type="search"]:focus-visible {
 .gate-line-link,
 .gate-badge,
 .agent-question-answered,
-.agent-plan-title,
 .agent-report > summary::marker,
 .agent-expand,
 .agent-collapse,

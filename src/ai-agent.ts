@@ -5,9 +5,9 @@ import * as GlossaryModule from './glossary';
 import { reviewChangedLines, logDecision } from './harness-state';
 import { state, ui, isTranslated } from './state';
 import { scrollPreviewToLine } from './selection';
-import { getSessionData, deleteSessionData, deriveSessionName, legacyChatKey, persistActiveSession, renderSessionList, renameSession, getActiveSessionPointer, writeSessionPointer } from './agent-sessions';
+import { getSessionData, getSessionMeta, deleteSessionData, deriveSessionName, legacyChatKey, persistActiveSession, renderSessionList, renameSession, getActiveSessionPointer, writeSessionPointer } from './agent-sessions';
 import { activeArchive } from './agent-history-store';
-import { isAgentRunning, planTranscript, resetPlanForNewRun, setAgentRunning } from './agent-plan';
+import { failActivePlanStep, getPlanPromptSection, getPlanSnapshot, isAgentRunning, restorePlan, setAgentRunning, drainSteerMessages } from './agent-plan';
 import { prepareMutation, translationFields, type TranslationUpdate } from './agent-mutations';
 import { applyAgentTranslations, clearAgentTranslations, onUndoLastApply, onRedoLastUndo } from './translate';
 import { projectIsClosing, queueAutoSave } from './project';
@@ -304,7 +304,7 @@ function persistCurrentSession(): void {
   // Share ordinary messages between the transcript and model context. Internal
   // tool exchanges are model-only and archived transcript entries are UI-only.
   const history = chatHistory.filter(m => m.role !== 'system');
-  persistActiveSession(activeSessionId, name, JSON.stringify(history), toSave.length);
+  persistActiveSession(activeSessionId, name, JSON.stringify(history), toSave.length, { plan: getPlanSnapshot(), stop: lastAgentRunSummary });
 }
 
 function deriveSessionNameFromHistory(msgs: { role: string; content: string }[]): string {
@@ -322,7 +322,6 @@ export function createNewSession(): string {
   return activeSessionId;
 }
 
-/** Persists the current session, then loads the target. Null when not found. */
 const IMPORTANT_MARKDOWN_FILES: Record<string, true> = {
   'voice_preview.md': true,
   'catatan_cerita.md': true,
@@ -423,8 +422,10 @@ export function switchToSession(sessionId: string): SavedChatMessage[] | null {
   const raw = getSessionData(sessionId);
   const messages = raw === null ? null : readSession(raw);
   if (!messages) return null;
+  if (sessionId !== activeSessionId) persistCurrentSession();
   resetSessionCacheUsageStats();
   activeSessionId = sessionId;
+  restoreSessionProgress(sessionId);
   saveActiveSessionPointer();
   syncSubagentSession();
   return messages;
@@ -447,10 +448,10 @@ export function saveChatHistory(): void {
 export function loadChatHistory(): void {
   if (isAgentRunning()) return;
   resetSessionCacheUsageStats();
-  try { (globalThis as any).__cstlAgentPlanReset?.(); } catch {}
+  activeSessionId = getActiveSessionPointer();
+  restoreSessionProgress(activeSessionId);
   chatHistory.length = 0;
   chatHistory.push({ role: 'system', content: buildSystemPrompt() });
-  activeSessionId = getActiveSessionPointer();
   const raw = activeSessionId ? getSessionData(activeSessionId) : null;
   if (raw !== null) {
     const messages = readSession(raw);
@@ -475,7 +476,7 @@ export function loadChatHistory(): void {
 
 /** Resets in-memory history, DOM view and token meter without deleting stored sessions. */
 function resetChatView(): void {
-  try { (globalThis as any).__cstlAgentPlanReset?.(); } catch {}
+  restoreSessionProgress('');
   chatHistory.length = 0;
   chatHistory.push({ role: 'system', content: buildSystemPrompt() });
   const historyEl = ui.agentChatHistory as HTMLElement;
@@ -497,6 +498,57 @@ export function clearChatHistory(): void {
   resetChatView();
   syncSubagentSession();
   renderSessionsPanel();
+}
+
+function restoreSessionProgress(id: string): void {
+  const meta = id ? getSessionMeta(id) : undefined;
+  restorePlan(meta?.plan);
+  lastAgentRunSummary = typeof meta?.stop?.message === 'string' ? meta.stop : null;
+}
+
+export function forkAgentSession(message: ChatMessage): string | null {
+  if (isAgentRunning()) return null;
+  const history = chatHistory.filter(m => m.role !== 'system');
+  const index = history.indexOf(message);
+  if (index < 0 || message._internal || message._displayOnly) return null;
+  const prefix = readSession(JSON.stringify(history.slice(0, index + 1)));
+  if (!prefix?.length) return null;
+  if (!activeSessionId) createNewSession();
+  persistCurrentSession();
+  const parentId = activeSessionId;
+  const id = createNewSession();
+  const visible = prefix.filter(m => !m._internal);
+  persistActiveSession(id, deriveSessionNameFromHistory(visible), JSON.stringify(prefix), visible.length, { parentId, branchFromIndex: index });
+  resetChatView();
+  appendSavedMessages(prefix);
+  renderChatHistory();
+  renderSessionsPanel();
+  void updateTokenMeter();
+  return id;
+}
+
+function attachBranchAction(el: HTMLElement, message: ChatMessage): void {
+  if (message._displayOnly || message._internal || !message.content.trim()) return;
+  const action = document.createElement('button');
+  action.type = 'button';
+  action.className = 'agent-branch-action btn btn-outline btn-xs';
+  action.textContent = t('Cabangkan dari sini');
+  action.addEventListener('click', () => {
+    if (forkAgentSession(message)) (ui.agentInput as HTMLElement | undefined)?.focus();
+  });
+  el.appendChild(action);
+}
+
+export function attachLatestBranchActions(user: HTMLElement, reply: HTMLElement, text: string): void {
+  for (let i = chatHistory.length - 1; i >= 0; i--) {
+    const m = chatHistory[i];
+    if (m.role === 'user' && !m._internal && !m._displayOnly && m.content === text) {
+      attachBranchAction(user, m);
+      break;
+    }
+  }
+  const last = chatHistory.at(-1);
+  if (last?.role === 'assistant' && reply.classList.contains('assistant')) attachBranchAction(reply, last);
 }
 
 export function renderChatHistory(): void {
@@ -527,7 +579,15 @@ export function renderChatHistory(): void {
       setAgentMessageHtml(div, m.content, false, m._artifact);
       if (!div.innerHTML) continue;
     }
+    attachBranchAction(div, m);
     historyEl.appendChild(div);
+    hasContent = true;
+  }
+  if (lastAgentRunSummary?.reason && lastAgentRunSummary.reason !== 'completed') {
+    const stop = document.createElement('div');
+    stop.className = 'agent-msg system';
+    stop.textContent = lastAgentRunSummary.message;
+    historyEl.appendChild(stop);
     hasContent = true;
   }
   if (!hasContent) {
@@ -2347,7 +2407,6 @@ export function renderSessionsPanel(): void {
     onSwitch: (id) => {
       const msgs = switchToSession(id);
       if (msgs === null) return;
-      try { (globalThis as any).__cstlAgentPlanReset?.(); } catch {}
       chatHistory.length = 0;
       chatHistory.push({ role: 'system', content: buildSystemPrompt() });
       appendSavedMessages(msgs);
@@ -2401,12 +2460,7 @@ function buildSystemPrompt(): string {
   const total = visible.length;
   const rawTotal = state.lines.length;
   const translated = visible.filter(l => l.is_translated).length;
-  // The plan checklist is read through a global side-channel because agent-plan
-  // is imported lazily to avoid a cycle; it has no import-time dependency here.
-  let planSection = '';
-  try {
-    planSection = (globalThis as any).__cstlAgentPlanPrompt?.() || '';
-  } catch { /* plan module not loaded yet */ }
+  const planSection = getPlanPromptSection();
   const skillsSection = buildAgentSkillPromptSection();
 
   return `Kamu adalah CSTL AI Agent, asisten terjemahan visual novel yang terintegrasi di dalam aplikasi CSTL Visual Novel Translation Editor. Kamu membantu pengguna menerjemahkan skrip, menjawab pertanyaan tentang proyek, menganalisis kualitas terjemahan, dan memodifikasi data terjemahan. Workflow utama adalah Copas-Skill yang terpasang native; jika skill aktif di bawah menyediakan helper Python, ikuti alurnya dan jangan membuat pipeline tandingan. Mode H/A/B/C cukup disebut pengguna di chat, bukan dipilih lewat menu; tidak ada mode copy-paste.
@@ -2437,7 +2491,7 @@ function buildSystemPrompt(): string {
 | delegateAgent(task, max_turns?) | Spawn subagent otonom untuk SATU tugas yang punya deliverable jelas. Budget mengikuti Agent Max Turns, max_turns menimpanya, dan 0 berarti unlimited. Subagent wajib mengakhiri hasil dengan FINAL: atau BLOCKED:. Untuk proyek 20K+ baris TIDAK perlu pecah manual, langsung delegasikan keseluruhan |
 | askUser(question, options?) | TANYA USER dengan kartu pertanyaan interaktif (tombol pilihan). Loop agent berhenti sampai user menjawab. WAJIB dipakai (bukan nanya lewat teks) saat butuh keputusan/klarifikasi penting: pilihan nama, konfirmasi aksi besar, instruksi ambigu. options = array maks 6 pilihan singkat, boleh kosong untuk jawaban bebas |
 | setPlan(steps) | TAMPILKAN RENCANA sebagai checklist live di chat. WAJIB dipanggil di awal tugas multi-langkah (2+ langkah): langkah 1-6, ringkas & konkret. Contoh: setPlan(["Baca glosarium & nama karakter", "Analisis bab 1-5", "Terapkan perbaikan", "Verifikasi hasil"])
-| updatePlanStep(step, status) | Update status langkah rencana: step = nomor (1-based), status = pending/active/done. Panggil SETIAP kali pindah langkah |
+| updatePlanStep(step, status) | Update status langkah rencana: step = nomor (1-based), status = pending/active/done/failed. Panggil SETIAP kali pindah langkah |
 | completePlan() | Tandai semua langkah selesai (panggil sebelum jawaban final tugas) |
 | delegateGlossaryExtract(queries, source?) | Ekstrak glosarium paralel dari beberapa VN/anime |
 | delegateAgents(tasks) | Spawn maks 6 subagent untuk tugas INDEPENDEN. Setiap task wajib berisi scope dan deliverable konkret, bukan hanya "Tugas 1/2/3". Semua laporan FINAL/BLOCKED dibaca kembali |
@@ -2512,13 +2566,6 @@ ${buildMemoryPromptSection()}
 ${planSection}`;
 }
 
-/** Drain queued steering messages (typed mid-run by the user). */
-function drainSteer(): string | null {
-  try {
-    const m = (globalThis as any).__cstlAgentSteer;
-    return m?.drain?.() ?? null;
-  } catch { return null; }
-}
 
 /** Detect context-length failures across providers (HTTP 400/413 bodies vary). */
 function isContextLengthError(err: any): boolean {
@@ -2601,6 +2648,7 @@ export async function sendAgentMessage(
     const item: AgentRunSummary = { reason, detail, message, loopCount };
     summary = item;
     lastAgentRunSummary = item;
+    if (reason !== 'completed') failActivePlanStep(message);
     if (reason !== 'completed' && !overrides?.silent) onUpdate(message, 'system', { stopReason: reason });
     return item;
   };
@@ -2631,7 +2679,6 @@ export async function sendAgentMessage(
       : Math.min(999, Math.max(3, configuredTurns));
 
     let emergencyCompactedThisTurn = false;
-    let planEntry: ChatMessage | undefined;
     const publishedArtifacts = new Map<string, string>();
     const publishArtifact: HarnessArtifactHandler = (artifact) => {
       if (artifact.kind === 'markdown' && !isImportantHarnessMarkdown(artifact.name)) return;
@@ -2816,13 +2863,6 @@ export async function sendAgentMessage(
             if (call.name === 'askUser' && !output.startsWith('Error:')) {
               chatHistory.push({ role: 'user', content: output, _displayOnly: true });
             }
-            if (['setPlan', 'updatePlanStep', 'completePlan'].includes(call.name) && !output.startsWith('Error:')) {
-              if (!planEntry || call.name === 'setPlan') {
-                planEntry = { role: 'assistant', content: '', _displayOnly: true };
-                chatHistory.push(planEntry);
-              }
-              planEntry.content = '**' + t('Rencana') + '**\n' + planTranscript();
-            }
           }
         }
 
@@ -2863,7 +2903,7 @@ export async function sendAgentMessage(
           void err;
         }
 
-        const steer = drainSteer();
+        const steer = drainSteerMessages();
         if (steer) {
           chatHistory.push({ role: 'user', content: steer, _internal: true });
           saveChatHistory();
@@ -2897,7 +2937,7 @@ export async function sendAgentMessage(
       } catch { /* decision log must never break chat cleanup */ }
     }
     void summary;
-    const pending = drainSteer();
+    const pending = drainSteerMessages();
     if (pending) {
       // Do not silently swallow a mid-run steering message typed right before
       // exit: return it as a visible display row so the user sees it.

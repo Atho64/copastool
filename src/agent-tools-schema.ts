@@ -159,7 +159,7 @@ export const AGENT_TOOL_SCHEMAS: ToolSchema[] = [
   }, ['steps'])),
   S('updatePlanStep', 'Update status langkah rencana.', obj({
     step: num('Nomor langkah (1-based)'),
-    status: str('pending | active | done'),
+    status: str('pending | active | done | failed'),
   }, ['step', 'status'])),
   S('completePlan', 'Tandai semua langkah selesai.', obj({})),
   S('searchVn', 'Cari VN/anime by nama (vndb/anilist).', obj({

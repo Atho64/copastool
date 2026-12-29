@@ -1564,7 +1564,10 @@ if (ui.settingsCheckSimilarity) {
       if (sendBtn) sendBtn.disabled = false;
       if (stopBtn) stopBtn.style.display = 'none';
       input.focus();
-      import('./ai-agent').then(m => m.updateTokenMeter()).catch(() => {});
+      import('./ai-agent').then(m => {
+        if (userDiv.isConnected) m.attachLatestBranchActions(userDiv, respDiv, text);
+        void m.updateTokenMeter();
+      }).catch(() => {});
       import('./harness-ui').then(m => m.renderHarnessPanel()).catch(() => {});
     }
   };
@@ -1583,6 +1586,10 @@ if (ui.settingsCheckSimilarity) {
     import('./ai-agent').then(m => m.startNewSession()).catch(() => {});
   });
 
+  document.getElementById('btnAgentTodo')?.addEventListener('click', async () => {
+    const { isPlanHidden, setPlanHidden } = await import('./agent-plan');
+    setPlanHidden(!isPlanHidden());
+  });
   ui.btnAgentSend?.addEventListener('click', doAgentSend);
   // Stop is scoped to the Chat run and its subagents. Auto Translate / Auto
   // Glossary running in their own scopes are never cancelled by this button.

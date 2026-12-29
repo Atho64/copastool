@@ -1,6 +1,8 @@
 // @module skill-approval.ts: approval cards rendered inside the Chat page gate
 // area (skill tool permissions and MCP mutations).
 
+import { beginPlanActivity } from './agent-plan';
+
 export interface ApprovalCardRequest {
   requireReview?: boolean;
   isCancelled?: () => boolean;
@@ -51,6 +53,7 @@ export function requestApprovalCard(req: ApprovalCardRequest): Promise<SkillAppr
   if (!area) return Promise.resolve({ approved: !req.requireReview });
 
   return new Promise(resolve => {
+    const finishTodo = beginPlanActivity(req.title);
     pendingCount++;
     const card = document.createElement('section');
     card.className = 'gate-card gate-skill-approval';
@@ -122,6 +125,7 @@ export function requestApprovalCard(req: ApprovalCardRequest): Promise<SkillAppr
       card.remove();
       const areaVisible = area.hidden === false;
       if (areaVisible) area.style.display = area.querySelector('.gate-card') ? 'flex' : 'none';
+      finishTodo(approved ? 'done' : 'failed', approved ? 'Disetujui' : 'Tidak diterapkan');
       resolve({ approved, cancelled: !approved });
     };
     activeCancels.add(cancel);

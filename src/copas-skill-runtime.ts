@@ -4,6 +4,7 @@
 // open project (human_locked lines are never overwritten).
 
 import { withSkillWork } from './skill-work-queue';
+import { beginPlanActivity } from './agent-plan';
 import { isAndroidPlatform } from './platform';
 import { requestApprovalCard } from './skill-approval';
 import { t } from './i18n';
@@ -361,15 +362,18 @@ export async function runCopasCliTool(
     if (denied) return `Error: ${denied.error || 'Pemanggilan tool ditolak pengguna.'}`;
   }
 
+  const finishTodo = beginPlanActivity(`${parsed.module.replace(/^cstl_translate\./, '')} ${parsed.args[0] || ''}`.trim());
   try {
     return await withSkillWork(projectId, async () => {
       if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
       await ensureBuiltinSkillsInstalled();
       if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
-      return executeCopasCommand(projectId, skill, tool, parsed, onArtifact);
+      return executeCopasCommand(projectId, skill, tool, parsed, onArtifact, finishTodo);
     });
   } catch (err) {
-    return 'Error: ' + (err instanceof Error ? err.message : String(err));
+    const message = err instanceof Error ? err.message : String(err);
+    finishTodo('failed', message);
+    return 'Error: ' + message;
   }
 }
 
@@ -378,7 +382,8 @@ async function executeCopasCommand(
   skill: InstalledSkill,
   tool: InstalledSkill['tools'][number],
   parsed: { module: string; args: string[] },
-  onArtifact?: HarnessArtifactHandler,
+  onArtifact: HarnessArtifactHandler | undefined,
+  finishTodo: ReturnType<typeof beginPlanActivity>,
 ): Promise<string> {
   const before = await exportProjectToWorkdir();
   if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
@@ -392,6 +397,7 @@ async function executeCopasCommand(
     const epoch = currentAbortEpoch();
     const preview = await run([...args, '--preview-json']);
     if (preview.exitCode !== 0 || preview.timedOut || preview.truncated) {
+      finishTodo('failed', 'Pratinjau tidak tersedia');
       return 'Error: ' + clipOutput(preview.stdout || preview.stderr || 'Copilot preview unavailable');
     }
     const plan = JSON.parse(preview.stdout) as {
@@ -399,7 +405,10 @@ async function executeCopasCommand(
       preview: Array<{ line_num: number; before: string; after: string }>;
       skipped: number;
     };
-    if (!plan.preview.length) return `Copilot: applied=0, locked=0, skipped=${plan.skipped}`;
+    if (!plan.preview.length) {
+      finishTodo('done', 'Tidak ada perubahan');
+      return `Copilot: applied=0, locked=0, skipped=${plan.skipped}`;
+    }
     const stale = () => projectId !== state.currentProjectId || epoch !== currentAbortEpoch()
       || plan.preview.some(row => {
         const line = state.lineByNum.get(row.line_num);
@@ -408,7 +417,10 @@ async function executeCopasCommand(
           || escapeStoredNewlines(line.trans_message || '') !== original.trans_message
           || (line.trans_name ?? null) !== original.trans_name || line.is_translated !== original.is_translated;
       });
-    if (stale()) return 'Error: Copilot preview expired.';
+    if (stale()) {
+      finishTodo('failed', 'Pratinjau kedaluwarsa');
+      return 'Error: Copilot preview expired.';
+    }
     const answer = await requestApprovalCard({
       requireReview: true,
       isCancelled: stale,
@@ -420,7 +432,10 @@ async function executeCopasCommand(
       confirmLabel: t('Terapkan dan kunci'),
       denyLabel: t('Batal'),
     });
-    if (!answer.approved || stale()) return 'Copilot cancelled. No changes or locks applied.';
+    if (!answer.approved || stale()) {
+      finishTodo('failed', 'Perubahan tidak diterapkan');
+      return 'Copilot cancelled. No changes or locks applied.';
+    }
     args = [...args, '--expected-preview', plan.preview_id];
   }
   const result = await run(args);
@@ -448,6 +463,9 @@ async function executeCopasCommand(
     if (syncNote) parts.push(`sinkronisasi proyek: ${syncNote}`);
     else parts.push('sinkronisasi proyek: tidak ada perubahan pada project.copas');
   }
+  if (partial) finishTodo('failed', 'Sebagian baris ditolak');
+  else if (result.timedOut || result.exitCode !== 0) finishTodo('failed', result.timedOut ? 'Waktu habis' : `Kode keluar ${result.exitCode ?? 'tidak diketahui'}`);
+  else finishTodo('done');
   return parts.join('\n\n');
 }
 

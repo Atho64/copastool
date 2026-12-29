@@ -1,20 +1,4 @@
-// @module agent-plan.ts: plan-first todo checklist and steering for the AI Agent.
-// The agent declares a plan via setPlan, updates it via updatePlanStep /
-// completePlan, and it renders as a live checklist. Steering queues user messages
-// typed mid-run and injects them after the current turn.
-
 import { t } from './i18n';
-import { ui } from './state';
-
-// Side-channel so ai-agent's buildSystemPrompt can include the plan section
-// without a circular static import.
-(globalThis as any).__cstlAgentPlanPrompt = () => getPlanPromptSection();
-(globalThis as any).__cstlAgentPlanReset = () => resetPlanForNewRun();
-(globalThis as any).__cstlAgentSteer = {
-  drain: () => drainSteerMessages(),
-  hasQueued: () => hasQueuedSteerMessages(),
-  queue: (text: string) => queueSteerMessage(text),
-};
 
 let agentRunning = false;
 
@@ -27,7 +11,7 @@ export function setAgentRunning(running: boolean): void {
   agentRunning = running;
   if (typeof document === 'undefined') return;
   for (const button of document.querySelectorAll<HTMLButtonElement>(
-    '#btnAgentNewSession, #btnAgentClear, #btnBackToDashboard, #agentSessionsList button',
+    '#btnAgentNewSession, #btnAgentClear, #btnBackToDashboard, #agentSessionsList button, .agent-branch-action',
   )) {
     button.disabled = running;
   }
@@ -37,120 +21,123 @@ export function setAgentRunning(running: boolean): void {
 
 export interface PlanStep {
   text: string;
-  status: 'pending' | 'active' | 'done';
+  status: 'pending' | 'active' | 'done' | 'failed';
+  detail?: string;
 }
 
-interface PlanState {
-  steps: PlanStep[];
-  /** Chat element currently rendering the checklist (re-painted on change). */
-  el: HTMLElement | null;
-  /** True once the plan is considered finished (all done or cancelled). */
-  settled: boolean;
+const labels = { pending: 'Menunggu', active: 'Berjalan', done: 'Selesai', failed: 'Gagal' };
+let steps: PlanStep[] = [];
+let hidden = false;
+try { hidden = localStorage.getItem('cstl_chat_todo_hidden') === '1'; } catch { /* Session only. */ }
+const activities = new Set<PlanStep>();
+let latest: PlanStep | undefined;
+
+export function isPlanHidden(): boolean { return hidden; }
+
+export function setPlanHidden(value: boolean): void {
+  hidden = value;
+  try { localStorage.setItem('cstl_chat_todo_hidden', value ? '1' : '0'); } catch { /* Session only. */ }
+  renderAgentPlan();
 }
 
-let plan: PlanState | null = null;
-
-/** Reset so a finished plan from the previous run does not linger. */
-export function resetPlanForNewRun(): void {
-  plan = null;
+export function getPlanSnapshot(): PlanStep[] {
+  return steps.map(s => ({ ...s }));
 }
 
-function renderPlan(): void {
-  if (!plan) return;
-  let el = plan.el;
-  if (!el || !el.isConnected) {
-    const historyEl = ui.agentChatHistory as HTMLElement | null;
-    if (!historyEl) return;
-    el = historyEl.querySelector('.agent-plan-card:not([data-settled])') as HTMLElement | null;
-    if (!el) {
-      el = document.createElement('div');
-      el.className = 'agent-msg assistant agent-plan-card';
-      historyEl.appendChild(el);
-    }
-    plan.el = el;
-  }
-  el.innerHTML = '';
-  const title = document.createElement('div');
-  title.className = 'agent-plan-title';
-  title.dataset.chatLabel = 'Rencana';
-  title.textContent = t('Rencana');
-  el.appendChild(title);
-  const list = document.createElement('div');
-  list.className = 'agent-plan-steps';
-  plan.steps.forEach((s, i) => {
-    const row = document.createElement('div');
-    row.className = `agent-plan-step ${s.status}`;
-    const mark = s.status === 'done' ? '[x]' : s.status === 'active' ? '[~]' : '[ ]';
-    row.textContent = `${mark} ${i + 1}. ${s.text}`;
+export function restorePlan(snapshot?: unknown): void {
+  steps = Array.isArray(snapshot) ? snapshot.slice(0, 12).flatMap(item =>
+    typeof item?.text === 'string' && Object.hasOwn(labels, item.status)
+      ? [{ text: item.text.slice(0, 500), status: item.status, ...(typeof item.detail === 'string' ? { detail: item.detail.slice(0, 500) } : {}) }]
+      : [],
+  ) : [];
+  latest = undefined;
+  activities.clear();
+  renderAgentPlan();
+}
+
+export function renderAgentPlan(): void {
+  if (typeof document === 'undefined') return;
+  const bar = document.getElementById('agentTodoBar');
+  const list = document.getElementById('agentTodoSteps');
+  const toggle = document.getElementById('btnAgentTodo');
+  if (!bar || !list || !toggle) return;
+  const work = activities.size ? [...activities].at(-1) : latest;
+  const empty = !steps.length && !work;
+  toggle.hidden = empty;
+  toggle.setAttribute('aria-expanded', String(!hidden && !empty));
+  bar.hidden = empty || hidden;
+  const summary = document.getElementById('agentTodoSummary');
+  if (summary) summary.textContent = steps.length ? `${steps.filter(s => s.status === 'done').length}/${steps.length} ${t('selesai')}` : '';
+  list.replaceChildren();
+  if (bar.hidden) return;
+  for (const step of work ? [...steps, work] : steps) {
+    const row = document.createElement('li');
+    row.className = `agent-todo-step is-${step.status}`;
+    const status = document.createElement('strong');
+    status.textContent = t(labels[step.status]);
+    const text = document.createElement('span');
+    text.textContent = step.detail ? `${step.text}: ${step.detail}` : step.text;
+    row.append(status, text);
     list.appendChild(row);
-  });
-  el.appendChild(list);
-  const historyEl = ui.agentChatHistory as HTMLElement | null;
-  if (historyEl) historyEl.scrollTop = historyEl.scrollHeight;
-}
-
-function settlePlanIfDone(): void {
-  if (!plan) return;
-  if (plan.steps.every(s => s.status === 'done') || plan.steps.every(s => s.status !== 'active' && s.status !== 'pending')) {
-    if (plan.el) plan.el.dataset.settled = '1';
-    plan.settled = true;
   }
 }
 
-export function toolSetPlan(steps: unknown): string {
-  if (!Array.isArray(steps) || !steps.length) return 'Error: steps harus array of strings.';
-  const texts = steps.map(s => String(s).trim()).filter(Boolean).slice(0, 12);
+export function beginPlanActivity(text: string): (status: 'done' | 'failed', detail?: string) => void {
+  const item: PlanStep = { text, status: 'active' };
+  activities.add(item);
+  renderAgentPlan();
+  return (status, detail) => {
+    if (!activities.delete(item)) return;
+    latest = { text, status, detail };
+    renderAgentPlan();
+  };
+}
+
+export function failActivePlanStep(detail: string): void {
+  const step = steps.find(s => s.status === 'active');
+  if (!step) return;
+  step.status = 'failed';
+  step.detail = detail;
+  renderAgentPlan();
+}
+
+export function toolSetPlan(input: unknown): string {
+  if (!Array.isArray(input)) return 'Error: steps harus array of strings.';
+  const texts = input.filter((s): s is string => typeof s === 'string').map(s => s.trim().slice(0, 500)).filter(Boolean).slice(0, 12);
   if (!texts.length) return 'Error: steps tidak boleh kosong.';
-  plan = { steps: texts.map(t => ({ text: t, status: 'pending' })), el: null, settled: false };
-  if (plan.steps.length) plan.steps[0].status = 'active';
-  renderPlan();
-  return `Rencana ${texts.length} langkah ditampilkan. Update progres dengan updatePlanStep(index, status); status: pending | active | done.`;
+  steps = texts.map((text, index) => ({ text, status: index === 0 ? 'active' : 'pending' }));
+  renderAgentPlan();
+  return `Rencana ${texts.length} langkah ditampilkan. Panggil updatePlanStep untuk melaporkan progres.`;
 }
 
 export function toolUpdatePlanStep(index: number, status: string): string {
-  if (!plan) return 'Error: belum ada rencana aktif, panggil setPlan dulu.';
-  const i = Math.trunc(Number(index));
-  if (!Number.isInteger(i) || i < 1 || i > plan.steps.length) {
-    return `Error: index harus 1–${plan.steps.length}.`;
+  if (!steps.length) return 'Error: belum ada rencana, panggil setPlan dulu.';
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 1 || i > steps.length) return `Error: index harus 1–${steps.length}.`;
+  const next = String(status || '').toLowerCase() as PlanStep['status'];
+  if (!Object.hasOwn(labels, next)) return 'Error: status harus pending | active | done | failed.';
+  const step = steps[i - 1];
+  if (next === 'active') for (const other of steps) if (other !== step && other.status === 'active') other.status = 'pending';
+  step.status = next;
+  delete step.detail;
+  if (next === 'done' && !steps.some(s => s.status === 'active')) {
+    const pending = steps.find(s => s.status === 'pending');
+    if (pending) pending.status = 'active';
   }
-  const s = String(status || '').toLowerCase();
-  if (s !== 'pending' && s !== 'active' && s !== 'done') {
-    return 'Error: status harus pending | active | done.';
-  }
-  const step = plan.steps[i - 1];
-  step.status = s as PlanStep['status'];
-  // Auto-advance: first pending step becomes active when a step completes.
-  if (s === 'done') {
-    const next = plan.steps.find(x => x.status === 'pending');
-    if (next) next.status = 'active';
-  }
-  renderPlan();
-  settlePlanIfDone();
-  return `Step ${i} → ${s}.`;
+  renderAgentPlan();
+  return `Langkah ${i}: ${labels[next]}.`;
 }
 
 export function toolCompletePlan(): string {
-  if (!plan) return 'Error: belum ada rencana aktif.';
-  plan.steps.forEach(s => { if (s.status !== 'done') s.status = 'done'; });
-  if (plan.el) plan.el.dataset.settled = '1';
-  plan.settled = true;
-  renderPlan();
-  return 'Semua step ditandai selesai.';
+  if (!steps.length) return 'Error: belum ada rencana.';
+  for (const step of steps) { step.status = 'done'; delete step.detail; }
+  renderAgentPlan();
+  return 'Semua langkah ditandai selesai.';
 }
 
-/** Current plan as compact text for the system prompt (keeps the model aware across turns). */
 export function getPlanPromptSection(): string {
-  if (!plan || plan.settled) return '';
-  return '\n\n## RENCANA AKTIF (update dengan updatePlanStep tiap ganti langkah)\n' + planTranscript();
-}
-
-export function planTranscript(): string {
-  if (!plan) return '';
-  const lines = plan.steps.map((s, i) => {
-    const mark = s.status === 'done' ? '[x]' : s.status === 'active' ? '[~]' : '[ ]';
-    return `${mark} ${i + 1}. ${s.text}`;
-  });
-  return lines.join('\n');
+  if (!steps.some(step => step.status !== 'done')) return '';
+  return '## RENCANA AKTIF\n' + steps.map((s, i) => `${i + 1}. [${s.status}] ${s.text}`).join('\n');
 }
 
 interface SteeringEntry {

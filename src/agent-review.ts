@@ -6,6 +6,7 @@ import { t } from './i18n';
 import { state, ui } from './state';
 import { isTranslated } from './state';
 import { logDecision } from './harness-state';
+import { beginPlanActivity } from './agent-plan';
 
 // Token LCS, same algorithm as ai-check.ts.
 function tokenize(text: string): string[] {
@@ -222,7 +223,10 @@ export async function gateMutation(
   const needsPreview = !!opts.forcePreview || items.length > threshold;
   if (!needsPreview) return true;
   opts.onUpdate?.(t('Menunggu konfirmasi preview mutasi ({n} baris)...', { n: items.length }));
-  return awaitMutationApproval(kind, items, opts.isCancelled);
+  const finish = beginPlanActivity(t('Menunggu persetujuan perubahan'));
+  const accepted = await awaitMutationApproval(kind, items, opts.isCancelled);
+  finish(accepted ? 'done' : 'failed', t(accepted ? 'Disetujui' : 'Tidak diterapkan'));
+  return accepted;
 }
 
 export interface VerifyIssue {
