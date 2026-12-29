@@ -380,6 +380,7 @@ modules['./model-catalog'] = modelCatalog;
 const historyStore = loadTs('agent-history-store');
 const subagentStore = loadTs('agent-subagent-store');
 modules['./agent-subagent-store'] = subagentStore;
+loadTs('model-roles');
 const aiCache = loadTs('ai-cache');
 modules['./ai-cache'] = aiCache;
 const aiClient = loadTs('ai-client', {

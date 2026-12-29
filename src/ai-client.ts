@@ -2,7 +2,8 @@
 // Gemini): the one place a request is built, sent, timed out, cancelled and retried.
 
 import { state } from './state';
-import { applyOpenAIOptions, applyAnthropicOptions, applyGeminiOptions } from './api-request-options';
+import { applyOpenAIOptions, applyAnthropicOptions, applyGeminiOptions, type RequestParameters } from './api-request-options';
+import { getModelRoleTargets, resolveRoleTargets, type ModelRole } from './model-roles';
 import { cacheTicket, getCachedAiCompletion, putCachedAiCompletion } from './ai-cache';
 
 export type ChatRole = 'system' | 'user' | 'assistant';
@@ -36,6 +37,11 @@ export interface ApiConfig {
   model: string;
 }
 
+interface ModelTarget extends ApiConfig {
+  apiType: typeof state.aiApiType;
+  params: RequestParameters;
+}
+
 export type StreamDeltaCallback = (delta: string, fullText: string) => void;
 export type ReasoningDeltaCallback = (delta: string, fullReasoning: string) => void;
 
@@ -63,12 +69,19 @@ export interface RetryStatusInfo {
 export interface FallbackStatusInfo {
   fromModel: string;
   toModel: string;
+  fromProvider: ModelTarget['apiType'];
+  toProvider: ModelTarget['apiType'];
   fromKeyIndex: number;
   toKeyIndex: number;
   reason: string;
 }
 
+export function describeModelFallback({ fromModel, toModel, fromProvider, toProvider, reason }: FallbackStatusInfo): string {
+  return `Beralih dari ${fromProvider}/${fromModel} ke ${toProvider}/${toModel}: ${reason}`;
+}
+
 export interface ChatCompletionOptions {
+  role?: ModelRole;
   onDelta?: StreamDeltaCallback;
   /** Native provider reasoning and explicit <think> blocks, kept out of final text. */
   onReasoning?: ReasoningDeltaCallback;
@@ -435,7 +448,7 @@ export function shouldTryNextKey(err: unknown): boolean {
 
   if (err instanceof ApiHttpError) {
     const s = err.status;
-    return s === 401 || s === 403 || s === 408 || s === 409 || s === 425
+    return s === 401 || s === 403 || s === 404 || s === 408 || s === 409 || s === 425
         || s === 429 || s >= 500;
   }
 
@@ -560,8 +573,7 @@ function abortableDelay(
   });
 }
 
-function rpmIntervalMs(): number | null {
-  const rpm = Number(state.aiRpm);
+function rpmIntervalMs(rpm: number): number | null {
   if (!Number.isFinite(rpm) || rpm <= 0) return null;
   return Math.max(50, Math.ceil(60000 / rpm));
 }
@@ -571,11 +583,10 @@ let rpmChain: Promise<void> = Promise.resolve();
 
 /**
  * Serializes request *starts* so automated pipelines, including parallel
- * sub-batches, never exceed the configured RPM. The interval is read live, so an
- * RPM change mid-run takes effect on the next request.
+ * sub-batches, respect their target's configured RPM.
  */
-async function acquireRequestSlot(options: ChatCompletionOptions): Promise<void> {
-  const interval = rpmIntervalMs();
+async function acquireRequestSlot(options: ChatCompletionOptions, rpm: number): Promise<void> {
+  const interval = rpmIntervalMs(rpm);
   if (interval === null) return;
   const epoch = abortEpoch;
   const scopeEpoch = currentScopeEpoch(options.scope || 'default');
@@ -583,7 +594,7 @@ async function acquireRequestSlot(options: ChatCompletionOptions): Promise<void>
     const waitMs = rpmLastStartAt + interval - Date.now();
     if (waitMs > 0) {
       if (waitMs > 1000) {
-        options.log?.('Menunggu jeda RPM', `${(waitMs / 1000).toFixed(1)}s sebelum request berikutnya (limit ${state.aiRpm} RPM).`);
+        options.log?.('Menunggu jeda RPM', `${(waitMs / 1000).toFixed(1)}s sebelum request berikutnya (limit ${rpm} RPM).`);
       }
       await abortableDelay(waitMs, epoch, scopeEpoch, options);
     }
@@ -639,10 +650,10 @@ export function currentAbortEpoch(scope?: string): number {
 }
 
 /** Streaming is on unless the user explicitly disabled it in API settings. */
-function useStreaming(options: ChatCompletionOptions = {}): boolean {
+function useStreaming(options: ChatCompletionOptions, params: RequestParameters): boolean {
   if (options.disableStreaming) return false;
   if (options.forceStreaming) return true;
-  return state.aiStreaming !== false;
+  return params.aiStreaming !== false;
 }
 
 function emitToolDeltas(options: ChatCompletionOptions, deltas: ToolStreamDelta[]): void {
@@ -654,9 +665,9 @@ function emitToolDeltas(options: ChatCompletionOptions, deltas: ToolStreamDelta[
 
 const DEFAULT_IDLE_TIMEOUT_MS = 120000;
 
-function resolveIdleTimeout(options: ChatCompletionOptions): number {
+function resolveIdleTimeout(options: ChatCompletionOptions, configured: number): number {
   if (typeof options.idleTimeoutMs === 'number') return options.idleTimeoutMs;
-  const fromState = Number(state.aiRequestTimeoutMs);
+  const fromState = Number(configured);
   return Number.isFinite(fromState) && fromState >= 0 ? fromState : DEFAULT_IDLE_TIMEOUT_MS;
 }
 
@@ -673,7 +684,7 @@ interface RequestCtx {
  * *silence*, not total duration: a reasoning model may think for a minute before
  * the first token, but must not be killed while bytes keep arriving.
  */
-async function withAiRequest<T>(options: ChatCompletionOptions, run: (ctx: RequestCtx) => Promise<T>): Promise<T> {
+async function withAiRequest<T>(options: ChatCompletionOptions, timeout: number, run: (ctx: RequestCtx) => Promise<T>): Promise<T> {
   const scope = options.scope && options.scope !== 'default' ? options.scope : '';
   const entry: ActiveRequest = { controller: new AbortController(), reason: 'user', scope: scope || 'default' };
   activeRequests.add(entry);
@@ -684,7 +695,7 @@ async function withAiRequest<T>(options: ChatCompletionOptions, run: (ctx: Reque
   if (options.signal?.aborted) abortExternal();
   else options.signal?.addEventListener('abort', abortExternal, { once: true });
 
-  const idleMs = resolveIdleTimeout(options);
+  const idleMs = resolveIdleTimeout(options, timeout);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const disarm = () => {
@@ -820,7 +831,7 @@ function openAiUrl(baseUrl: string): string {
 }
 
 /** Collects system messages and optionally folds them into the first user turn. */
-function prepareMessagesForApi(messages: ChatMessage[]): { system: string; messages: ChatMessage[] } {
+function prepareMessagesForApi(messages: ChatMessage[], mergeSystem: boolean): { system: string; messages: ChatMessage[] } {
   const systems: string[] = [];
   const rest: ChatMessage[] = [];
   for (const m of messages) {
@@ -830,7 +841,7 @@ function prepareMessagesForApi(messages: ChatMessage[]): { system: string; messa
   }
   const system = systems.join('\n\n').trim();
 
-  if (state.aiMergeSystemPrompt && system) {
+  if (mergeSystem && system) {
     const merged = rest.slice();
     const firstUserIdx = merged.findIndex(m => m.role === 'user');
     const prefix = `[System instructions]\n${system}\n\n`;
@@ -889,11 +900,11 @@ function contentText(content: unknown): string {
 
 async function chatCompletionOpenAI(
   messages: ChatMessage[],
-  config: ApiConfig,
+  config: ModelTarget,
   options: ChatCompletionOptions
 ): Promise<string | StructuredCompletionResult> {
   const url = openAiUrl(config.url);
-  const prepared = prepareMessagesForApi(messages);
+  const prepared = prepareMessagesForApi(messages, config.params.aiMergeSystemPrompt);
 
   const apiMessages: {
     role: string;
@@ -922,9 +933,9 @@ async function chatCompletionOpenAI(
   const body: any = {
     model: config.model || 'gpt-4o-mini',
     messages: apiMessages,
-    stream: useStreaming(options),
+    stream: useStreaming(options, config.params),
   };
-  applyOpenAIOptions(body, config.model, config.url || '', options.disableThinking);
+  applyOpenAIOptions(body, config.model, config.url || '', options.disableThinking, config.params);
   if (body.stream) body.stream_options = { include_usage: true };
   const reasoning = createReasoningTracker(options);
   let usage: TokenUsage | null = null;
@@ -947,7 +958,7 @@ async function chatCompletionOpenAI(
     if (/^https:\/\/api\.openai\.com\//i.test(url)) body.prompt_cache_key = `cstl_${h.toString(16)}`;
   }
 
-  return withAiRequest(options, async (ctx) => {
+  return withAiRequest(options, config.params.aiRequestTimeoutMs, async (ctx) => {
     const res = await fetch(url, {
       method: 'POST',
       headers: {
@@ -969,7 +980,7 @@ async function chatCompletionOpenAI(
       const msg = data.choices?.[0]?.message;
       const rawText = contentText(msg?.content);
       const finish = data.choices?.[0]?.finish_reason ?? null;
-      const text = state.aiFilterThinkingOutput ? stripThinkingTags(rawText) : rawText;
+      const text = config.params.aiFilterThinkingOutput ? stripThinkingTags(rawText) : rawText;
       const toolCalls = extractOpenAiToolCalls(msg);
       emitToolDeltas(options, toolCalls.map((call, index) => ({
         index,
@@ -1022,14 +1033,14 @@ async function chatCompletionOpenAI(
         full += delta;
         reasoning.syncTags(full);
         if (onDelta) {
-          const display = state.aiFilterThinkingOutput ? stripThinkingTagsForStream(full) : full;
+          const display = config.params.aiFilterThinkingOutput ? stripThinkingTagsForStream(full) : full;
           options.onDelta!(delta, display);
         }
       }
     });
 
     warnOnFinish(finishReason, options, config);
-    const finalText = state.aiFilterThinkingOutput ? stripThinkingTags(full) : full;
+    const finalText = config.params.aiFilterThinkingOutput ? stripThinkingTags(full) : full;
     const toolCalls = toolCallAcc.finish();
     if (!finalText.trim() && !toolCalls.length) throw makeEmptyResponseError(finishReason, refusalReason);
     return wantsStructured(options)
@@ -1216,28 +1227,36 @@ function extractAnthropicText(data: any): string {
 
 async function chatCompletionAnthropic(
   messages: ChatMessage[],
-  config: ApiConfig,
+  config: ModelTarget,
   options: ChatCompletionOptions
 ): Promise<string | StructuredCompletionResult> {
   const url = anthropicMessagesUrl(config.url || '');
-  const prepared = prepareMessagesForApi(messages);
+  const prepared = prepareMessagesForApi(messages, config.params.aiMergeSystemPrompt);
 
-  // Anthropic requires alternating user/assistant, starting with user.
-  const anthMessages: { role: 'user' | 'assistant'; content: string }[] = [];
+  type Block = { type: 'text'; text: string }
+    | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
+    | { type: 'tool_result'; tool_use_id: string; content: string };
+  const anthMessages: { role: 'user' | 'assistant'; content: Block[] }[] = [];
   for (const m of prepared.messages) {
-    const role: 'user' | 'assistant' = m.role === 'assistant' ? 'assistant' : 'user';
-    const last = anthMessages[anthMessages.length - 1];
-    if (last && last.role === role) last.content += '\n\n' + m.content;
-    else anthMessages.push({ role, content: m.content });
+    const role = m.role === 'assistant' ? 'assistant' : 'user';
+    const last = anthMessages.at(-1);
+    const blocks: Block[] = [];
+    if (m._toolCallId) blocks.push({ type: 'tool_result', tool_use_id: m._toolCallId, content: m.content });
+    else if (m.content) blocks.push({ type: 'text', text: m.content });
+    for (const c of m._nativeToolCalls || []) {
+      if (c.id) blocks.push({ type: 'tool_use', id: c.id, name: c.name, input: c.arguments });
+    }
+    if (!blocks.length) continue;
+    if (last?.role === role) last.content.push(...blocks);
+    else anthMessages.push({ role, content: blocks });
   }
-  if (anthMessages.length === 0) anthMessages.push({ role: 'user', content: '(empty)' });
-  if (anthMessages[0].role !== 'user') anthMessages.unshift({ role: 'user', content: '(continue)' });
+  if (anthMessages[0]?.role !== 'user') anthMessages.unshift({ role: 'user', content: [{ type: 'text', text: '(continue)' }] });
 
   const body: any = {
     model: config.model || 'claude-haiku-4-5-20251001',
     max_tokens: 8192,
     messages: anthMessages,
-    stream: useStreaming(options),
+    stream: useStreaming(options, config.params),
   };
   const nativeAnthropicHost = /^https:\/\/api\.anthropic\.com\//i.test(url);
   if (prepared.system) {
@@ -1245,7 +1264,7 @@ async function chatCompletionAnthropic(
       ? [{ type: 'text', text: prepared.system, cache_control: { type: 'ephemeral' } }]
       : prepared.system;
   }
-  applyAnthropicOptions(body, options.disableThinking);
+  applyAnthropicOptions(body, options.disableThinking, config.params);
   if (options.tools?.length) {
     body.tools = options.tools.map((t, idx) => ({
       name: t.name,
@@ -1276,7 +1295,7 @@ async function chatCompletionAnthropic(
     options.onUsage?.(usage);
   };
 
-  return withAiRequest(options, async (ctx) => {
+  return withAiRequest(options, config.params.aiRequestTimeoutMs, async (ctx) => {
     const res = await fetch(url, {
       method: 'POST',
       headers: {
@@ -1300,7 +1319,7 @@ async function chatCompletionAnthropic(
       const data = await res.json();
       throwIfProviderError(data);
       const rawText = extractAnthropicText(data);
-      const text = state.aiFilterThinkingOutput ? stripThinkingTags(rawText) : rawText;
+      const text = config.params.aiFilterThinkingOutput ? stripThinkingTags(rawText) : rawText;
       const toolCalls = [...extractAnthropicToolCalls(data), ...extractOpenAiToolCalls(data.choices?.[0]?.message)];
       emitToolDeltas(options, toolCalls.map((call, index) => ({
         index,
@@ -1379,14 +1398,14 @@ async function chatCompletionAnthropic(
         full += piece;
         reasoning.syncTags(full);
         if (onDelta) {
-          const display = state.aiFilterThinkingOutput ? stripThinkingTagsForStream(full) : full;
+          const display = config.params.aiFilterThinkingOutput ? stripThinkingTagsForStream(full) : full;
           options.onDelta!(piece, display);
         }
       }
     });
 
     warnOnFinish(finishReason, options, config);
-    const finalText = state.aiFilterThinkingOutput ? stripThinkingTags(full) : full;
+    const finalText = config.params.aiFilterThinkingOutput ? stripThinkingTags(full) : full;
     const toolCalls = [...toolCallAcc.finish(), ...openAiToolCallAcc.finish()];
     if (!finalText.trim() && !toolCalls.length) throw makeEmptyResponseError(finishReason);
     return wantsStructured(options)
@@ -1484,31 +1503,31 @@ function geminiThoughtParts(item: {
 
 async function chatCompletionGemini(
   messages: ChatMessage[],
-  config: ApiConfig,
+  config: ModelTarget,
   options: ChatCompletionOptions
 ): Promise<string | StructuredCompletionResult> {
   const model = config.model || 'gemini-1.5-flash';
-  const stream = useStreaming(options);
+  const stream = useStreaming(options, config.params);
   const url = geminiStreamUrl(config.url || '', model, stream);
 
-  let systemInstruction: any = null;
-  const contents: { role: string; parts: { text: string }[] }[] = [];
-  for (const msg of messages) {
-    if (msg._displayOnly) continue;
-    if (msg.role === 'system') {
-      systemInstruction = { parts: [{ text: msg.content }] };
-      continue;
-    }
+  const prepared = prepareMessagesForApi(messages, config.params.aiMergeSystemPrompt);
+  const contents: { role: string; parts: Record<string, unknown>[] }[] = [];
+  for (const msg of prepared.messages) {
     const role = msg.role === 'assistant' ? 'model' : 'user';
-    const last = contents[contents.length - 1];
-    if (last?.role === role) last.parts.push({ text: msg.content });
-    else contents.push({ role, parts: [{ text: msg.content }] });
+    const last = contents.at(-1);
+    const parts: Record<string, unknown>[] = [];
+    if (msg._toolCallId && msg._toolName) parts.push({ functionResponse: { name: msg._toolName, response: { result: msg.content } } });
+    else if (msg.content) parts.push({ text: msg.content });
+    for (const c of msg._nativeToolCalls || []) parts.push({ functionCall: { name: c.name, args: c.arguments } });
+    if (!parts.length) continue;
+    if (last?.role === role) last.parts.push(...parts);
+    else contents.push({ role, parts });
   }
   const buildBody = (includeThinking: boolean) => {
     const genConfig: any = {};
-    applyGeminiOptions(genConfig, model, includeThinking, options.disableThinking);
+    applyGeminiOptions(genConfig, model, includeThinking, options.disableThinking, config.params);
     const body: any = { contents, generationConfig: genConfig };
-    if (systemInstruction) body.systemInstruction = systemInstruction;
+    if (prepared.system) body.systemInstruction = { parts: [{ text: prepared.system }] };
     if (options.tools?.length) {
       body.tools = [{
         functionDeclarations: options.tools.map(t => ({
@@ -1546,7 +1565,7 @@ async function chatCompletionGemini(
     options.onUsage?.(next);
   };
 
-  return withAiRequest(options, async (ctx) => {
+  return withAiRequest(options, config.params.aiRequestTimeoutMs, async (ctx) => {
     let res = await post(ctx, firstBody);
 
     // Models without thinking support reject `thinkingConfig` with a bare 400
@@ -1582,14 +1601,14 @@ async function chatCompletionGemini(
         if (piece) {
           full += piece;
           if (onDeltaSafe(options)) {
-            const display = state.aiFilterThinkingOutput ? stripThinkingTagsForStream(full) : full;
+            const display = config.params.aiFilterThinkingOutput ? stripThinkingTagsForStream(full) : full;
             options.onDelta!(piece, display);
           }
         }
       }
       warnOnFinish(finishReason, options, config);
       reasoning.syncTags(full);
-      const finalText = state.aiFilterThinkingOutput ? stripThinkingTags(full) : full;
+      const finalText = config.params.aiFilterThinkingOutput ? stripThinkingTags(full) : full;
       if (!finalText.trim() && !toolCalls.length) throw makeEmptyResponseError(finishReason, blockReason);
       return wantsStructured(options)
         ? structuredText(finalText, toolCalls, reasoning.value(), usage, finishReason)
@@ -1625,7 +1644,7 @@ async function chatCompletionGemini(
           full += piece;
           reasoning.syncTags(full);
           if (onDelta) {
-            const display = state.aiFilterThinkingOutput ? stripThinkingTagsForStream(full) : full;
+            const display = config.params.aiFilterThinkingOutput ? stripThinkingTagsForStream(full) : full;
             options.onDelta!(piece, display);
           }
         }
@@ -1634,7 +1653,7 @@ async function chatCompletionGemini(
 
     warnOnFinish(finishReason, options, config);
     reasoning.syncTags(full);
-    const finalText = state.aiFilterThinkingOutput ? stripThinkingTags(full) : full;
+    const finalText = config.params.aiFilterThinkingOutput ? stripThinkingTags(full) : full;
     if (!finalText.trim() && !toolCalls.length) throw makeEmptyResponseError(finishReason, blockReason);
     return wantsStructured(options)
       ? structuredText(finalText, toolCalls, reasoning.value(), usage, finishReason)
@@ -1653,38 +1672,52 @@ function extractGeminiToolCalls(item: any): ToolCallRequest[] {
     }));
 }
 
-function requestTicket(config: ApiConfig, messages: ChatMessage[], options: ChatCompletionOptions) {
+function requestTicket(config: ModelTarget, messages: ChatMessage[], options: ChatCompletionOptions) {
+  const p = config.params;
   return cacheTicket({
-    apiType: state.aiApiType,
+    apiType: config.apiType,
     url: config.url,
     model: config.model,
     messages,
     tools: options.tools,
     params: {
       project: state.currentProjectId,
-      temperature: state.aiTemperature,
-      topP: state.aiTopP,
-      maxTokens: state.aiMaxTokens,
-      frequencyPenalty: state.aiFrequencyPenalty,
-      presencePenalty: state.aiPresencePenalty,
-      seed: state.aiSeed,
-      reasoningEffort: state.aiReasoningEffort,
-      thinkingMode: options.disableThinking ? 'off' : state.aiThinkingMode,
-      mergeSystemPrompt: state.aiMergeSystemPrompt,
-      filterThinkingOutput: state.aiFilterThinkingOutput,
+      temperature: p.aiTemperature,
+      topP: p.aiTopP,
+      maxTokens: p.aiMaxTokens,
+      frequencyPenalty: p.aiFrequencyPenalty,
+      presencePenalty: p.aiPresencePenalty,
+      seed: p.aiSeed,
+      reasoningEffort: p.aiReasoningEffort,
+      thinkingMode: options.disableThinking ? 'off' : p.aiThinkingMode,
+      mergeSystemPrompt: p.aiMergeSystemPrompt,
+      filterThinkingOutput: p.aiFilterThinkingOutput,
     },
   });
+}
+
+export function getModelTargets(role?: ModelRole): ModelTarget[] {
+  const profiles = role && getModelRoleTargets(role).length ? resolveRoleTargets(role, state) : [];
+  const base: RequestParameters = {
+    aiTemperature: state.aiTemperature, aiTopP: state.aiTopP, aiMaxTokens: state.aiMaxTokens,
+    aiFrequencyPenalty: state.aiFrequencyPenalty, aiPresencePenalty: state.aiPresencePenalty, aiSeed: state.aiSeed,
+    aiReasoningEffort: state.aiReasoningEffort, aiThinkingMode: state.aiThinkingMode, aiStreaming: state.aiStreaming,
+    aiFilterThinkingOutput: state.aiFilterThinkingOutput, aiMergeSystemPrompt: state.aiMergeSystemPrompt,
+    aiRpm: state.aiRpm, aiRequestTimeoutMs: state.aiRequestTimeoutMs,
+  };
+  if (profiles.length) return profiles.map(target => ({ ...target, params: { ...base, ...target.params } }));
+  const active = parseBackupKeys();
+  const ordered = state.aiKeyStrategy === 'random' ? shuffleArray(active) : active;
+  return ordered.map(target => ({ ...target, apiType: state.aiApiType, params: base }));
 }
 
 export async function chatCompletion(
   messages: ChatMessage[],
   options: ChatCompletionOptions = {}
 ): Promise<string> {
-  const configs = parseBackupKeys();
-  if (configs.length === 0) throw new Error('API Key belum diatur.');
-
-  let ordered = configs;
-  if (state.aiKeyStrategy === 'random') ordered = shuffleArray(configs);
+  const ordered = getModelTargets(options.role);
+  if (!ordered.length) throw new Error('API Key belum diatur.');
+  const credentials = ordered.map(target => target.key);
 
   const maxAttempts = maxAttemptsForKey(options);
   let lastError: unknown = null;
@@ -1715,26 +1748,27 @@ export async function chatCompletion(
     while (true) {
       if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
       try {
-        if (requestOptions.rateLimited) await acquireRequestSlot(requestOptions);
+        if (requestOptions.rateLimited) await acquireRequestSlot(requestOptions, config.params.aiRpm);
+        if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
         requestOptions.log?.(
-          `Mengirim request AI via ${state.aiApiType}`,
-          `Model: ${config.model}${useStreaming(requestOptions) ? ' | streaming' : ''} | key ${i + 1}/${ordered.length}${attempt > 0 ? ` | percobaan ${attempt + 1}` : ''}`
+          `Mengirim request AI via ${config.apiType}`,
+          `Model: ${config.model}${useStreaming(requestOptions, config.params) ? ' | streaming' : ''} | key ${i + 1}/${ordered.length}${attempt > 0 ? ` | percobaan ${attempt + 1}` : ''}`
         );
         const wire = ticket ? { ...requestOptions, returnMetadata: true } : requestOptions;
-        const completion = state.aiApiType === 'gemini'
+        const completion = config.apiType === 'gemini'
           ? await chatCompletionGemini(requestMessages, config, wire)
-          : state.aiApiType === 'anthropic'
+          : config.apiType === 'anthropic'
             ? await chatCompletionAnthropic(requestMessages, config, wire)
             : await chatCompletionOpenAI(requestMessages, config, wire);
         if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
         if (ticket && typeof completion !== 'string' && !emptyRecoveryAdded) {
-          putCachedAiCompletion(ticket, completion, configs.map(c => c.key));
+          putCachedAiCompletion(ticket, completion, credentials);
         }
         return (typeof completion === 'string' || wantsStructured(options) ? completion : completion.text) as string;
       } catch (err: unknown) {
         lastError = err;
         let errText = err instanceof Error ? err.message : String(err);
-        for (const { key } of configs) errText = errText.replaceAll(key, '[disamarkan]');
+        for (const key of credentials) errText = errText.replaceAll(key, '[disamarkan]');
         if (err instanceof Error) err.message = errText;
         options.log?.('Request AI gagal', errText);
 
@@ -1785,6 +1819,8 @@ export async function chatCompletion(
           options.onFallback?.({
             fromModel: config.model,
             toModel: next.model,
+            fromProvider: config.apiType,
+            toProvider: next.apiType,
             fromKeyIndex: i + 1,
             toKeyIndex: i + 2,
             reason: errText.slice(0, 160),

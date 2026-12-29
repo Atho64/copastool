@@ -660,6 +660,8 @@ export async function runSubagent(
     currentAbortEpoch,
     stripThinkingTagsForStream,
     chatCompletionStructured,
+    getModelTargets,
+    describeModelFallback,
   } = await import('./ai-client');
   const {
     buildSubagentSystemPrompt,
@@ -685,12 +687,13 @@ export async function runSubagent(
   const runId = openSubagentRun(ctx.runTitle || task.slice(0, 48), task, ctx.sessionId);
   const control = subagentControls.get(runId)!;
   const runView = subagentRuns.get(runId)!;
+  runView.model = getModelTargets('subagent')[0]?.model || state.aiModel;
   const abortScope = ctx.abortScope || 'subagent';
   const currentScopeEpochAtStart = currentAbortEpoch(abortScope);
   const isCancelled = () => control.controller.signal.aborted || ctx.isCancelled() || currentAbortEpoch(abortScope) > currentScopeEpochAtStart;
   const updateContext = () => {
     runView.estimatedContextTokens = estimateMessagesTokens(history);
-    runView.contextWindow = getEffectiveContextWindow();
+    runView.contextWindow = getEffectiveContextWindow(runView.model);
   };
   const recordUsage = (usage: TokenUsage | null) => {
     if (!usage) return;
@@ -763,16 +766,17 @@ export async function runSubagent(
       const structured = await chatCompletionStructured(history, {
         rateLimited: true,
         scope: abortScope,
+        role: 'subagent',
         tools: sendTools ? allowedSchemas : undefined,
         signal: control.controller.signal,
         isCancelled,
         forceStreaming: true,
-        idleTimeoutMs: state.aiRequestTimeoutMs === 0 ? 0 : Math.max(Number(state.aiRequestTimeoutMs) || 120000, 300000),
         onRetry: info => {
           report(`Retry ${info.attempt}/${info.maxRetries} untuk ${info.model} dalam ${(info.waitMs / 1000).toFixed(1)} dtk (${info.reason.slice(0, 80)})`);
         },
         onFallback: info => {
-          report(`Beralih model dari ${info.fromModel} ke ${info.toModel} (${info.reason.slice(0, 80)})`);
+          runView.model = info.toModel;
+          report(describeModelFallback(info));
         },
         onDelta: (_delta, fullText) => {
           const text = stripThinkingTagsForStream(fullText);
@@ -949,7 +953,9 @@ export async function runSubagent(
       try {
         await compactAgentContextIfNeeded(history, async (msgs) => {
           const { chatCompletion: cc } = await import('./ai-client');
-          return cc(msgs, { rateLimited: true, scope: abortScope, signal: control.controller.signal, isCancelled });
+          return cc(msgs, { role: 'compact', rateLimited: true, scope: abortScope, signal: control.controller.signal, isCancelled,
+            onFallback: info => report(describeModelFallback(info)),
+          });
         });
       } catch (err: unknown) {
         if (isCancelled()) throw new Error('Dihentikan oleh pengguna.');
@@ -1009,7 +1015,12 @@ export async function runSubagent(
       // No tools on the forced turn: the model must answer with text.
       const forcedRes = await chatCompletionStructured(history, {
         rateLimited: true,
+        role: 'subagent',
         scope: abortScope,
+        onFallback: info => {
+          runView.model = info.toModel;
+          report(describeModelFallback(info));
+        },
         signal: control.controller.signal,
         isCancelled,
         onRetry: info => {

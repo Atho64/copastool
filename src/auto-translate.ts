@@ -16,7 +16,7 @@ import { onApplyAiCheckCorrections } from './ai-check';
 import { normalizeForNoopCheck } from './ai-check-linter';
 import { escapeStoredNewlines } from './string-utils';
 import { appendProjectLog, updateStreamingLog, finishStreamingLog } from './logging';
-import { chatCompletionText, abortActiveRequests, backoffDelayMs } from './ai-client';
+import { chatCompletionText, abortActiveRequests, backoffDelayMs, getModelTargets, describeModelFallback } from './ai-client';
 import { loadAiCache, describeAiCacheStats } from './ai-cache';
 import { getDisplayOrderedLines } from './selection';
 import { fetchModelCatalog } from './model-catalog';
@@ -205,6 +205,8 @@ export function saveProfiles(profiles: Record<string, ApiProfileData>): void {
 }
 
 export function renderProfileSelect(): void {
+  const roles = document.getElementById('apiModelRoles');
+  if (roles) void import('./model-roles-ui').then(m => m.renderModelRoles(roles));
   const select = ui.apiProfileSelect as HTMLSelectElement | undefined;
   if (!select) return;
   const profiles = loadProfiles();
@@ -574,8 +576,8 @@ export async function onAutoTranslate(): Promise<void> {
     return;
   }
 
-  if (!state.aiApiKey) {
-    alert('API Key belum diisi. Klik tombol robot di pojok kanan bawah untuk mengatur.');
+  if (!getModelTargets('translate').length) {
+    flashHint('Isi API key atau pilih profil terjemahan di Pengaturan API.');
     onOpenApiSettings();
     return;
   }
@@ -820,7 +822,10 @@ export async function fetchApiResult(
       // sub-batches respect the request rate. Interactive callers pass false.
       rateLimited: opts.rateLimited !== false,
       scope: opts.scope || 'ops',
+      role: opts.scope === 'auto-translate' ? 'translate' : opts.scope === 'ai-check' ? 'review' : 'agent',
       isCancelled: opts.isCancelled,
+      onFallback: info => flashHint(describeModelFallback(info)),
+      onRetry: info => flashHint(`Percobaan ulang ${info.attempt}/${info.maxRetries}, tunggu ${(info.waitMs / 1000).toFixed(1)} dtk.`),
       log: (title, detail) => appendProjectLog(title, detail),
       onDelta: (_delta, fullText) => updateStreamingLog(fullText),
     });
@@ -843,8 +848,8 @@ export async function onAutoGlossary(): Promise<void> {
     return;
   }
 
-  if (!state.aiApiKey) {
-    alert('API Key belum diisi. Klik tombol robot di pojok kanan bawah untuk mengatur.');
+  if (!getModelTargets('agent').length) {
+    flashHint('Isi API key atau pilih profil agent di Pengaturan API.');
     onOpenApiSettings();
     return;
   }
@@ -929,8 +934,8 @@ export async function onAutoAiCheck(): Promise<void> {
     return;
   }
 
-  if (!state.aiApiKey) {
-    alert('API Key belum diisi. Klik tombol robot di pojok kanan bawah untuk mengatur.');
+  if (!getModelTargets('review').length) {
+    flashHint('Isi API key atau pilih profil review di Pengaturan API.');
     onOpenApiSettings();
     return;
   }

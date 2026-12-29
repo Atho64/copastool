@@ -8,9 +8,10 @@ import { applyAgentTranslations } from './translate';
 import { getGlossaryPrompt, formatGlossaryEntry } from './glossary';
 import { applyPromptVariables } from './ai-format';
 import { DEFAULT_AGENT_PROMPT } from './constants';
-import { openModal, closeModal } from './project';
+import { closeModal } from './project';
+import { onOpenApiSettings } from './auto-translate';
 import { flashHint } from './render';
-import { abortActiveRequests } from './ai-client';
+import { abortActiveRequests, getModelTargets, describeModelFallback } from './ai-client';
 import { getDisplayOrderedLines } from './selection';
 import type { Line } from './types';
 
@@ -148,9 +149,9 @@ export async function onAgentTranslate(): Promise<void> {
     return;
   }
 
-  if (!state.aiApiKey) {
-    alert('API Key belum diisi. Klik tombol robot di pojok kanan bawah untuk mengatur.');
-    openModal(ui.apiSettingsModal as HTMLElement);
+  if (!getModelTargets('translate').length) {
+    flashHint('Isi API key atau pilih profil terjemahan di Pengaturan API.');
+    onOpenApiSettings();
     return;
   }
 
@@ -253,7 +254,10 @@ export async function onAgentTranslate(): Promise<void> {
           responseText = await chatCompletion(messages, {
             rateLimited: true,
             scope: 'agent-translate',
+            role: 'translate',
             isCancelled: () => !isAgentTranslating,
+            onFallback: info => flashHint(describeModelFallback(info)),
+            onRetry: info => flashHint(`Percobaan ulang ${info.attempt}/${info.maxRetries}, tunggu ${(info.waitMs / 1000).toFixed(1)} dtk.`),
           });
         } catch (e: any) {
           throw new Error(`Agent API error: ${e.message}`);

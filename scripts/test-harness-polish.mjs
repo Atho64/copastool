@@ -633,6 +633,59 @@ async function main() {
     check(!JSON.stringify(logged).includes(env.state.aiApiKey), 'provider error echo redacted in project log');
   }
 
+  section('Per-role requests and cross-provider fallback');
+  {
+    const env = createRuntime(makeDocument());
+    env.localStorage.setItem('cstl_api_profiles', JSON.stringify({
+      Bulk: { aiApiType: 'openai', aiApiKey: 'bulktest-key', aiApiUrl: 'https://bulk.test/v1', aiModel: 'bulk', aiTemperature: 0.2 },
+      Advisor: { aiApiType: 'anthropic', aiApiKey: 'reviewtest-key', aiApiUrl: 'https://api.anthropic.com/v1', aiModel: 'advisor', aiTemperature: 0.8 },
+      Reserve: { aiApiType: 'gemini', aiApiKey: 'reservetest-key', aiApiUrl: 'https://gemini.test/v1beta', aiModel: 'gemini-reserve', aiTemperature: 0.4 },
+    }));
+    const roles = env.load('model-roles');
+    roles.setModelRoleTargets('translate', ['Bulk', 'Reserve']);
+    roles.setModelRoleTargets('review', ['Advisor']);
+    const api = env.load('ai-client');
+    const config = { disableCache: true, disableStreaming: true };
+    const seen = [];
+    let failure = 0;
+    env.setFetch(async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      seen.push({ url, body });
+      if (url.includes('bulk.test')) {
+        if (failure) return Response.json({ error: { code: failure === 429 ? 'insufficient_quota' : 'invalid_request' } }, { status: failure });
+        return Response.json({ choices: [{ message: { content: 'terjemahan' }, finish_reason: 'stop' }] });
+      }
+      if (url.includes('anthropic.com')) return Response.json({ content: [{ type: 'text', text: 'review' }], stop_reason: 'end_turn' });
+      return Response.json({ candidates: [{ content: { parts: [{ text: 'cadangan' }] }, finishReason: 'STOP' }] });
+    });
+    const results = await Promise.all([
+      api.chatCompletionText('b', { ...config, role: 'translate' }),
+      api.chatCompletionText('r', { ...config, role: 'review' }),
+    ]);
+    check(results.join() === 'terjemahan,review' && seen.find(e => e.body.model === 'bulk')?.body.temperature === 0.2
+      && seen.find(e => e.body.model === 'advisor')?.body.temperature === 0.8 && env.state.aiModel === 'test-model',
+    'concurrent translate/review use independent provider, model and temperature');
+    const fallback = [];
+    failure = 429;
+    const history = [
+      { role: 'system', content: 'Stable system instructions' },
+      { role: 'user', content: 'Continue' },
+      { role: 'assistant', content: '', _nativeToolCalls: [{ id: 't1', name: 'getLines', arguments: {} }] },
+      { role: 'user', content: 'Line content', _toolCallId: 't1', _toolName: 'getLines' },
+    ];
+    check(await api.chatCompletion(history, { ...config, role: 'translate', onFallback: f => fallback.push(f) }) === 'cadangan'
+      && seen.length === 4 && fallback[0]?.fromProvider === 'openai' && fallback[0]?.toProvider === 'gemini'
+      && seen.at(-1).body.generationConfig.temperature === 0.4
+      && seen.at(-1).body.contents[2].parts[0].functionResponse.response.result === 'Line content',
+    'quota switches once to Gemini, preserving prior tool results and route settings');
+    failure = 401;
+    check(await api.chatCompletionText('auth', { ...config, role: 'translate' }) === 'cadangan' && seen.length === 6,
+      'auth failure rotates without retrying the rejected key');
+    failure = 400;
+    await assert.rejects(api.chatCompletionText('invalid', { ...config, role: 'translate' }), e => e.status === 400);
+    check(seen.length === 7 && fallback.length === 1, 'invalid request stops instead of switching provider');
+  }
+
   section('Agent stop reasons and loop safety');
   const aiAgent = rt.load('ai-agent');
   const translationWriter = rt.load('translate');

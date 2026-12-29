@@ -1,4 +1,9 @@
-import { state } from './state';
+import { state as defaults } from './state';
+import type { AppState } from './types';
+
+export type RequestParameters = Pick<AppState, 'aiTemperature' | 'aiTopP' | 'aiMaxTokens' | 'aiFrequencyPenalty'
+  | 'aiPresencePenalty' | 'aiSeed' | 'aiReasoningEffort' | 'aiThinkingMode' | 'aiStreaming'
+  | 'aiFilterThinkingOutput' | 'aiMergeSystemPrompt' | 'aiRpm' | 'aiRequestTimeoutMs'>;
 
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 
@@ -8,13 +13,9 @@ export function isOpenAIReasoningModel(model: string): boolean {
   return OPENAI_REASONING_MODEL.test(model || '');
 }
 
-function selectedEffort(): ReasoningEffort {
+function selectedEffort(state: RequestParameters): ReasoningEffort {
   if (state.aiReasoningEffort !== 'default') return state.aiReasoningEffort;
   return 'high';
-}
-
-function openAiEffort(): Exclude<ReasoningEffort, 'xhigh'> | 'xhigh' {
-  return selectedEffort();
 }
 
 export function applyOpenAIOptions(
@@ -22,6 +23,7 @@ export function applyOpenAIOptions(
   model: string,
   apiUrl: string,
   disableThinking = false,
+  state: RequestParameters = defaults,
 ): void {
   const reasoningModel = isOpenAIReasoningModel(model);
   // Several reasoning endpoints reject sampling controls. Preserve them for regular chat models.
@@ -42,21 +44,21 @@ export function applyOpenAIOptions(
   if (/localhost|127\.0\.0\.1|11434/i.test(apiUrl)) {
     body.think = enabled;
   } else if (/openrouter\.ai/i.test(apiUrl)) {
-    body.reasoning = enabled ? { effort: selectedEffort() } : { effort: 'none' };
+    body.reasoning = enabled ? { effort: selectedEffort(state) } : { effort: 'none' };
   } else if (reasoningModel || state.aiReasoningEffort !== 'default') {
     // `low` is the broadest compatible way to minimize native reasoning models;
     // some o-series endpoints do not accept `none` or sampling controls.
-    body.reasoning_effort = enabled ? openAiEffort() : 'low';
+    body.reasoning_effort = enabled ? selectedEffort(state) : 'low';
   }
 }
 
-export function applyAnthropicOptions(body: Record<string, any>, disableThinking = false): void {
+export function applyAnthropicOptions(body: Record<string, any>, disableThinking = false, state: RequestParameters = defaults): void {
   body.max_tokens = Math.max(1, state.aiMaxTokens);
   body.temperature = state.aiTemperature;
   if (state.aiTopP < 1) body.top_p = state.aiTopP;
   const thinkingMode = disableThinking ? 'off' : state.aiThinkingMode;
   if (thinkingMode !== 'off' && (thinkingMode === 'on' || state.aiReasoningEffort !== 'default')) {
-    const effort = selectedEffort();
+    const effort = selectedEffort(state);
     const budgets: Record<ReasoningEffort, number> = { minimal: 1024, low: 2048, medium: 4096, high: 8192, xhigh: 16384 };
     const answerReserve = Math.min(2048, Math.max(1, Math.floor(body.max_tokens / 2)));
     const thinkingCap = body.max_tokens - answerReserve;
@@ -79,9 +81,10 @@ export function applyAnthropicOptions(body: Record<string, any>, disableThinking
  */
 export function applyGeminiOptions(
   generationConfig: Record<string, any>,
-  model = state.aiModel,
+  model = defaults.aiModel,
   includeThinking = true,
   disableThinking = false,
+  state: RequestParameters = defaults,
 ): void {
   generationConfig.temperature = state.aiTemperature;
   generationConfig.topP = state.aiTopP;
@@ -99,13 +102,13 @@ export function applyGeminiOptions(
     // Gemma 4 uses thinkingLevel, not Gemini 2.x's thinkingBudget.
     if (thinkingMode !== 'default' || state.aiReasoningEffort !== 'default') {
       generationConfig.thinkingConfig = {
-        thinkingLevel: thinkingMode === 'off' ? 'minimal' : selectedEffort() === 'minimal' ? 'minimal' : 'high',
+        thinkingLevel: thinkingMode === 'off' ? 'minimal' : selectedEffort(state) === 'minimal' ? 'minimal' : 'high',
       };
     }
     return;
   }
   if (thinkingMode !== 'default' || state.aiReasoningEffort !== 'default') {
-    const effort = selectedEffort();
+    const effort = selectedEffort(state);
     const budgets: Record<ReasoningEffort, number> = { minimal: 1024, low: 2048, medium: 4096, high: 8192, xhigh: 16384 };
     const answerReserve = Math.min(1024, Math.max(1, Math.floor(state.aiMaxTokens / 2)));
     generationConfig.thinkingConfig = {

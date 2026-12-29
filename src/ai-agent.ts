@@ -22,6 +22,7 @@ import type { AgentMemory, MemoryCategory, MemoryScope } from './types';
 
 import {
   chatCompletion,
+  describeModelFallback,
   captureAbortScope,
   isAbortScopeCancelled,
   stripThinkingTagsForStream,
@@ -2249,7 +2250,10 @@ async function compactContextIfNeeded(
   const { compactAgentContextIfNeeded, forceCompactAgentContext } = await import('./agent-context');
   const summarize = async (msgs: ChatMessage[]) => {
     onUpdate('Compacting context...', 'system');
-    return chatCompletion(msgs, { scope: scopeToken?.scope || 'compact', isCancelled: scopeToken ? () => isAbortScopeCancelled(scopeToken) : undefined });
+    return chatCompletion(msgs, { role: 'compact', scope: scopeToken?.scope || 'compact',
+      isCancelled: scopeToken ? () => isAbortScopeCancelled(scopeToken) : undefined,
+      onFallback: info => onUpdate(describeModelFallback(info), 'system'),
+    });
   };
   try {
     const res = await compactAgentContextIfNeeded(chatHistory, summarize, { force: opts.force });
@@ -2654,6 +2658,7 @@ export async function sendAgentMessage(
         const { chatCompletionStructured } = await import('./ai-client');
         const { AGENT_TOOL_SCHEMAS } = await import('./agent-tools-schema');
         const structured = await chatCompletionStructured(modelChatHistory(), {
+          role: 'agent',
           scope: scopeToken.scope,
           isCancelled: cancelled,
           tools: nativeToolsActive ? AGENT_TOOL_SCHEMAS : undefined,
@@ -2666,8 +2671,9 @@ export async function sendAgentMessage(
             onUpdate(text, 'system');
           },
           onFallback: info => {
-            const text = `Mengganti model dari ${info.fromModel} ke ${info.toModel}. Alasan: ${info.reason}`;
+            const text = describeModelFallback(info);
             lastDetail = text;
+            logDecision({ type: 'ai_fallback', summary: text });
             onUpdate(text, 'system');
           },
           onCache: info => {

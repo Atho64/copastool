@@ -116,10 +116,10 @@ export function lookupContextWindow(model: string): number {
 }
 
 /** Effective window for the current settings; manual aiContextWindow (0 = auto) wins. */
-export function getEffectiveContextWindow(): number {
+export function getEffectiveContextWindow(model = state.aiModel): number {
   const manual = Math.trunc(Number(state.aiContextWindow) || 0);
   if (manual > 0) return manual;
-  return lookupContextWindow(state.aiModel);
+  return lookupContextWindow(model);
 }
 
 /** Default share of the context window that triggers auto-compaction. */
