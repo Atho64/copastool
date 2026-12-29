@@ -280,7 +280,7 @@ export class VirtualScroller<T = any> {
   }
 
   private positionRow(el: HTMLElement, index: number): void {
-    el.style.setProperty('--virtual-y', `${Math.round(this.positionAt(index))}px`);
+    el.style.transform = `translateY(${Math.round(this.positionAt(index))}px)`;
   }
 
   private positionVisibleRows(): void {

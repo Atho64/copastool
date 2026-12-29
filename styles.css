@@ -1436,10 +1436,9 @@ input.dashboard-search-input,
   right: 8px;
   width: auto;
   margin: 0;
-  transform: translateY(var(--virtual-y, 0px));
 }
 .preview-container.virtualized-absolute > .preview-row:active {
-  transform: translateY(var(--virtual-y, 0px)) scale(0.996);
+  scale: 0.996;
 }
 .preview-row:hover { background: color-mix(in srgb, var(--panel-2) 75%, transparent); border-color: var(--line-2); }
 .preview-row:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
@@ -4741,7 +4740,7 @@ h3 .lucide-icon { width: 18px; height: 18px; vertical-align: -3px; margin-right:
    layout/paint for sections below the fold when it opens on mobile. */
 @media (pointer: coarse) {
   .preview-container.virtualized-absolute > .preview-row:active {
-    transform: translateY(var(--virtual-y, 0px));
+    scale: 1;
   }
   #settingsModal .settings-section {
     content-visibility: auto;
