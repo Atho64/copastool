@@ -348,6 +348,8 @@ async function runBench({ fixtureDir, baseUrl, chromePath }) {
 
     // Open big project (cold read + parse + first rows render).
     consoleLines.length = 0;
+    const preOpenWorkerOps = await cdp.evaluate('window.__perf.workerOps.length');
+    const preOpenReads = await cdp.evaluate('window.__perf.blobTexts.length');
     const openResult = await cdp.evaluate(`(async () => {
       const cards = Array.from(document.querySelectorAll('#projectList .project-card'));
       const card = cards.find((c) => (c.querySelector('h3')?.textContent || '').trim() === 'Perf Big');
@@ -371,8 +373,9 @@ async function runBench({ fixtureDir, baseUrl, chromePath }) {
       };
     })()`);
     const openLog = consoleLines.map((l) => l.text).filter((t) => t.includes('[CSTL] Open') || t.includes('[CSTL] openProject') || t.includes('[CSTL] Failed'));
-    const openParses = (await cdp.evaluate('window.__perf.workerOps')).filter((o) => o.op === 'parse');
-    const openReads = (await cdp.evaluate('window.__perf.blobTexts')).slice(bootDetail.blobTexts.length);
+    const openOps = (await cdp.evaluate('window.__perf.workerOps')).slice(preOpenWorkerOps);
+    const openParses = openOps.filter((o) => o.op === 'parse');
+    const openReads = (await cdp.evaluate('window.__perf.blobTexts')).slice(preOpenReads);
     result.scenarios.openProjectJs = {
       firstRowsMs: round(openResult.firstRowsMs),
       renderedRows: openResult.renderedRows,
