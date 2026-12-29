@@ -827,6 +827,52 @@ async function main() {
     check(sawFallbackMsg, 'failing AI summarizer falls back to local compaction and keeps run going');
   }
 
+  section('Manual compaction and selective recall');
+  {
+    const env = createRuntime(makeDocument());
+    const memory = env.load('agent-memory');
+    const agent = env.load('ai-agent');
+    const api = env.load('ai-client');
+    memory.initAgentMemories({ projectId: env.state.currentProjectId });
+    memory.upsertAgentMemory({ key: 'Spica', value: 'Gunakan sapaan Nona', category: 'character' });
+    memory.upsertAgentMemory({ key: 'Catatan restoran', value: 'Resep ramen', category: 'note' });
+    let sent;
+    api.chatCompletionStructured = async messages => {
+      sent = messages.map(m => m.content).join('\n');
+      return { text: 'Saya akan periksa.', toolCalls: [], finishReason: 'stop' };
+    };
+    await agent.sendAgentMessage('Tinjau dialog Spica', () => {});
+    check(sent.includes('Gunakan sapaan Nona') && !sent.includes('Resep ramen')
+      && !agent.chatHistory.some(m => m.content.includes('Gunakan sapaan Nona')),
+      'only relevant memory leaves chat and recall is not persisted');
+
+    const addTurns = () => {
+      for (let i = 0; i < 8; i++) agent.chatHistory.push({
+        role: i % 2 ? 'assistant' : 'user', content: `Pesan ${i}: ${'naskah lama '.repeat(90)}`,
+      });
+    };
+    const reports = [];
+    await agent.compactActiveSession(m => reports.push(m));
+    check(reports.at(-1).includes('Belum cukup riwayat'), 'manual compact skips short sessions');
+    addTurns();
+    api.chatCompletion = async (_messages, opts) => {
+      if (opts.role !== 'compact') throw new Error('wrong role');
+      return 'Ringkasan naskah lama.';
+    };
+    await agent.compactActiveSession(m => reports.push(m));
+    check(reports.at(-1).includes('→') && agent.chatHistory.some(m => m._internal && m.content.includes('Ringkasan naskah lama'))
+      && agent.chatHistory.some(m => m._displayOnly && m.content.startsWith('Pesan 0:')), 'manual compact bypasses threshold and preserves visible transcript');
+    addTurns();
+    const history = JSON.stringify(agent.chatHistory);
+    api.chatCompletion = async () => {
+      api.abortActiveRequests('chat');
+      throw new api.AiAbortError('user');
+    };
+    await agent.compactActiveSession(m => reports.push(m));
+    check(reports.at(-1).includes('dibatalkan') && JSON.stringify(agent.chatHistory) === history,
+      'manual compact cancellation does not rewrite session');
+  }
+
   section('Plan and session branches');
   {
     const env = createRuntime(makeDocument());

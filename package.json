@@ -23,7 +23,7 @@
     "android:build:x86_64": "node scripts/patch-android-bridge.mjs && tauri android build --target x86_64 --apk",
     "android:build:abis": "node scripts/patch-android-bridge.mjs && tauri android build --apk --split-per-abi",
     "android:build:universal": "node scripts/patch-android-bridge.mjs && tauri android build --apk",
-    "test:harness": "node scripts/test-harness.mjs && node scripts/test-harness-polish.mjs && node scripts/test-model-roles.mjs",
+    "test:harness": "node scripts/test-harness.mjs && node scripts/test-harness-polish.mjs && node scripts/test-model-roles.mjs && node scripts/test-agent-memory.mjs",
     "test:native-parity": "node scripts/test-native-parity.mjs",
     "test:android-python": "python -B scripts/test-android-python.py",
     "test:mcp": "node scripts/test-mcp-protocol.mjs"

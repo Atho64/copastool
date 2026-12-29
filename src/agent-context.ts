@@ -135,6 +135,7 @@ export interface CompactionOptions {
   force?: boolean;
   /** Override threshold ratio (0.35 to 0.95). */
   ratio?: number;
+  contextWindow?: number;
 }
 
 /** Hard cap for the summarizer request itself: it must fit in the window too. */
@@ -174,7 +175,7 @@ export async function compactAgentContextIfNeeded(
   summarize: (messages: ChatMessage[]) => Promise<string>,
   options: CompactionOptions = {},
 ): Promise<CompactionResult> {
-  const window = getEffectiveContextWindow();
+  const window = options.contextWindow ?? getEffectiveContextWindow();
   const modelHistory = history.filter(m => !m._displayOnly);
   const before = estimateMessagesTokens(modelHistory);
   const result: CompactionResult = { compacted: false, estimatedTokensBefore: before, estimatedTokensAfter: before, contextWindow: window };
@@ -227,9 +228,9 @@ export async function compactAgentContextIfNeeded(
 export async function forceCompactAgentContext(
   history: ChatMessage[],
   _summarize: (messages: ChatMessage[]) => Promise<string>,
-  targetRatio: number = 0.35
+  targetRatio = 0.35,
+  window = getEffectiveContextWindow(),
 ): Promise<void> {
-  const window = getEffectiveContextWindow();
   const target = window * targetRatio;
   const systemHead = history.filter(m => m.role === 'system');
   const nonSystem = history.filter(m => m.role !== 'system' && !m._displayOnly);

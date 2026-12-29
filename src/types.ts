@@ -135,7 +135,6 @@ export interface AppState {
   qaMatches: QaMatch[];
   aiCheckCorrections: AiCheckCorrection[];
   dashboardProjects: DashboardProject[];
-  agentMemories: AgentMemory[];
   projectLoggingEnabled: boolean;
   aiStreaming: boolean;
   autoRepeatOnFailure: boolean;

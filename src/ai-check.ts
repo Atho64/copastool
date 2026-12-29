@@ -12,6 +12,7 @@ import { DEFAULT_AI_CHECK_PROMPT, getDefaultAiCheckSummaryPrompt, AI_CHECK_JSON_
 import { getDisplayOrderedLines } from './selection';
 import { lintTranslatedLines, buildLintHintBlock, normalizeForNoopCheck } from './ai-check-linter';
 import { salvageJsonObject } from './json-repair';
+import { buildAiCheckAgentMemoryRecall } from './agent-memory';
 import type { Line, AiCheckCorrection } from './types';
 
 
@@ -107,27 +108,15 @@ export function buildAiCheckRevisionsBlock(): string {
   return sanitizeTagsForChatgpt(block);
 }
 
-export function buildAiCheckLocalizationBlock(): string {
+export function buildAiCheckLocalizationBlock(lines: readonly Line[]): string {
   const parts: string[] = [];
   const userNotes = (state.aiCheckLocalizationNotes || '').trim();
-  if (userNotes) {
-    parts.push(`Panduan Khusus Lokalisasi Pengguna:\n${userNotes}`);
-  }
+  if (userNotes) parts.push(`Panduan Khusus Lokalisasi Pengguna:\n${userNotes}`);
 
-  if (state.enableAiCheckAgentMemory !== false && state.agentMemories && state.agentMemories.length > 0) {
-    const memLines: string[] = [];
-    for (const m of state.agentMemories) {
-      if (!m.value || !m.value.trim()) continue;
-      const cat = (m.category || 'note').toUpperCase();
-      const scope = m.scope ? `[${m.scope}] ` : '';
-      const keyStr = m.key ? `${m.key}: ` : '';
-      memLines.push(`- ${scope}[${cat}] ${keyStr}${m.value.trim()}`);
-    }
-    if (memLines.length > 0) {
-      parts.push(`Aturan Karakter & Memori AI Agent:\n${memLines.join('\n')}`);
-    }
+  if (state.enableAiCheckAgentMemory !== false) {
+    const recall = buildAiCheckAgentMemoryRecall(lines);
+    if (recall) parts.push(recall);
   }
-
   if (!parts.length) return '';
   const block = `<localization_guidelines>\n${parts.join('\n\n')}\n</localization_guidelines>`;
   return sanitizeTagsForChatgpt(block);
@@ -161,7 +150,7 @@ export function buildAiCheckPrompt(sel: Line[], opts: BuildAiCheckPromptOptions 
     return n ? `${n}: ${l.message}` : l.message;
   }).join('\n');
   const glossaryBlock = getGlossaryPrompt(joinedOriginal).trim();
-  const localizationBlock = buildAiCheckLocalizationBlock();
+  const localizationBlock = buildAiCheckLocalizationBlock(sel);
   const revisionsBlock = buildAiCheckRevisionsBlock();
   const linesBlock = sanitizeTagsForChatgpt(`<lines>\n${sel.map(getLineForAiCheck).join('\n\n')}\n</lines>`);
 

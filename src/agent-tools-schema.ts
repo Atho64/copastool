@@ -84,11 +84,12 @@ export const AGENT_TOOL_SCHEMAS: ToolSchema[] = [
   S('saveMemory', 'Simpan/update memori (global/project).', obj({
     key: str('Kunci memori'),
     value: str('Isi memori'),
-    category: str('Kategori: style | character | preference | note'),
+    category: str('Kategori: style | terminology | character | preference | note'),
     scope: str('global | project (opsional)'),
   }, ['key', 'value', 'category'])),
-  S('deleteMemory', 'Hapus memori by key.', obj({
+  S('deleteMemory', 'Hapus memori berdasarkan kunci dan lingkup.', obj({
     key: str('Kunci memori'),
+    scope: str('global | project (opsional; pilih lingkup bila kunci sama)'),
   }, ['key'])),
   S('webSearch', 'Cari web: wikipedia, jisho (kamus JP), vndb, tavily, auto.', obj({
     query: str('Query pencarian'),

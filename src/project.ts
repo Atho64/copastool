@@ -40,6 +40,7 @@ import {
 import { cstlPrompt, cstlConfirm } from './dialog';
 import { createEmptyHarnessState } from './harness-types';
 import { normalizeHarnessState } from './harness-state';
+import { buildAgentMemorySnapshot, initAgentMemories } from './agent-memory';
 import { forgetSubagentRuns, readSubagentRuns } from './agent-subagent-store';
 import { flushSubagentRunPersistence, releaseSubagentProject, reloadSubagentRuns } from './agent-subagent';
 import { deleteLegacySessions, legacyArchive } from './agent-sessions';
@@ -1351,6 +1352,7 @@ function buildProjectPersistenceData(includeHistory = true): Record<string, any>
     increment_enabled: state.incrementEnabled === true,
     proofread_settings: getProofreadSettings(),
     harness: state.harness,
+    ...(includeHistory ? { agent_memories: buildAgentMemorySnapshot() } : {}),
     ...(archive ? archiveFields(archive) : {}),
   };
 }
@@ -1978,7 +1980,7 @@ export async function openProject(id: string, data: any): Promise<void> {
   const [agent, harness] = await Promise.all([import('./ai-agent'), import('./harness-ui')]);
   if (!isCurrentLoad()) return;
   reloadSubagentRuns();
-  agent.loadAllAgentMemories();
+  if (initAgentMemories({ data, projectId: id }).needsAutoSave) queueAutoSave();
   agent.loadChatHistory();
   harness.onHarnessProjectOpened(() => {
     if (!isCurrentLoad()) return;
@@ -2057,6 +2059,7 @@ export function finishClose(): void {
   try { (window as any).CSTL?.plugins?.onProjectClosed(); } catch (_) {}
   releaseProjectLock(state.currentProjectId);
   state.currentProjectId = null;
+  initAgentMemories();
   state.projectLoggingEnabled = false;
   state.lines = [];
   state.lineByNum.clear();

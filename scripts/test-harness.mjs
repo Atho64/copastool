@@ -379,6 +379,7 @@ modules['./api-request-options'] = apiRequestOptions;
 const modelCatalog = loadTs('model-catalog');
 modules['./model-catalog'] = modelCatalog;
 const historyStore = loadTs('agent-history-store');
+loadTs('agent-memory');
 const subagentStore = loadTs('agent-subagent-store');
 modules['./agent-subagent-store'] = subagentStore;
 loadTs('model-roles');

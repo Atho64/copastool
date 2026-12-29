@@ -50,6 +50,7 @@ import { getStandardPromptHeaderForFormat } from './ai-format';
 import { initHarnessUI } from './harness-ui';
 import { getFocusedSubagentRunId, initAgentWorkspaceUI } from './agent-workspace-ui';
 import { abortSubagentRun, steerSubagentRun } from './agent-subagent';
+import { deleteAgentMemory, getAgentMemories, upsertAgentMemory } from './agent-memory';
 
 function standardPrompt(template: string, format: string): string {
   const english = template === 'english' || template === 'english-kagikakko';
@@ -1306,11 +1307,12 @@ if (ui.settingsCheckSimilarity) {
     const listEl = ui.agentMemoryList as HTMLElement;
     if (!listEl) return;
     listEl.innerHTML = '';
-    if (!state.agentMemories.length) {
+    const memories = getAgentMemories();
+    if (!memories.length) {
       listEl.innerHTML = '<p class="hint">Belum ada memori tersimpan.</p>';
       return;
     }
-    for (const m of state.agentMemories) {
+    for (const m of memories) {
       const row = document.createElement('div');
       row.style.cssText = 'display:flex; gap:8px; align-items:flex-start; padding:8px; border-bottom:1px solid var(--border-base);';
       const info = document.createElement('div');
@@ -1341,12 +1343,9 @@ if (ui.settingsCheckSimilarity) {
       delBtn.innerHTML = '<svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 11v6" /><path d="M14 11v6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>';
       delBtn.title = 'Hapus';
       delBtn.onclick = () => {
-        state.agentMemories = state.agentMemories.filter(x => x.key !== m.key || x.scope !== m.scope);
-        const scopeMems = state.agentMemories.filter(x => x.scope === m.scope);
-        try {
-          const key = m.scope === 'global' ? 'cstl_agent_memory_global' : `cstl_agent_memory_${state.currentProjectId}`;
-          localStorage.setItem(key, JSON.stringify(scopeMems));
-        } catch {}
+        const result = deleteAgentMemory(m.key, m.scope);
+        if (result.needsAutoSave) queueAutoSave();
+        if (!result.ok || result.storageError) flashHint(result.storageError || result.message);
         renderAgentMemoryList();
       };
       row.appendChild(delBtn);
@@ -1373,22 +1372,11 @@ if (ui.settingsCheckSimilarity) {
     const key = (ui.agentMemoryKey as HTMLInputElement).value.trim();
     const value = (ui.agentMemoryValue as HTMLTextAreaElement).value.trim();
     const category = (ui.agentMemoryCategory as HTMLSelectElement).value;
-    const scope = (ui.agentMemoryScope as HTMLSelectElement).value as 'global' | 'project';
-    if (!key || !value) { alert('Key dan value tidak boleh kosong.'); return; }
-    const now = Date.now();
-    const existing = state.agentMemories.findIndex(m => m.key === key && m.scope === scope);
-    if (existing >= 0) {
-      state.agentMemories[existing].value = value;
-      state.agentMemories[existing].category = category as any;
-      state.agentMemories[existing].updated = now;
-    } else {
-      state.agentMemories.push({ key, value, category: category as any, scope, created: now, updated: now });
-    }
-    const scopeMems = state.agentMemories.filter(m => m.scope === scope);
-    try {
-      const storageKey = scope === 'global' ? 'cstl_agent_memory_global' : `cstl_agent_memory_${state.currentProjectId}`;
-      localStorage.setItem(storageKey, JSON.stringify(scopeMems));
-    } catch {}
+    const scope = (ui.agentMemoryScope as HTMLSelectElement).value;
+    const result = upsertAgentMemory({ key, value, category, scope });
+    if (!result.ok) { flashHint(result.message); return; }
+    if (result.needsAutoSave) queueAutoSave();
+    if (result.storageError) flashHint(result.storageError);
     (ui.agentMemoryKey as HTMLInputElement).value = '';
     (ui.agentMemoryValue as HTMLTextAreaElement).value = '';
     renderAgentMemoryList();
@@ -1589,6 +1577,30 @@ if (ui.settingsCheckSimilarity) {
   document.getElementById('btnAgentTodo')?.addEventListener('click', async () => {
     const { isPlanHidden, setPlanHidden } = await import('./agent-plan');
     setPlanHidden(!isPlanHidden());
+  });
+  document.getElementById('btnAgentCompact')?.addEventListener('click', async () => {
+    const { compactActiveSession } = await import('./ai-agent');
+    const { isAgentRunning } = await import('./agent-plan');
+    if (isAgentRunning()) return;
+    const history = ui.agentChatHistory as HTMLElement;
+    const stop = ui.btnAgentStop as HTMLButtonElement;
+    const send = ui.btnAgentSend as HTMLButtonElement;
+    const input = ui.agentInput as HTMLTextAreaElement;
+    const status = document.createElement('div');
+    status.className = 'agent-msg system';
+    status.setAttribute('role', 'status');
+    history.append(status);
+    stop.style.display = '';
+    send.disabled = input.disabled = true;
+    try {
+      await compactActiveSession(message => {
+        status.textContent = message;
+        history.scrollTop = history.scrollHeight;
+      });
+    } finally {
+      stop.style.display = 'none';
+      send.disabled = input.disabled = false;
+    }
   });
   ui.btnAgentSend?.addEventListener('click', doAgentSend);
   // Stop is scoped to the Chat run and its subagents. Auto Translate / Auto

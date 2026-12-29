@@ -112,7 +112,6 @@ export const state: AppState = {
   qaMatches: [],
   aiCheckCorrections: [],
   dashboardProjects: [],
-  agentMemories: [],
   projectLoggingEnabled: false,
   autoRepeatOnFailure: false,
   incrementEnabled: false,

@@ -11,7 +11,7 @@ export function setAgentRunning(running: boolean): void {
   agentRunning = running;
   if (typeof document === 'undefined') return;
   for (const button of document.querySelectorAll<HTMLButtonElement>(
-    '#btnAgentNewSession, #btnAgentClear, #btnBackToDashboard, #agentSessionsList button, .agent-branch-action',
+    '#btnAgentCompact, #btnAgentNewSession, #btnAgentClear, #btnBackToDashboard, #agentSessionsList button, .agent-branch-action',
   )) {
     button.disabled = running;
   }

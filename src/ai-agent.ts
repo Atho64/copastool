@@ -15,7 +15,8 @@ import { refreshAll, pushUndoSnapshot } from './render';
 import { renderGlossaryPreview, mergeGlossaryEntries, formatGlossaryEntry } from './glossary';
 import { fetchVndbVnByName, fetchVndbCharacters, fetchAnilistMediaByName, fetchAnilistMediaCharacters, collectVndbGlossaryEntries, collectAnilistGlossaryEntries, applyVndbNameTranslations } from './vndb-anilist';
 import type { GlossaryEntry, Line } from './types';
-import type { AgentMemory, MemoryCategory, MemoryScope } from './types';
+import { deleteAgentMemory, getMemoryText, upsertAgentMemory, withAgentMemoryRecall } from './agent-memory';
+import { resolveRoleTargets } from './model-roles';
 
 // Providers, SSE parser and key rotation live in ai-client.ts so the agent and
 // auto-translate share one request path (idle timeout, cancellation, key rotation).
@@ -1120,128 +1121,6 @@ async function editLines(updates: {line_num: number, fields: Record<string, any>
   return parts.join(' ');
 }
 
-const MEMORY_GLOBAL_KEY = 'cstl_agent_memory_global';
-const MAX_MEMORIES = 50;
-
-function getMemoryStorageKey(scope: MemoryScope): string {
-  return scope === 'global'
-    ? MEMORY_GLOBAL_KEY
-    : state.currentProjectId
-      ? `cstl_agent_memory_${state.currentProjectId}`
-      : MEMORY_GLOBAL_KEY;
-}
-
-function loadMemoriesFromStorage(scope: MemoryScope): AgentMemory[] {
-  try {
-    const raw = localStorage.getItem(getMemoryStorageKey(scope));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((m: any) => m && m.key && m.value && m.category && m.scope);
-  } catch {
-    return [];
-  }
-}
-
-function saveMemoriesToStorage(scope: MemoryScope, memories: AgentMemory[]): void {
-  try {
-    localStorage.setItem(getMemoryStorageKey(scope), JSON.stringify(memories));
-  } catch (e) {
-    console.warn('Gagal menyimpan agent memory:', e);
-  }
-}
-
-export function loadAllAgentMemories(): void {
-  const globalMems = loadMemoriesFromStorage('global');
-  const projectMems = state.currentProjectId
-    ? loadMemoriesFromStorage('project')
-    : [];
-  state.agentMemories = [...globalMems, ...projectMems];
-}
-
-function getMemory(category?: string): string {
-  let mems = state.agentMemories;
-  if (category) {
-    const cat = String(category).toLowerCase().trim();
-    mems = mems.filter(m => m.category === cat);
-  }
-  if (!mems.length) return 'Tidak ada memori yang tersimpan.';
-  const lines = ['=== MEMORI AI AGENT ==='];
-  for (const m of mems) {
-    lines.push(`[${m.scope}/${m.category}] ${m.key}: ${m.value}`);
-  }
-  return lines.join('\n');
-}
-
-function listMemory(): string {
-  return getMemory();
-}
-
-function saveMemory(key: string, value: string, category: string, scope?: string): string {
-  const k = String(key || '').trim();
-  if (!k) return 'Error: key tidak boleh kosong.';
-  const v = String(value || '').trim();
-  if (!v) return 'Error: value tidak boleh kosong.';
-  const validCategories: MemoryCategory[] = ['style', 'terminology', 'character', 'preference', 'note'];
-  const cat = String(category || 'note').toLowerCase().trim() as MemoryCategory;
-  if (!validCategories.includes(cat)) {
-    return `Error: category tidak valid: "${category}". Pilihan: ${validCategories.join(', ')}.`;
-  }
-  const sc: MemoryScope = (scope === 'global' || scope === 'project') ? scope : 'project';
-
-  const now = Date.now();
-  const existing = state.agentMemories.findIndex(m => m.key === k && m.scope === sc);
-  if (existing >= 0) {
-    state.agentMemories[existing].value = v;
-    state.agentMemories[existing].category = cat;
-    state.agentMemories[existing].updated = now;
-  } else {
-    if (state.agentMemories.length >= MAX_MEMORIES) {
-      return `Error: batas maksimum memori tercapai (${MAX_MEMORIES}). Hapus memori lama dengan deleteMemory().`;
-    }
-    state.agentMemories.push({ key: k, value: v, category: cat, scope: sc, created: now, updated: now });
-  }
-
-  const scopeMems = state.agentMemories.filter(m => m.scope === sc);
-  saveMemoriesToStorage(sc, scopeMems);
-
-  return `Memori "${k}" berhasil disimpan (${sc}/${cat}).`;
-}
-
-function deleteMemory(key: string): string {
-  const k = String(key || '').trim();
-  if (!k) return 'Error: key tidak boleh kosong.';
-  const idx = state.agentMemories.findIndex(m => m.key === k);
-  if (idx < 0) return `Error: memori "${k}" tidak ditemukan.`;
-  const removed = state.agentMemories[idx];
-  state.agentMemories.splice(idx, 1);
-  if (removed) {
-    const scopeMems = state.agentMemories.filter(m => m.scope === removed.scope);
-    saveMemoriesToStorage(removed.scope, scopeMems);
-  }
-  return `Memori "${k}" berhasil dihapus.`;
-}
-
-function buildMemoryPromptSection(): string {
-  if (!state.agentMemories.length) return '';
-  const globalMems = state.agentMemories.filter(m => m.scope === 'global');
-  const projectMems = state.agentMemories.filter(m => m.scope === 'project');
-  const parts: string[] = [];
-  if (globalMems.length) {
-    parts.push('MEMORI PENGGUNA (Global, berlaku untuk semua proyek):');
-    for (const m of globalMems) {
-      parts.push(`- [${m.category}] ${m.value}`);
-    }
-  }
-  if (projectMems.length) {
-    parts.push('\nMEMORI PROYEK INI:');
-    for (const m of projectMems) {
-      parts.push(`- [${m.category}] ${m.value}`);
-    }
-  }
-  return parts.length ? parts.join('\n') : '';
-}
-
 async function searchWikipedia(query: string, lang: string): Promise<string> {
   const l = lang || 'en';
   const url = `https://${l}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&origin=*&srlimit=5`;
@@ -1956,10 +1835,16 @@ async function executeToolDispatch(
     case 'editGlossary': return safe(() => editGlossary(a.new_glossary));
     case 'toggleSetting': return safe(() => toggleSetting(a.setting_name, a.value));
     case 'listSettings': return safe(listSettings);
-    case 'getMemory': return safe(() => getMemory(a.category));
-    case 'listMemory': return safe(listMemory);
-    case 'saveMemory': return safe(() => saveMemory(a.key, a.value, a.category, a.scope));
-    case 'deleteMemory': return safe(() => deleteMemory(a.key));
+    case 'getMemory': return safe(() => getMemoryText(a.category));
+    case 'listMemory': return safe(() => getMemoryText());
+    case 'saveMemory':
+    case 'deleteMemory': return safe(() => {
+      const result = name === 'saveMemory'
+        ? upsertAgentMemory({ key: a.key, value: a.value, category: a.category, scope: a.scope })
+        : deleteAgentMemory(a.key, a.scope);
+      if (result.needsAutoSave) queueAutoSave();
+      return result.storageError ? `${result.message} ${result.storageError}` : result.message;
+    });
     case 'webSearch': return safe(() => webSearch(String(a.query ?? a.q ?? ''), a.source));
     case 'delegateTranslate': return safe(() => delegateTranslate(a.lineNums ?? a.line_nums, a.instruction));
     case 'delegateAnalyze': return safe(() => delegateAnalyze(a.lineNums ?? a.line_nums, a.focus));
@@ -2307,30 +2192,46 @@ async function compactContextIfNeeded(
   scopeToken?: AbortScopeToken,
   opts: { force?: boolean } = {},
 ): Promise<boolean> {
-  const { compactAgentContextIfNeeded, forceCompactAgentContext } = await import('./agent-context');
+  const { compactAgentContextIfNeeded, forceCompactAgentContext, getEffectiveContextWindow } = await import('./agent-context');
+  const contextWindow = getEffectiveContextWindow(resolveRoleTargets('agent')[0]?.model);
   const summarize = async (msgs: ChatMessage[]) => {
-    onUpdate('Compacting context...', 'system');
+    onUpdate('Meringkas konteks…', 'system');
     return chatCompletion(msgs, { role: 'compact', scope: scopeToken?.scope || 'compact',
       isCancelled: scopeToken ? () => isAbortScopeCancelled(scopeToken) : undefined,
       onFallback: info => onUpdate(describeModelFallback(info), 'system'),
     });
   };
   try {
-    const res = await compactAgentContextIfNeeded(chatHistory, summarize, { force: opts.force });
+    const res = await compactAgentContextIfNeeded(chatHistory, summarize, { force: opts.force, contextWindow });
     if (res.compacted) {
-      const win = res.contextWindow >= 1000 ? `${Math.round(res.contextWindow / 1000)}K` : String(res.contextWindow);
-      onUpdate(`Context dipadatkan: ~${Math.round(res.estimatedTokensBefore / 1000)}K menjadi ~${Math.round(res.estimatedTokensAfter / 1000)}K token (window ~${win}).`, 'system');
+      onUpdate(`Konteks dipadatkan: ~${res.estimatedTokensBefore} → ~${res.estimatedTokensAfter} token.`, 'system');
       saveChatHistory();
       void updateTokenMeter();
     }
     return res.compacted;
   } catch (error: unknown) {
-    if (scopeToken && isAbortScopeCancelled(scopeToken)) throw error;
-    const { forceCompactAgentContext: fallback } = { forceCompactAgentContext };
-    await fallback(chatHistory, async () => '', 0.35);
+    if (opts.force || (scopeToken && isAbortScopeCancelled(scopeToken))) throw error;
+    await forceCompactAgentContext(chatHistory, async () => '', 0.35, contextWindow);
     onUpdate('Ringkasan AI gagal; konteks dipadatkan lokal tanpa membuang jalur percakapan dan run dilanjutkan.', 'system');
     saveChatHistory();
     return true;
+  }
+}
+
+export async function compactActiveSession(report: (message: string) => void): Promise<void> {
+  if (isAgentRunning() || projectIsClosing()) return;
+  const token = captureAbortScope('chat');
+  setAgentRunning(true);
+  try {
+    if (!await compactContextIfNeeded(report, token, { force: true })) {
+      report('Belum cukup riwayat lama untuk diringkas.');
+    }
+  } catch (error) {
+    report(isAbortScopeCancelled(token)
+      ? 'Pemadatan dibatalkan.'
+      : `Konteks gagal diringkas: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    setAgentRunning(false);
   }
 }
 
@@ -2378,7 +2279,7 @@ export async function updateTokenMeter(): Promise<void> {
   try {
     const { estimateMessagesTokens, getEffectiveContextWindow } = await import('./agent-context');
     const used = estimateMessagesTokens(modelChatHistory());
-    const window = getEffectiveContextWindow();
+    const window = getEffectiveContextWindow(resolveRoleTargets('agent')[0]?.model);
     const pct = Math.min(100, Math.round((used / window) * 100));
     const formatted = formatMainTokenMeterText(used, window);
     el.textContent = formatted.text;
@@ -2483,7 +2384,7 @@ function buildSystemPrompt(): string {
 | getGlossary() / editGlossary(new_glossary) | Baca / tulis glosarium |
 | editPrompt(prompt_type, new_prompt) | Edit prompt: translation, glossary, ai_check, agent |
 | listSettings() / toggleSetting(name, value) | Lihat / ubah setting aplikasi |
-| getMemory(category?) / listMemory() / saveMemory(key, value, category, scope?) / deleteMemory(key) | Memori persisten |
+| getMemory(category?) / listMemory() / saveMemory(key, value, category, scope?) / deleteMemory(key, scope?) | Memori persisten |
 | webSearch(query, source?) | Cari web: wikipedia, jisho (kamus JP), vndb, tavily (perlu API key), auto |
 | delegateParallelTranslate(startLine, endLine, instruction?) | Terjemahkan rentang baris via subagent paralel. PAKE INI untuk rentang besar (>30 baris) |
 | delegateTranslate(lineNums, instruction?) | Terjemahkan kumpulan baris spesifik via subagent |
@@ -2562,7 +2463,6 @@ INFO PROYEK (ringkasan dinamis saat giliran ini):
 - Bahasa: ${state.sourceLang} -> ${state.targetLang}
 - Total Baris: ${total}${rawTotal > total ? ` (${rawTotal - total} terfilter)` : ''}
 - Sudah Diterjemahkan: ${translated}
-${buildMemoryPromptSection()}
 ${planSection}`;
 }
 
@@ -2690,6 +2590,18 @@ export async function sendAgentMessage(
       saveChatHistory();
       onUpdate(artifact.content, 'assistant', { artifact: meta });
     };
+    const selected: Line[] = [];
+    for (const n of state.selectedLines ?? []) {
+      const line = state.lineByNum?.get(n);
+      if (line) selected.push(line);
+      if (selected.length === 30) break;
+    }
+    const memoryContext = {
+      userMessage,
+      speakerNames: selected.flatMap(line => [line.name || '', line.trans_name || '']),
+      fileNames: selected.map(line => line.file),
+      texts: selected.map(line => line.message.slice(0, 160)),
+    };
     let nativeToolsActive = chatHistory.some(m => !m._displayOnly && m._nativeToolCalls?.length);
     while (maxLoops === 0 || loopCount < maxLoops) {
       if (cancelled()) return finishRun('user_cancelled');
@@ -2704,7 +2616,7 @@ export async function sendAgentMessage(
       try {
         const { chatCompletionStructured } = await import('./ai-client');
         const { AGENT_TOOL_SCHEMAS } = await import('./agent-tools-schema');
-        const structured = await chatCompletionStructured(modelChatHistory(), {
+        const structured = await chatCompletionStructured(withAgentMemoryRecall(modelChatHistory(), memoryContext), {
           role: 'agent',
           scope: scopeToken.scope,
           isCancelled: cancelled,
@@ -2761,8 +2673,8 @@ export async function sendAgentMessage(
         if (isContextLengthError(e) && !emergencyCompactedThisTurn) {
           emergencyCompactedThisTurn = true;
           onUpdate('Context window terlampaui, memadatkan darurat...', 'system');
-          const { forceCompactAgentContext } = await import('./agent-context');
-          await forceCompactAgentContext(chatHistory, async () => '', 0.35);
+          const { forceCompactAgentContext, getEffectiveContextWindow } = await import('./agent-context');
+          await forceCompactAgentContext(chatHistory, async () => '', 0.35, getEffectiveContextWindow(resolveRoleTargets('agent')[0]?.model));
           saveChatHistory();
           loopCount--;
           continue;
