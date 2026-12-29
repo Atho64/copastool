@@ -1758,7 +1758,6 @@ export function initMobileViewSwitcher(): void {
   const switcher = document.getElementById('mobileViewSwitcher');
   const splitLayout = document.querySelector('.split-layout');
   const editorPage = document.getElementById('editorPage');
-  const toolsToggle = document.getElementById('btnEditorToolsToggle') as HTMLButtonElement | null;
   if (!switcher || !splitLayout || !editorPage) return;
 
   const toolsKey = 'cstl_editor_tools_hidden';
@@ -1773,15 +1772,6 @@ export function initMobileViewSwitcher(): void {
     toolsHidden = false;
   }
 
-  const updateToolsToggle = () => {
-    if (!toolsToggle) return;
-    const label = toolsToggle.querySelector<HTMLElement>('.editor-tools-label');
-    const hidden = editorPage.classList.contains('is-tools-hidden') || (window.matchMedia('(max-width: 768px)').matches && currentMode === 'text');
-    toolsToggle.setAttribute('aria-expanded', String(!hidden));
-    toolsToggle.setAttribute('aria-label', hidden ? 'Tampilkan panel alat' : 'Sembunyikan panel alat');
-    toolsToggle.title = hidden ? 'Tampilkan panel alat' : 'Sembunyikan panel alat';
-    if (label) label.textContent = hidden ? 'Tampilkan alat' : 'Sembunyikan alat';
-  };
   const persistTools = () => {
     try {
       localStorage.setItem(toolsKey, toolsHidden ? '1' : '0');
@@ -1789,13 +1779,7 @@ export function initMobileViewSwitcher(): void {
       // The class still applies for this session when storage is unavailable.
     }
   };
-  const applyToolsHidden = (hidden: boolean) => {
-    toolsHidden = hidden;
-    editorPage.classList.toggle('is-tools-hidden', hidden);
-    persistTools();
-  };
-
-  const setViewMode = (mode: 'split' | 'text' | 'tools') => {
+  const setViewMode = (mode: 'split' | 'text' | 'tools', persist = true) => {
     currentMode = mode;
     if (mode !== 'text') lastVisibleMode = mode;
     splitLayout.classList.remove('mobile-view-split', 'mobile-view-text', 'mobile-view-tools');
@@ -1805,35 +1789,35 @@ export function initMobileViewSwitcher(): void {
       btn.classList.toggle('active', isMatch);
       btn.setAttribute('aria-selected', isMatch ? 'true' : 'false');
     });
-    try {
-      localStorage.setItem(viewKey, mode);
-    } catch {}
-    updateToolsToggle();
+    if (persist) {
+      try {
+        localStorage.setItem(viewKey, mode);
+      } catch {}
+    }
     window.dispatchEvent(new Event('resize'));
+  };
+  const applyToolsHidden = (hidden: boolean) => {
+    toolsHidden = hidden;
+    editorPage.classList.toggle('is-tools-hidden', hidden);
+    persistTools();
+    if (hidden) setViewMode('text', false);
+    else if (currentMode === 'text') setViewMode(lastVisibleMode, false);
   };
 
   buttons.forEach(btn => {
     btn.addEventListener('click', () => {
       const mode = (btn.dataset.view as 'split' | 'text' | 'tools') || 'split';
-      if (mode !== 'text' && toolsHidden) applyToolsHidden(false);
+      if (mode !== 'text' && toolsHidden) {
+        toolsHidden = false;
+        editorPage.classList.remove('is-tools-hidden');
+        persistTools();
+      }
       setViewMode(mode);
     });
   });
-
-  toolsToggle?.addEventListener('click', () => {
-    if (toolsHidden) {
-      applyToolsHidden(false);
-      setViewMode(lastVisibleMode);
-      return;
-    }
-    if (window.matchMedia('(max-width: 768px)').matches && currentMode === 'text') {
-      setViewMode(lastVisibleMode);
-      return;
-    }
-    applyToolsHidden(true);
-    setViewMode('text');
+  document.addEventListener('cstl:editor-tools-preference', (event) => {
+    applyToolsHidden(Boolean((event as CustomEvent<boolean>).detail));
   });
-  window.matchMedia('(max-width: 768px)').addEventListener('change', updateToolsToggle);
 
   let initialMode: 'split' | 'text' | 'tools' = 'split';
   try {
@@ -1841,14 +1825,10 @@ export function initMobileViewSwitcher(): void {
     if (saved && (saved === 'split' || saved === 'text' || saved === 'tools')) {
       initialMode = saved;
     }
-  } catch (_) {}
+  } catch {}
+  lastVisibleMode = initialMode === 'tools' ? 'tools' : 'split';
   editorPage.classList.toggle('is-tools-hidden', toolsHidden);
-  if (toolsHidden) {
-    lastVisibleMode = initialMode === 'tools' ? 'tools' : 'split';
-    setViewMode('text');
-  } else {
-    setViewMode(initialMode);
-  }
+  setViewMode(toolsHidden ? 'text' : initialMode, false);
 }
 
 

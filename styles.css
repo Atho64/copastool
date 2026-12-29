@@ -6698,22 +6698,8 @@ input[type="search"]:focus-visible {
 }
 
 /* Editor tool panel visibility. */
-.panel-header { grid-template-columns: auto minmax(0, 1fr) auto auto; }
-.editor-tools-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 10px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.editor-tools-toggle[aria-expanded="false"] {
-  background: var(--primary-soft);
-  border-color: color-mix(in srgb, var(--primary) 45%, var(--line));
-  color: var(--text);
-}
+.panel-header { grid-template-columns: auto minmax(0, 1fr) auto; }
+.panel-header .progress-wrap { grid-column: 3; justify-self: end; min-width: 0; }
 .editor-page.is-tools-hidden .split-layout {
   display: flex !important;
   flex-direction: column;
@@ -6729,11 +6715,7 @@ input[type="search"]:focus-visible {
 .editor-page.is-tools-hidden .panel-right { display: none !important; }
 
 @media (max-width: 768px) {
-  .panel-header { grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 8px; padding: 10px 12px; align-items: center; }
+  .panel-header { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 10px 12px; align-items: center; }
   .panel-header .current-file-bar { grid-column: 1 / -1; grid-row: 2; max-width: 100%; width: 100%; justify-self: stretch; }
   .panel-header .current-file-bar .cfb-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-  .editor-tools-toggle { padding: 0 8px; min-height: 44px; }
-  .editor-tools-toggle .editor-tools-label { display: inline; font-size: 0; }
-  .editor-tools-toggle .editor-tools-label::after { content: 'Alat'; font-size: 12px; }
-  .editor-tools-toggle[aria-expanded="false"] .editor-tools-label::after { content: 'Tampilkan alat'; }
 }

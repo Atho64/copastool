@@ -538,8 +538,7 @@ export const UI_EN: Record<string, string> = {
   'Bahasa Tujuan': 'Target Language',
   'Filter Regex (Opsional)': 'Regex Filter (Optional)',
   'Ukuran Teks Utama': 'Primary Text Size',
-  'Sembunyikan alat': 'Hide tools',
-  'Tampilkan alat': 'Show tools',
-  'Sembunyikan panel alat': 'Hide tool panel',
-  'Tampilkan panel alat': 'Show tool panel',
+  'Sembunyikan panel alat di Editor': 'Hide the tool panel in Editor',
+  'Daftar teks memakai lebar penuh. Panel alat dapat ditampilkan lagi dari Pengaturan ini.':
+    'The text list uses the full width. Show the tool panel again from this Settings page.',
 };

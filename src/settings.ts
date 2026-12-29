@@ -170,6 +170,14 @@ export function onOpenSettings(tabName: SettingsTabName = 'general'): void {
       hideInspector.checked = false;
     }
   }
+  const hideEditorTools = document.getElementById('settingsHideEditorTools') as HTMLInputElement | null;
+  if (hideEditorTools) {
+    try {
+      hideEditorTools.checked = localStorage.getItem('cstl_editor_tools_hidden') === '1';
+    } catch {
+      hideEditorTools.checked = false;
+    }
+  }
   if (ui.settingsFontSize) (ui.settingsFontSize as HTMLInputElement).value = String(state.fontSize || 14);
   if (ui.settingsCheckKanaResidue) (ui.settingsCheckKanaResidue as HTMLInputElement).checked = !!state.checkKanaResidue;
   if (ui.settingsCheckSimilarity) {
@@ -357,6 +365,16 @@ export function onSavePromptSettings(): void {
       // The event still applies the choice for this session.
     }
     document.dispatchEvent(new CustomEvent('cstl:inspector-preference', { detail: hideInspector.checked }));
+  }
+
+  const hideEditorTools = document.getElementById('settingsHideEditorTools') as HTMLInputElement | null;
+  if (hideEditorTools) {
+    try {
+      localStorage.setItem('cstl_editor_tools_hidden', hideEditorTools.checked ? '1' : '0');
+    } catch {
+      // The event still applies the choice for this session.
+    }
+    document.dispatchEvent(new CustomEvent('cstl:editor-tools-preference', { detail: hideEditorTools.checked }));
   }
 
   import('./ai-check').then(m => m.renderAiCheckSettingsUI()).catch(() => {});
