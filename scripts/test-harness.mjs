@@ -2130,6 +2130,17 @@ section('Project chat history and context');
   }
 }
 
+section('Auto AI Check human_locked guard');
+{
+  // Regression: the batch loop filter and the lint auto-fix loop in
+  // onAutoAiCheck must both exclude human_locked lines, or lint fixes
+  // silently overwrite locked translations.
+  const autoSrc = fs.readFileSync(path.join(ROOT, 'src/auto-translate.ts'), 'utf8');
+  const batchFilter = autoSrc.match(/const uncheckedLines = [^;]+;/);
+  check(!!batchFilter && batchFilter[0].includes('!l.human_locked'), 'Auto AI Check batch excludes human_locked lines');
+  check(autoSrc.includes('if (!line || line.human_locked) continue;'), 'lint auto-fix skips human_locked lines');
+}
+
 section('Old project compatibility');
 {
   const normalized = harnessState.normalizeHarnessState({

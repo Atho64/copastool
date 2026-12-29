@@ -910,7 +910,7 @@ export async function onAutoAiCheck(): Promise<void> {
 
   try {
     while (isAutoAiCheck) {
-      const uncheckedLines = getDisplayOrderedLines().filter(l => isTranslated(l) && !l._ai_checked && !l._ai_confirmed && !l._hidden);
+      const uncheckedLines = getDisplayOrderedLines().filter(l => isTranslated(l) && !l._ai_checked && !l._ai_confirmed && !l._hidden && !l.human_locked);
       if (uncheckedLines.length === 0) {
       flashHint('Auto AI Check selesai.');
         const catSummary = Array.from(autoAiCheckStats.byCategory.entries()).map(([k, v]) => `${k}: ${v}`).join(', ');
@@ -944,7 +944,8 @@ export async function onAutoAiCheck(): Promise<void> {
       for (const f of findings) {
         if (!f.autoFixable) continue;
         const line = state.lineByNum.get(f.num);
-        if (!line) continue;
+        // human_locked lines are never overwritten by automation, lint included.
+        if (!line || line.human_locked) continue;
         let changed = false;
         if (f.fixedText !== undefined && normalizeForNoopCheck(f.fixedText) !== normalizeForNoopCheck(line.trans_message || '')) {
           line.trans_message = escapeStoredNewlines(f.fixedText);
