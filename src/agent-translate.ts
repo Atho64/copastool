@@ -14,6 +14,7 @@ import { flashHint } from './render';
 import { abortActiveRequests, getModelTargets, describeModelFallback } from './ai-client';
 import { getDisplayOrderedLines } from './selection';
 import type { Line } from './types';
+import { checkJapaneseResidue } from './stream-rules';
 
 let isAgentTranslating = false;
 let rollingContext = '';
@@ -257,7 +258,16 @@ export async function onAgentTranslate(): Promise<void> {
             role: 'translate',
             isCancelled: () => !isAgentTranslating,
             onFallback: info => flashHint(describeModelFallback(info)),
-            onRetry: info => flashHint(`Percobaan ulang ${info.attempt}/${info.maxRetries}, tunggu ${(info.waitMs / 1000).toFixed(1)} dtk.`),
+            translationRules: {
+              mode: 'agent-translate',
+              batchLines: batch,
+              glossaryText: state.glossaryText,
+              exceptions: state.harness.exceptions,
+              checkResidue: checkJapaneseResidue(state.targetLang),
+            },
+            onRetry: info => flashHint(info.waitMs
+              ? `Percobaan ulang ${info.attempt}/${info.maxRetries}, tunggu ${(info.waitMs / 1000).toFixed(1)} dtk.`
+              : `Perbaiki keluaran (${info.attempt}/${info.maxRetries}): ${info.reason}`),
           });
         } catch (e: any) {
           throw new Error(`Agent API error: ${e.message}`);

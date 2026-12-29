@@ -83,6 +83,7 @@ export function describeModelFallback({ fromModel, toModel, fromProvider, toProv
 export interface ChatCompletionOptions {
   role?: ModelRole;
   onDelta?: StreamDeltaCallback;
+  translationRules?: import('./stream-rules').StreamRuleOptions;
   /** Native provider reasoning and explicit <think> blocks, kept out of final text. */
   onReasoning?: ReasoningDeltaCallback;
   /** Partial native tool-call arguments, including a file body while it is still being generated. */
@@ -771,9 +772,7 @@ async function readSseDataLines(
     if (line.startsWith(':')) return;
     if (line.startsWith('data:')) {
       sawSseData = true;
-      if (pendingData.length) {
-        try { JSON.parse(pendingData.join('\n')); dispatchSse(); } catch { /* multiline event continues */ }
-      }
+      if (pendingData.length && isJsonPayload(pendingData.join('\n'))) dispatchSse();
       pendingData.push(line.slice(5).trimStart());
     } else if (!sawSseData && line.trim()) {
       // Some gateways return plain JSON or NDJSON despite a streaming request.
@@ -796,29 +795,27 @@ async function readSseDataLines(
     }
     buffer += decoder.decode();
     if (buffer) handleLine(buffer);
+    if (sawSseData) dispatchSse();
+  } catch (error) {
+    void reader.cancel(error).catch(() => {});
+    throw error;
   } finally {
     try { reader.releaseLock(); } catch { /* noop */ }
   }
 
-  if (sawSseData) {
-    dispatchSse();
-    return { finishReason: null };
-  }
+  if (sawSseData) return { finishReason: null };
   const rawText = rawLines.join('\n').trim();
-  if (!rawText || rawText === '[DONE]') return { finishReason: null };
-  try {
-    // One complete JSON document, including pretty-printed JSON.
-    JSON.parse(rawText);
-    onEvent(rawText);
-  } catch {
-    // NDJSON: one JSON document per line.
-    for (const line of rawLines) {
-      const t = line.trim();
-      if (!t || t === '[DONE]') continue;
-      try { JSON.parse(t); onEvent(t); } catch { /* skip */ }
-    }
+  if (isJsonPayload(rawText)) onEvent(rawText);
+  else for (const line of rawLines) {
+    const text = line.trim();
+    if (isJsonPayload(text)) onEvent(text);
   }
   return { finishReason: null };
+}
+
+function isJsonPayload(text: string): boolean {
+  if (!text || text === '[DONE]') return false;
+  try { JSON.parse(text); return true; } catch { return false; }
 }
 
 function openAiUrl(baseUrl: string): string {
@@ -1727,15 +1724,19 @@ export async function chatCompletion(
   let requestMessages = messages;
   let requestOptions = options;
   let emptyRecoveryAdded = false;
+  const rules = options.translationRules;
+  const streamRules = rules ? await import('./stream-rules') : null;
+  let ruleRetries = 0;
 
   for (let i = 0; i < ordered.length; i++) {
     const config = ordered[i];
     if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
 
     const started = Date.now();
-    const ticket = options.disableCache || emptyRecoveryAdded ? null : await requestTicket(config, messages, options);
+    const ticket = options.disableCache || emptyRecoveryAdded || ruleRetries ? null : await requestTicket(config, messages, options);
     if (ticket) {
-      const hit = await getCachedAiCompletion(ticket);
+      let hit = await getCachedAiCompletion(ticket);
+      if (hit && streamRules && !streamRules.validateTranslation(hit.text, rules).ok) hit = null;
       if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
       options.onCache?.({ hit: !!hit, elapsedMs: Date.now() - started });
       if (hit) {
@@ -1754,14 +1755,28 @@ export async function chatCompletion(
           `Mengirim request AI via ${config.apiType}`,
           `Model: ${config.model}${useStreaming(requestOptions, config.params) ? ' | streaming' : ''} | key ${i + 1}/${ordered.length}${attempt > 0 ? ` | percobaan ${attempt + 1}` : ''}`
         );
-        const wire = ticket ? { ...requestOptions, returnMetadata: true } : requestOptions;
+        const guard = streamRules?.createStreamGuard(rules);
+        let guardedLength = 0;
+        let wire = ticket ? { ...requestOptions, returnMetadata: true } : requestOptions;
+        if (guard) {
+          wire = {
+            ...wire,
+            onDelta: (delta, full) => {
+              const visible = stripThinkingTagsForStream(full);
+              guard.push(visible.slice(guardedLength));
+              guardedLength = visible.length;
+              options.onDelta?.(delta, full);
+            },
+          };
+        }
         const completion = config.apiType === 'gemini'
           ? await chatCompletionGemini(requestMessages, config, wire)
           : config.apiType === 'anthropic'
             ? await chatCompletionAnthropic(requestMessages, config, wire)
             : await chatCompletionOpenAI(requestMessages, config, wire);
         if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
-        if (ticket && typeof completion !== 'string' && !emptyRecoveryAdded) {
+        guard?.finish(typeof completion === 'string' ? completion : completion.text);
+        if (ticket && typeof completion !== 'string' && !emptyRecoveryAdded && !ruleRetries) {
           putCachedAiCompletion(ticket, completion, credentials);
         }
         return (typeof completion === 'string' || wantsStructured(options) ? completion : completion.text) as string;
@@ -1772,11 +1787,22 @@ export async function chatCompletion(
         if (err instanceof Error) err.message = errText;
         options.log?.('Request AI gagal', errText);
 
+        if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
         if (err instanceof AiAbortError && err.reason === 'user') throw err;
+        if (streamRules && err instanceof streamRules.StreamRuleViolationError) {
+          if (ruleRetries >= streamRules.MAX_STREAM_RULE_RETRIES) throw err;
+          ruleRetries++;
+          requestMessages = [...messages, { role: 'user', content: err.correctiveInstruction }];
+          options.onRetry?.({
+            attempt: ruleRetries, maxRetries: streamRules.MAX_STREAM_RULE_RETRIES, waitMs: 0,
+            reason: errText.slice(0, 160), keyIndex: i + 1, totalKeys: ordered.length, model: config.model,
+          });
+          continue;
+        }
 
         const e = asErrorLike(err);
         if (e?.emptyResponse && e.retryable !== false && !emptyRecoveryAdded) {
-          requestMessages = [...messages, {
+          requestMessages = [...requestMessages, {
             role: 'user',
             content: '[Instruksi sistem internal] Respons sebelumnya tidak memiliki teks jawaban. Jawab permintaan terakhir sekarang, tetap ikuti format output atau tool call yang diminta, dan berikan jawaban final, bukan hanya reasoning.',
           }];

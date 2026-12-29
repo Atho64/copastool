@@ -246,7 +246,25 @@ async function importProjectFromWorkdir(projectId: string, before: CopasProjectB
   } catch (err) {
     return `project.copas tidak bisa diparse setelah ${moduleName}: ${err instanceof Error ? err.message : String(err)}`;
   }
+  const { checkJapaneseResidue, validateTranslation } = await import('./stream-rules');
+  if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
   const result = computeCopasProjectSync(before, after, state.lines, state.glossaryText);
+  const changedText = result.updates.filter(update => {
+    const prior = before.lines.get(update.num)!;
+    return update.trans_message !== prior.trans_message || update.trans_name !== prior.trans_name;
+  });
+  if (changedText.length) {
+    const validation = validateTranslation({
+      sync: { ...result, updates: changedText },
+      appLines: changedText.map(update => state.lineByNum.get(update.num)!),
+      appGlossary: result.glossaryText ?? state.glossaryText,
+    }, {
+      format: state.aiTranslationFormat,
+      exceptions: state.harness.exceptions,
+      checkResidue: checkJapaneseResidue(state.targetLang),
+    });
+    if (!validation.ok) throw new Error(validation.correctiveInstruction);
+  }
   return applyCopasSync(result, moduleName);
 }
 

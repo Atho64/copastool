@@ -280,6 +280,7 @@ function createRuntime(dom, { clock = Date, root } = {}) {
       parseGlossaryToMap: () => new Map(),
       mergeGlossaryEntries: () => ({ added: 0, updated: 0 }),
       formatGlossaryEntry: s => String(s),
+      splitInlineGlossaryReply: text => ({ translation: text, glossary: '' }),
       renderGlossaryPreview() {},
     }],
     ['./render', renderMock],
@@ -289,7 +290,6 @@ function createRuntime(dom, { clock = Date, root } = {}) {
       fetchAnilistMediaByName: async () => [], fetchAnilistMediaCharacters: async () => [],
       collectVndbGlossaryEntries: () => [], collectAnilistGlossaryEntries: () => [], applyVndbNameTranslations: () => 0,
     }],
-    ['./ai-format', { buildTranslationPrompt: () => '', parseTranslationResponse: () => [] }],
     ['./native-harness', {
       nativeWriteStorageText: async () => true,
       nativeReadStorageText: async () => null,
@@ -435,6 +435,51 @@ async function main() {
   check(aiClient.backoffDelayMs(1, null, () => 0.5) === 1875, 'jitter factor 1.25 stays inside 1..1.5');
   check(aiClient.backoffDelayMs(20, null, () => 0) === 30000, 'backoff capped at 30s max');
   check(aiClient.backoffDelayMs(2, 90000, () => 0) === 60000, 'Retry-After honored and capped at 60s');
+
+  section('Transport stream rules');
+  {
+    const env = createRuntime(makeDocument());
+    const api = env.load('ai-client');
+    const headers = { 'content-type': 'text/event-stream' };
+    const invalid = '1. [N] Pagi.\n2. [N] Sisa です.\n';
+    const clean = '1. [N] Pagi.\n2. [N] Sampai jumpa.\n';
+    const event = content => ({ choices: [{ delta: { content } }] });
+    const rules = { format: 'numbered', useDialogueTags: true };
+    let cancelled = 0;
+    const sent = [];
+    env.setFetch(async (_url, opts) => {
+      sent.push(JSON.parse(opts.body).messages);
+      if (sent.length === 2) return sseResponse([event(clean), '[DONE]']);
+      const bytes = new TextEncoder().encode(`data: ${JSON.stringify(event(invalid))}\n\n`);
+      return new Response(new ReadableStream({
+        start(controller) { controller.enqueue(bytes); },
+        cancel() { cancelled++; },
+      }), { headers });
+    });
+    const shown = [];
+    const retries = [];
+    const out = await api.chatCompletionText('Terjemahkan dua baris.', {
+      translationRules: rules, disableCache: true, idleTimeoutMs: 1000,
+      onDelta: (_delta, full) => shown.push(full),
+      onRetry: info => retries.push(info),
+    }).catch(error => { throw new Error(`Stream recovery failed: ${retries.map(info => info.reason).join('; ')}`, { cause: error }); });
+    check(out.trim() === clean.trim() && cancelled === 1 && sent.length === 2 && retries.length === 1
+      && sent[1][0].content === sent[0][0].content && sent[1][1].content.includes('#2')
+      && !shown.some(text => text.includes('です')),
+      'invalid second line cancels open reader; clean retry uses original input plus correction');
+    sent.length = 0;
+    env.setFetch(async (_url, opts) => {
+      sent.push(JSON.parse(opts.body));
+      return sseResponse([event(invalid), '[DONE]']);
+    });
+    await assert.rejects(api.chatCompletionText('Masih salah', { translationRules: rules, disableCache: true }),
+      { name: 'StreamRuleViolationError' });
+    check(sent.length === 3, 'translation rule failures get at most two retries');
+    const allowed = await api.chatCompletionText('Istilah diizinkan', {
+      translationRules: { ...rules, exceptions: { allowTerms: ['です'] } }, disableCache: true,
+    });
+    check(allowed.includes('です'), 'configured terms pass transport validation');
+  }
 
   section('Scoped abort isolation');
   {

@@ -17,10 +17,12 @@ import { normalizeForNoopCheck } from './ai-check-linter';
 import { escapeStoredNewlines } from './string-utils';
 import { appendProjectLog, updateStreamingLog, finishStreamingLog } from './logging';
 import { chatCompletionText, abortActiveRequests, backoffDelayMs, getModelTargets, describeModelFallback } from './ai-client';
+import { checkJapaneseResidue, StreamRuleViolationError } from './stream-rules';
 import { loadAiCache, describeAiCacheStats } from './ai-cache';
 import { getDisplayOrderedLines } from './selection';
 import { fetchModelCatalog } from './model-catalog';
 import type { ModelInfo } from './model-catalog';
+import type { Line } from './types';
 
 const API_STORAGE_KEY = 'cstl_api_settings';
 
@@ -660,7 +662,7 @@ export async function onAutoTranslate(): Promise<void> {
         while (true) {
           try {
             const rawResult = await fetchWithRetry(async () => {
-              const result = await fetchApiResult(prompt, { scope: 'auto-translate', isCancelled: () => !isAutoTranslating });
+              const result = await fetchApiResult(prompt, { scope: 'auto-translate', translationBatch: sel, isCancelled: () => !isAutoTranslating });
               if (!isAutoTranslating) throw new Error('Dibatalkan oleh pengguna.');
               // onApplyTranslation strips the trailing glossary block and merges
               // it, so the batch text only goes over the wire once.
@@ -687,7 +689,7 @@ export async function onAutoTranslate(): Promise<void> {
             break;
           } catch (err: any) {
             const msg = String(err?.message || err);
-            if (msg.includes('Dibatalkan')) throw err;
+            if (msg.includes('Dibatalkan') || err instanceof StreamRuleViolationError) throw err;
             if (isAuthFailureMessage(msg)) throw err;
             if (!state.autoRepeatOnFailure) throw err;
             if (!isAutoTranslating) throw new Error('Dibatalkan oleh pengguna.');
@@ -744,7 +746,7 @@ export async function onAutoTranslate(): Promise<void> {
           fetchResults = await Promise.allSettled(subPrompts.map(async (sp, idx) => {
             if (!isAutoTranslating) throw new Error('Dibatalkan oleh pengguna.');
             const result = await fetchWithRetry(async () => {
-              const attemptResult = await fetchApiResult(sp.prompt, { scope: 'auto-translate', isCancelled: () => !isAutoTranslating });
+              const attemptResult = await fetchApiResult(sp.prompt, { scope: 'auto-translate', translationBatch: sp.batch, isCancelled: () => !isAutoTranslating });
               if (!isAutoTranslating) throw new Error('Dibatalkan oleh pengguna.');
               const pasteArea = ui.pasteArea as HTMLTextAreaElement;
               const prevVal = pasteArea.value;
@@ -778,7 +780,10 @@ export async function onAutoTranslate(): Promise<void> {
           for (let i = 0; i < fetchResults.length; i++) {
             const r = fetchResults[i];
             if (r.status === 'fulfilled') successCount++;
-            else lastErr = String((r as any).reason?.message || r);
+            else {
+              if (r.reason instanceof StreamRuleViolationError) throw r.reason;
+              lastErr = String(r.reason?.message || r.reason);
+            }
           }
           if (successCount > 0) break;
           if (isAuthFailureMessage(lastErr)) throw new Error(lastErr);
@@ -814,7 +819,7 @@ export { parseBackupKeys, shuffleArray, shouldTryNextKey, stripThinkingTags } fr
 
 export async function fetchApiResult(
   prompt: string,
-  opts: { rateLimited?: boolean; scope?: string; isCancelled?: () => boolean } = {},
+  opts: { rateLimited?: boolean; scope?: string; isCancelled?: () => boolean; translationBatch?: Line[] } = {},
 ): Promise<string> {
   try {
     return await chatCompletionText(prompt, {
@@ -825,7 +830,20 @@ export async function fetchApiResult(
       role: opts.scope === 'auto-translate' ? 'translate' : opts.scope === 'ai-check' ? 'review' : 'agent',
       isCancelled: opts.isCancelled,
       onFallback: info => flashHint(describeModelFallback(info)),
-      onRetry: info => flashHint(`Percobaan ulang ${info.attempt}/${info.maxRetries}, tunggu ${(info.waitMs / 1000).toFixed(1)} dtk.`),
+      translationRules: opts.translationBatch && {
+        format: state.aiTranslationFormat,
+        batchLines: opts.translationBatch,
+        exceptions: state.harness.exceptions,
+        glossaryText: state.glossaryText,
+        useDialogueTags: state.useDialogueTags,
+        ignoreNames: state.ignorePasteNames,
+        disableEmptyLineValidation: state.disableEmptyLineValidation,
+        lengthRatioThreshold: state.lengthRatioThreshold,
+        checkResidue: checkJapaneseResidue(state.targetLang),
+      },
+      onRetry: info => flashHint(info.waitMs
+        ? `Percobaan ulang ${info.attempt}/${info.maxRetries}, tunggu ${(info.waitMs / 1000).toFixed(1)} dtk.`
+        : `Perbaiki keluaran (${info.attempt}/${info.maxRetries}): ${info.reason}`),
       log: (title, detail) => appendProjectLog(title, detail),
       onDelta: (_delta, fullText) => updateStreamingLog(fullText),
     });

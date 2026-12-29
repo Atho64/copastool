@@ -418,7 +418,9 @@ modules['./agent-sessions'] = {
   renderSessionList() {},
   renameSession() {},
 };
-modules['./ai-format'] = {};
+modules['./speaker-name'] = nativeSpeakers;
+loadTs('ai-format');
+loadTs('stream-rules');
 modules['./vndb-anilist'] = {};
 modules['marked'] = markedPackage;
 modules['dompurify'] = dompurifyPackage;
