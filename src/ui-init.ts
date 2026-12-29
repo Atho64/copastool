@@ -228,7 +228,7 @@ export function bindEvents(): void {
         menu.classList.remove('show');
         btn.setAttribute('aria-expanded', 'false');
       }
-    } else if (!target.closest('#dropdownDashboardSettingsMenu')) {
+    } else {
       if (ui.dropdownDashboardSettingsMenu) {
         (ui.dropdownDashboardSettingsMenu as HTMLElement).classList.remove('show');
         const b = document.getElementById('btnDropdownDashboardSettings');
@@ -308,6 +308,36 @@ export function bindEvents(): void {
         const b = document.getElementById('btnOpenPlugins');
         if (b) b.setAttribute('aria-expanded', 'false');
       }
+    }
+  });
+
+  document.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key !== 'Tab') return;
+    const modals = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop.open'))
+      .filter((el) => !el.classList.contains('closing'))
+      .sort((a, b) => (parseFloat(getComputedStyle(b).zIndex) || 0) - (parseFloat(getComputedStyle(a).zIndex) || 0));
+    const top = modals[0];
+    if (!top) return;
+    const focusable = Array.from(top.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])'
+    )).filter((el) => el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden');
+    if (!focusable.length) {
+      e.preventDefault();
+      top.querySelector<HTMLElement>('.modal')?.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || !top.contains(active)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    } else if (e.shiftKey && active === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
     }
   });
 
@@ -430,7 +460,11 @@ export function bindEvents(): void {
     } catch (_) {}
   });
 
-  ui.btnDashboardSettings?.addEventListener('click', openDashboardSettings);
+  ui.btnDashboardSettings?.addEventListener('click', () => {
+    (ui.dropdownDashboardSettingsMenu as HTMLElement | null)?.classList.remove('show');
+    document.getElementById('btnDropdownDashboardSettings')?.setAttribute('aria-expanded', 'false');
+    openDashboardSettings();
+  });
 
   // Interface language. The dashboard switch and the Settings → General picker
   // drive the same value, so they are kept in sync through the i18n module.
@@ -962,69 +996,53 @@ if (ui.settingsCheckSimilarity) {
   ui.btnFileListAdd?.addEventListener('click', () => onAddFile());
   ui.btnFileListDelete?.addEventListener('click', () => onDeleteSelectedFiles());
 
-  let isDraggingRobot = false;
-  let robotStartX = 0, robotStartY = 0;
-  let initialLeft = 0, initialTop = 0;
+  ui.btnFloatingApiSettings?.addEventListener('click', onOpenApiSettings);
+  document.getElementById('btnDashboardApiSettings')?.addEventListener('click', () => {
+    (ui.dropdownDashboardSettingsMenu as HTMLElement | null)?.classList.remove('show');
+    document.getElementById('btnDropdownDashboardSettings')?.setAttribute('aria-expanded', 'false');
+    onOpenApiSettings();
+  });
 
-  if (ui.btnFloatingApiSettings) {
-    const btn = ui.btnFloatingApiSettings as HTMLElement;
-    const onStart = (e: MouseEvent | TouchEvent) => {
-      isDraggingRobot = false;
-      const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-      const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-      robotStartX = clientX;
-      robotStartY = clientY;
-      const rect = btn.getBoundingClientRect();
-      initialLeft = rect.left;
-      initialTop = rect.top;
+  const modalReturnTargets = new WeakMap<HTMLElement, HTMLElement | null>();
+  document.querySelectorAll<HTMLElement>('.modal-backdrop').forEach((backdrop) => {
+    const dialog = backdrop.querySelector<HTMLElement>('.modal');
+    if (!dialog) return;
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    const heading = dialog.querySelector<HTMLElement>('.modal-head h3, .modal-head h2');
+    if (heading && !heading.id) {
+      heading.id = `${backdrop.id || 'modal'}-title`;
+      dialog.setAttribute('aria-labelledby', heading.id);
+    }
+    if (!dialog.hasAttribute('tabindex')) dialog.tabIndex = -1;
 
-      const onMove = (moveEvent: MouseEvent | TouchEvent) => {
-        const moveX = 'touches' in moveEvent ? moveEvent.touches[0].clientX : moveEvent.clientX;
-        const moveY = 'touches' in moveEvent ? moveEvent.touches[0].clientY : moveEvent.clientY;
-        const dx = moveX - robotStartX;
-        const dy = moveY - robotStartY;
-        if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
-          isDraggingRobot = true;
-          moveEvent.preventDefault();
-          let newLeft = initialLeft + dx;
-          let newTop = initialTop + dy;
-          newLeft = Math.max(0, Math.min(window.innerWidth - btn.offsetWidth, newLeft));
-          newTop = Math.max(0, Math.min(window.innerHeight - btn.offsetHeight, newTop));
-          btn.style.left = newLeft + 'px';
-          btn.style.top = newTop + 'px';
-          btn.style.bottom = 'auto';
-          btn.style.right = 'auto';
-        }
-      };
-
-      const onEnd = () => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onEnd);
-        document.removeEventListener('touchmove', onMove);
-        document.removeEventListener('touchend', onEnd);
-        if (isDraggingRobot) {
-          setTimeout(() => { isDraggingRobot = false; }, 50);
-        }
-      };
-
-      document.addEventListener('mousemove', onMove, { passive: false });
-      document.addEventListener('mouseup', onEnd);
-      document.addEventListener('touchmove', onMove, { passive: false });
-      document.addEventListener('touchend', onEnd);
-    };
-
-    btn.addEventListener('mousedown', onStart);
-    btn.addEventListener('touchstart', onStart, { passive: false });
-
-    btn.addEventListener('click', (e) => {
-      if (isDraggingRobot) {
-        e.preventDefault();
-        e.stopPropagation();
-        return;
+    let wasOpen = backdrop.classList.contains('open');
+    const observer = new MutationObserver(() => {
+      const isOpen = backdrop.classList.contains('open') && !backdrop.classList.contains('closing');
+      if (isOpen && !wasOpen) {
+        const active = document.activeElement as HTMLElement | null;
+        modalReturnTargets.set(backdrop, active && active !== document.body ? active : null);
+        requestAnimationFrame(() => {
+          const target = dialog.querySelector<HTMLElement>(
+            'input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)'
+          );
+          (target || dialog).focus();
+        });
+      } else if (!isOpen && wasOpen) {
+        const returnTo = modalReturnTargets.get(backdrop);
+        modalReturnTargets.delete(backdrop);
+        requestAnimationFrame(() => {
+          if (document.querySelector('.modal-backdrop.open')) return;
+          const menu = returnTo?.closest<HTMLElement>('.dropdown-content');
+          const trigger = menu?.closest<HTMLElement>('.dropdown')?.querySelector<HTMLElement>('.dropdown-toggle, [aria-haspopup]');
+          const visibleReturn = returnTo?.isConnected && returnTo.getClientRects().length > 0 ? returnTo : null;
+          (visibleReturn || trigger || returnTo)?.focus();
+        });
       }
-      onOpenApiSettings();
+      wasOpen = isOpen;
     });
-  }
+    observer.observe(backdrop, { attributes: true, attributeFilter: ['class'] });
+  });
 
   ui.btnApiSettingsCancel?.addEventListener('click', () => closeModal(ui.apiSettingsModal as HTMLElement));
   ui.btnApiSettingsSave?.addEventListener('click', onSaveApiSettings);

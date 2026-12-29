@@ -43,10 +43,26 @@ initGlobalDialogs();
   const style = document.createElement('style');
   style.id = 'cstl-dynamic-styles';
   style.textContent = [
-    '.preview-row.row-translated { border-left: 3px solid #10b981 !important; }',
-    '.preview-row.row-ai-checked { border-left: 3px solid #f59e0b !important; }',
+    '.preview-row.row-translated { border-left: 3px solid var(--success) !important; }',
+    '.preview-row.row-ai-checked { border-left: 3px solid var(--warning) !important; }',
   ].join('\n');
   document.head.appendChild(style);
+})();
+
+// Keep fixed overlays and the workspace inside the area left by the soft keyboard.
+(function syncVisualViewport() {
+  const root = document.documentElement;
+  const sync = () => {
+    const vv = window.visualViewport;
+    const height = vv ? vv.height : window.innerHeight;
+    const top = vv ? vv.offsetTop : 0;
+    root.style.setProperty('--app-height', `${Math.round(height)}px`);
+    root.style.setProperty('--vv-top', `${Math.round(top)}px`);
+  };
+  sync();
+  window.visualViewport?.addEventListener('resize', sync, { passive: true });
+  window.visualViewport?.addEventListener('scroll', sync, { passive: true });
+  window.addEventListener('resize', sync, { passive: true });
 })();
 
 // The webview data directory survives an in-place install/update, so a service

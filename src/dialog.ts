@@ -76,6 +76,7 @@ export function cstlPrompt(
       const title = opts.title || 'Input';
       const confirmLabel = opts.confirmLabel || 'OK';
       const cancelLabel = opts.cancelLabel || 'Batal';
+      const returnFocus = document.activeElement as HTMLElement | null;
 
       const overlay = document.createElement('div');
       overlay.className = 'modal-backdrop open cstl-dialog-backdrop';
@@ -106,6 +107,7 @@ export function cstlPrompt(
         activeOverlay = null;
         overlay.classList.remove('open');
         overlay.remove();
+        if (returnFocus?.isConnected) returnFocus.focus();
         resolve(result);
       };
 
@@ -156,6 +158,7 @@ export function cstlConfirm(
       const confirmLabel = opts.confirmLabel || (opts.danger ? 'Hapus' : 'OK');
       const cancelLabel = opts.cancelLabel || 'Batal';
       const danger = !!opts.danger;
+      const returnFocus = document.activeElement as HTMLElement | null;
 
       const overlay = document.createElement('div');
       overlay.className = 'modal-backdrop open cstl-dialog-backdrop';
@@ -186,6 +189,7 @@ export function cstlConfirm(
         window.removeEventListener('keydown', onKey);
         overlay.classList.remove('open');
         overlay.remove();
+        if (returnFocus?.isConnected) returnFocus.focus();
         resolve(confirmed);
       };
 
@@ -233,6 +237,7 @@ export function cstlAlert(
     return new Promise<void>((resolve) => {
       const title = opts.title || 'Informasi';
       const confirmLabel = opts.confirmLabel || 'OK';
+      const returnFocus = document.activeElement as HTMLElement | null;
 
       const overlay = document.createElement('div');
       overlay.className = 'modal-backdrop open cstl-dialog-backdrop';
@@ -261,6 +266,7 @@ export function cstlAlert(
         window.removeEventListener('keydown', onKey);
         overlay.classList.remove('open');
         overlay.remove();
+        if (returnFocus?.isConnected) returnFocus.focus();
         resolve();
       };
 
