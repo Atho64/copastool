@@ -36,6 +36,7 @@ export interface QaEngineResult {
 }
 
 const EPUB_ILUSTRASI_MARKER = '[Ilustrasi]';
+const KANA_REGEX = /[\u3041-\u3096\u309D-\u309F\u30A1-\u30FA\u30FC-\u30FF\u4E00-\u9FFF\u3005-\u3007]/;
 
 function countLinebreaks(text: string): number {
   const stored = (text.match(/\\n/g) || []).length;
@@ -47,53 +48,56 @@ function countGraphemes(text: string): number {
   return Array.from(text).length;
 }
 
+const ID_MARKERS = new Set([
+  'yang', 'dan', 'di', 'ke', 'dari', 'untuk', 'dengan', 'ini', 'itu',
+  'saya', 'dia', 'adalah', 'tidak', 'akan', 'bisa', 'pada', 'atau',
+  'juga', 'telah', 'sudah', 'belum', 'kalau', 'karena', 'tapi',
+  'seperti', 'oleh', 'saat', 'hanya', 'masih', 'lebih', 'sangat',
+  'semua', 'siapa', 'apa', 'mana', 'bagaimana', 'mengapa', 'dimana',
+  'kapan', 'iya', 'ya', 'bukan', 'jangan', 'kita', 'kami', 'kamu',
+  'kau', 'aku', 'engkau', 'mereka', 'nya', 'lah', 'pun', 'dong',
+  'nanti', 'besok', 'kemarin', 'sekarang', 'tadi', 'lagi', 'terus',
+  'sudah', 'belum', 'pasti', 'mungkin', 'harus', 'boleh', 'ingin',
+]);
+
+const EN_MARKERS = new Set([
+  'the', 'is', 'was', 'are', 'to', 'of', 'in', 'that', 'he', 'she',
+  'it', 'with', 'for', 'on', 'be', 'have', 'has', 'had', 'you', 'we',
+  'they', 'not', 'but', 'this', 'from', 'by', 'at', 'or', 'as', 'an',
+  'so', 'if', 'do', 'does', 'did', 'will', 'would', 'can', 'could',
+  'should', 'about', 'what', 'who', 'where', 'when', 'why', 'how',
+  'all', 'each', 'some', 'any', 'more', 'most', 'only', 'same', 'than',
+  'too', 'very', 'his', 'her', 'its', 'their', 'our', 'your', 'my',
+  'me', 'him', 'them', 'us', 'am', 'were', 'been', 'being', 'having',
+  'and', 'get', 'got', 'getting', 'go', 'going', 'gone', 'went', 'come',
+  'came', 'look', 'looked', 'said', 'say', 'saying', 'see', 'saw', 'seen',
+  'know', 'knew', 'known', 'think', 'thought', 'feel', 'felt', 'want',
+  'wanted', 'need', 'needed', 'make', 'made', 'making', 'take', 'took',
+  'taken', 'let', 'going', 'really', 'just', 'now', 'then', 'here',
+]);
+
+const ID_PREFIX_RE = /^(ber|men|meng|mem|meny|di|ter|ke|se|pe|peng|peny)/;
+const ID_SUFFIX_RE = /(nya|kan|lah|kah|an|i)$/;
+const EN_SUFFIX_RE = /(ing|ed|tion|ment|ness|ful|less|able|ible)$/;
+const EN_CONTRACTION_RE = /(don't|can't|won't|isn't|aren't|wasn't|weren't|didn't|doesn't|wouldn't|couldn't|shouldn't|i'm|you're|he's|she's|it's|we're|they're)/;
+
 // Heuristic Indonesian vs English detection: true when the text looks English.
 function detectEnglishFallback(text: string): boolean {
   const words = text.toLowerCase().split(/[\s\p{P}]+/u).filter(w => w.length > 0);
   if (words.length < 3) return false;
 
-  const idMarkers = new Set([
-    'yang', 'dan', 'di', 'ke', 'dari', 'untuk', 'dengan', 'ini', 'itu',
-    'saya', 'dia', 'adalah', 'tidak', 'akan', 'bisa', 'pada', 'atau',
-    'juga', 'telah', 'sudah', 'belum', 'kalau', 'karena', 'tapi',
-    'seperti', 'oleh', 'saat', 'hanya', 'masih', 'lebih', 'sangat',
-    'semua', 'siapa', 'apa', 'mana', 'bagaimana', 'mengapa', 'dimana',
-    'kapan', 'iya', 'ya', 'bukan', 'jangan', 'kita', 'kami', 'kamu',
-    'kau', 'aku', 'engkau', 'mereka', 'nya', 'lah', 'pun', 'dong',
-    'nanti', 'besok', 'kemarin', 'sekarang', 'tadi', 'lagi', 'terus',
-    'sudah', 'belum', 'pasti', 'mungkin', 'harus', 'boleh', 'ingin',
-  ]);
-
-  const enMarkers = new Set([
-    'the', 'is', 'was', 'are', 'to', 'of', 'in', 'that', 'he', 'she',
-    'it', 'with', 'for', 'on', 'be', 'have', 'has', 'had', 'you', 'we',
-    'they', 'not', 'but', 'this', 'from', 'by', 'at', 'or', 'as', 'an',
-    'so', 'if', 'do', 'does', 'did', 'will', 'would', 'can', 'could',
-    'should', 'about', 'what', 'who', 'where', 'when', 'why', 'how',
-    'all', 'each', 'some', 'any', 'more', 'most', 'only', 'same', 'than',
-    'too', 'very', 'his', 'her', 'its', 'their', 'our', 'your', 'my',
-    'me', 'him', 'them', 'us', 'am', 'were', 'been', 'being', 'having',
-    'and', 'get', 'got', 'getting', 'go', 'going', 'gone', 'went', 'come',
-    'came', 'look', 'looked', 'said', 'say', 'saying', 'see', 'saw', 'seen',
-    'know', 'knew', 'known', 'think', 'thought', 'feel', 'felt', 'want',
-    'wanted', 'need', 'needed', 'make', 'made', 'making', 'take', 'took',
-    'taken', 'let', 'going', 'really', 'just', 'now', 'then', 'here',
-  ]);
-
   let idScore = 0;
   let enScore = 0;
 
   for (const word of words) {
-    if (idMarkers.has(word)) idScore++;
-    if (enMarkers.has(word)) enScore++;
-    // Indonesian affixes.
+    if (ID_MARKERS.has(word)) idScore++;
+    if (EN_MARKERS.has(word)) enScore++;
     if (word.length >= 4) {
-      if (/^(ber|men|meng|mem|meny|di|ter|ke|se|pe|peng|peny)/.test(word)) idScore++;
-      if (/(nya|kan|lah|kah|an|i)$/.test(word)) idScore++;
+      if (ID_PREFIX_RE.test(word)) idScore++;
+      if (ID_SUFFIX_RE.test(word)) idScore++;
     }
-    // English suffixes.
-    if (/(ing|ed|tion|ment|ness|ful|less|able|ible)$/.test(word) && word.length >= 5) enScore++;
-    if (/(don't|can't|won't|isn't|aren't|wasn't|weren't|didn't|doesn't|wouldn't|couldn't|shouldn't|i'm|you're|he's|she's|it's|we're|they're)/.test(word)) enScore++;
+    if (word.length >= 5 && EN_SUFFIX_RE.test(word)) enScore++;
+    if (EN_CONTRACTION_RE.test(word)) enScore++;
   }
 
   // Conservative: flag only when English markers appear and no Indonesian ones.
@@ -133,6 +137,7 @@ export function runQaJs(
   };
   const simThreshold = options.sim_threshold > 0 ? options.sim_threshold : 0.7;
   const lengthThreshold = options.length_threshold > 0 ? options.length_threshold : 2.5;
+  const glossaryRegexCache = new Map<string, RegExp>();
 
   for (const l of lines) {
     const isIlustrasi = l.message === EPUB_ILUSTRASI_MARKER && !!l.epub_img_src;
@@ -145,11 +150,9 @@ export function runQaJs(
     const transRawName = unescapeStoredNewlines(l.trans_name || '');
 
     const errors: string[] = [];
-    // Kana (hiragana/katakana, termasuk ー dan tanda iterasi) + Kanji (termasuk 々〆〇), tanpa simbol (・ ゛ ゜ ゠)
-    const kanaRegex = /[\u3041-\u3096\u309D-\u309F\u30A1-\u30FA\u30FC-\u30FF\u4E00-\u9FFF\u3005-\u3007]/;
 
     if (options.check_kana) {
-      if (kanaRegex.test(transRawMsg) || (transRawName && kanaRegex.test(transRawName))) {
+      if (KANA_REGEX.test(transRawMsg) || (transRawName && KANA_REGEX.test(transRawName))) {
         errors.push('Kana/Kanji Residue');
         counts.kana++;
       }
@@ -157,7 +160,7 @@ export function runQaJs(
 
     if (options.check_untrans_name) {
       const origName = (l.name || '').trim();
-      if (origName && kanaRegex.test(origName)) {
+      if (origName && KANA_REGEX.test(origName)) {
         const transName = (l.trans_name || '').trim();
         if (!transName) {
           errors.push('Name Not Translated');
@@ -165,7 +168,7 @@ export function runQaJs(
         } else if (transName === origName) {
           errors.push('Name Copied (JP)');
           counts.untrans_name++;
-        } else if (kanaRegex.test(transName)) {
+        } else if (KANA_REGEX.test(transName)) {
           errors.push('Name JP Residue');
           counts.untrans_name++;
         }
@@ -199,7 +202,11 @@ export function runQaJs(
       for (const { source: src, target } of glossaryEntries) {
         if (!src || !target) continue;
         if (combinedOrig.includes(src)) {
-          const re = new RegExp('\\b' + escapeRegex(target) + '\\b', 'i');
+          let re = glossaryRegexCache.get(target);
+          if (!re) {
+            re = new RegExp('\\b' + escapeRegex(target) + '\\b', 'iu');
+            glossaryRegexCache.set(target, re);
+          }
           if (!re.test(combinedTrans)) {
             missingTerms.push(src);
           }

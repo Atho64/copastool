@@ -34,6 +34,7 @@ import {
   nativeRepairProject,
   nativePackZip,
   nativeBackupAllProjectsZip,
+  u8ToBase64Chunked,
   type NativeZipEntryInput,
 } from './native-backend';
 import { cstlPrompt, cstlConfirm } from './dialog';
@@ -1202,7 +1203,23 @@ export async function prepareProjectBackupData(data: any, id: string): Promise<R
   // original sources.
   if (backupData.projectType === 'custom') {
     const customData = await loadCustomSourcesFromOpfs(id);
-    if (customData) {
+    if (customData?.__lazy) {
+      const rawFiles: Record<string, string> = {};
+      const rawBuffers: Record<string, string> = {};
+      const bufferLens = customData.bufferLens || {};
+      for (const fname of customData.files || []) {
+        try {
+          const bytes: Uint8Array = await customData.readFile(fname);
+          if (Object.prototype.hasOwnProperty.call(bufferLens, fname)) {
+            rawBuffers[fname] = u8ToBase64Chunked(bytes);
+          } else {
+            rawFiles[fname] = new TextDecoder('utf-8').decode(bytes);
+          }
+        } catch { /* missing sidecar file: skip like the legacy path */ }
+      }
+      backupData.customRawFiles = rawFiles;
+      backupData.customRawBuffers = rawBuffers;
+    } else if (customData) {
       backupData.customRawFiles = customData.customRawFiles || {};
       backupData.customRawBuffers = customData.customRawBuffers || {};
     }
@@ -1263,7 +1280,11 @@ async function buildBackupBlob(backupData: any): Promise<{ blob: Blob; isZip: bo
     if (written.has(fname)) continue;
     await folder.file(fname, base64ToBytes(String(b64)));
   }
-  const blob = await zip.generateAsync({ type: 'blob' });
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
   return { blob, isZip: true };
 }
 
@@ -1407,12 +1428,16 @@ export async function backupAllProjectsAsZip(): Promise<void> {
         id: p.id,
         name: p.name || p.id,
       }));
-      const zipBytes = await nativeBackupAllProjectsZip(specs);
-      if (zipBytes) {
-        const blob = new Blob([zipBytes], { type: 'application/zip' });
-        await saveOrDownloadBlob(blob, filename);
-        flashHint('Backup semua proyek selesai.');
-        return;
+      try {
+        const zipBytes = await nativeBackupAllProjectsZip(specs);
+        if (zipBytes) {
+          const blob = new Blob([zipBytes], { type: 'application/zip' });
+          await saveOrDownloadBlob(blob, filename);
+          flashHint('Backup semua proyek selesai.');
+          return;
+        }
+      } catch (err) {
+        console.warn('[Project] Native backup ZIP failed, falling back to JSZip:', err);
       }
     }
     const zip = new (window as any).JSZip();

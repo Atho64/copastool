@@ -115,6 +115,60 @@ pub struct ProofreadReplaceResult {
     pub locked_skipped: usize,
 }
 
+const JS_WS_CLASS: &str = r"\t\n\x0B\f\r \u{00A0}\u{FEFF}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}";
+
+/// Rejects constructs whose Rust regex semantics differ from JS, so the
+/// frontend falls back to the JS engine instead of returning a wrong result.
+fn validate_js_regex_pattern(pattern: &str) -> Result<(), String> {
+    let bytes = pattern.as_bytes();
+    let mut i = 0usize;
+    let mut in_class = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' {
+            let Some(&next) = bytes.get(i + 1) else { break };
+            if matches!(next, b'p' | b'P') {
+                return Err("REGEX_COMPILE_ERROR: Unicode property escapes use JS fallback".into());
+            }
+            if matches!(next, b'A' | b'z' | b'Z' | b'G' | b'K') {
+                return Err("REGEX_COMPILE_ERROR: Rust escape uses JS fallback".into());
+            }
+            if in_class && matches!(next, b'W' | b'D' | b'S' | b'B') {
+                return Err("REGEX_COMPILE_ERROR: negated class escape uses JS fallback".into());
+            }
+            i += 2;
+            continue;
+        }
+        if in_class {
+            if b == b']' {
+                in_class = false;
+                i += 1;
+                continue;
+            }
+            if (b == b'&' && bytes.get(i + 1) == Some(&b'&'))
+                || (b == b'~' && bytes.get(i + 1) == Some(&b'~'))
+                || (b == b'-' && bytes.get(i + 1) == Some(&b'-'))
+            {
+                return Err("REGEX_COMPILE_ERROR: class set syntax uses JS fallback".into());
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'[' {
+            in_class = true;
+            i += 1;
+            continue;
+        }
+        if b == b'(' && bytes.get(i + 1) == Some(&b'?') {
+            if !matches!(bytes.get(i + 2), Some(b':') | Some(b'=') | Some(b'!') | Some(b'<')) {
+                return Err("REGEX_COMPILE_ERROR: Rust group syntax uses JS fallback".into());
+            }
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
 /// Translates the JS regex subset (ASu flags) into Rust regex syntax so common
 /// classes/boundaries match the browser fallback.
 pub(crate) fn translate_js_regex_pattern(pattern: &str) -> String {
@@ -169,16 +223,20 @@ pub(crate) fn translate_js_regex_pattern(pattern: &str) -> String {
                     }
                     's' => {
                         if in_class {
-                            out.push_str(r"\s\u{FEFF}");
+                            out.push_str(JS_WS_CLASS);
                         } else {
-                            out.push_str(r"[\s\u{FEFF}]");
+                            out.push('[');
+                            out.push_str(JS_WS_CLASS);
+                            out.push(']');
                         }
                     }
                     'S' => {
                         if in_class {
                             out.push_str(r"\S");
                         } else {
-                            out.push_str(r"[^\s\u{FEFF}]");
+                            out.push_str("[^");
+                            out.push_str(JS_WS_CLASS);
+                            out.push(']');
                         }
                     }
                     other => {
@@ -210,12 +268,60 @@ pub(crate) fn translate_js_regex_pattern(pattern: &str) -> String {
     out
 }
 
+fn pattern_has_word_boundary(query: &str, is_regex: bool, is_exact: bool) -> bool {
+    if is_exact {
+        return true;
+    }
+    if !is_regex {
+        return false;
+    }
+    let bytes = query.as_bytes();
+    let mut i = 0usize;
+    let mut in_class = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' {
+            if let Some(&next) = bytes.get(i + 1) {
+                if !in_class && matches!(next, b'b' | b'B') {
+                    return true;
+                }
+                i += 2;
+                continue;
+            }
+            break;
+        }
+        if b == b'[' {
+            in_class = true;
+        } else if b == b']' {
+            in_class = false;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn lines_have_js_word_fold_chars(lines: &[ProofreadLineInput]) -> bool {
+    let has = |s: Option<&str>| {
+        s.map(|v| v.contains('\u{017F}') || v.contains('\u{212A}'))
+            .unwrap_or(false)
+    };
+    lines.iter().any(|l| {
+        has(Some(l.message.as_str()))
+            || has(l.name.as_deref())
+            || has(l.trans_message.as_deref())
+            || has(l.trans_name.as_deref())
+    })
+}
+
 fn compile_search_regex(
     query: &str,
     is_regex: bool,
     is_case: bool,
     is_exact: bool,
 ) -> Result<Regex, String> {
+    if is_regex {
+        validate_js_regex_pattern(query)?;
+    }
     let mut pattern = if is_regex {
         query.to_string()
     } else {
@@ -231,12 +337,13 @@ fn compile_search_regex(
         .map_err(|e| format!("REGEX_COMPILE_ERROR: {}", e))
 }
 
-/// Expands JS `String.prototype.replace` replacement syntax against the
-/// matched source text (`$&`, `$$`, ``$` ``, `$'`, `$1`..`$99`, `$<name>`).
+/// Expands JS `String.prototype.replace` replacement syntax against `prefix`
+/// and `suffix` slices local to the replaced haystack.
 fn expand_js_replacement(
     caps: &Captures<'_>,
     rep: &str,
-    original: &str,
+    prefix: &str,
+    suffix: &str,
     has_named: bool,
 ) -> String {
     if !rep.contains('$') {
@@ -259,16 +366,12 @@ fn expand_js_replacement(
                     continue;
                 }
                 b'`' => {
-                    if let Some(m) = caps.get(0) {
-                        out.push_str(&original[..m.start()]);
-                    }
+                    out.push_str(prefix);
                     i += 2;
                     continue;
                 }
                 b'\'' => {
-                    if let Some(m) = caps.get(0) {
-                        out.push_str(&original[m.end()..]);
-                    }
+                    out.push_str(suffix);
                     i += 2;
                     continue;
                 }
@@ -354,33 +457,79 @@ fn apply_preserve_case(matched: &str, replaced: &str) -> String {
     replaced.to_lowercase()
 }
 
+/// JS global replace semantics: an empty match is also emitted after a
+/// non-empty match ending at the haystack boundary, which regex::replace_all
+/// skips.
+fn js_replace_all<F>(original: &str, regex: &Regex, mut repl: F) -> String
+where
+    F: FnMut(&Captures<'_>) -> String,
+{
+    if !regex.is_match("") {
+        return regex.replace_all(original, |caps: &Captures<'_>| repl(&caps)).into_owned();
+    }
+    let mut out = String::with_capacity(original.len());
+    let mut search_from = 0usize;
+    let mut last_end = 0usize;
+    loop {
+        let Some(caps) = regex.captures_at(original, search_from) else { break; };
+        let Some(m) = caps.get(0) else { break; };
+        out.push_str(&original[last_end..m.start()]);
+        out.push_str(&repl(&caps));
+        last_end = m.end();
+        if m.start() == m.end() {
+            if m.end() >= original.len() {
+                break;
+            }
+            let mut next = m.end() + 1;
+            while next < original.len() && !original.is_char_boundary(next) {
+                next += 1;
+            }
+            search_from = next;
+        } else {
+            search_from = m.end();
+        }
+    }
+    out.push_str(&original[last_end..]);
+    out
+}
+
 fn replace_text(original: &str, regex: &Regex, rep: &str, is_regex: bool, preserve_case: bool) -> String {
     let has_named = regex.capture_names().skip(1).any(|n| n.is_some());
     if !preserve_case {
-        if !is_regex && !rep.contains('$') {
+        if !is_regex && !rep.contains('$') && !regex.is_match("") {
             return regex.replace_all(original, NoExpand(rep)).into_owned();
         }
-        return regex
-            .replace_all(original, |caps: &Captures<'_>| {
-                expand_js_replacement(caps, rep, original, has_named)
-            })
-            .into_owned();
+        return js_replace_all(original, regex, |caps| {
+            let Some(m) = caps.get(0) else { return String::new(); };
+            let prefix = &original[..m.start()];
+            let suffix = &original[m.end()..];
+            expand_js_replacement(caps, rep, prefix, suffix, has_named)
+        });
     }
 
-    regex
-        .replace_all(original, |caps: &Captures<'_>| {
-            let matched = caps.get(0).map(|m| m.as_str()).unwrap_or("");
-            let mut replaced = if is_regex || rep.contains('$') {
-                expand_js_replacement(caps, rep, matched, has_named)
-            } else {
-                rep.to_string()
-            };
-            if replaced == matched && rep != matched {
-                replaced = rep.to_string();
-            }
-            apply_preserve_case(matched, &replaced)
-        })
-        .into_owned()
+    js_replace_all(original, regex, |caps| {
+        let matched = caps.get(0).map(|m| m.as_str()).unwrap_or("");
+        let replaced_text = if !is_regex {
+            expand_js_replacement(caps, rep, "", "", has_named)
+        } else if let Some(inner) = regex.captures(matched) {
+            let Some(im) = inner.get(0) else { return matched.to_string(); };
+            let prefix = &matched[..im.start()];
+            let suffix = &matched[im.end()..];
+            let expanded = expand_js_replacement(&inner, rep, prefix, suffix, has_named);
+            let mut out = String::with_capacity(prefix.len() + expanded.len() + suffix.len());
+            out.push_str(prefix);
+            out.push_str(&expanded);
+            out.push_str(suffix);
+            out
+        } else {
+            matched.to_string()
+        };
+        let mut replaced = replaced_text;
+        if replaced == matched && rep != matched {
+            replaced = rep.to_string();
+        }
+        apply_preserve_case(matched, &replaced)
+    })
 }
 
 /// Pure proofread search over a line slice.
@@ -390,6 +539,12 @@ pub fn search_lines(
     q: &ProofreadSearchQuery,
 ) -> Result<Vec<u64>, String> {
     let compiled = if !q.query.is_empty() {
+        if !q.is_case
+            && pattern_has_word_boundary(&q.query, q.is_regex, q.is_exact)
+            && lines_have_js_word_fold_chars(lines)
+        {
+            return Err("REGEX_COMPILE_ERROR: JS Unicode word boundary uses JS fallback".into());
+        }
         Some(compile_search_regex(&q.query, q.is_regex, q.is_case, q.is_exact)?)
     } else {
         None
@@ -517,6 +672,12 @@ pub fn replace_lines(
     disable_empty_validation: bool,
     q: &ProofreadReplaceQuery,
 ) -> Result<ProofreadReplaceResult, String> {
+    if !q.is_case
+        && pattern_has_word_boundary(&q.query, q.is_regex, q.is_exact)
+        && lines_have_js_word_fold_chars(lines)
+    {
+        return Err("REGEX_COMPILE_ERROR: JS Unicode word boundary uses JS fallback".into());
+    }
     let re = compile_search_regex(&q.query, q.is_regex, q.is_case, q.is_exact)?;
     let excluded: HashSet<u64> = q.excluded_line_nums.iter().copied().collect();
 
@@ -793,5 +954,67 @@ mod tests {
         assert_eq!(lines[0].trans_message.as_deref(), Some("Halo terkunci"));
         assert_eq!(lines[1].trans_message.as_deref(), Some("hai normal"));
         assert_eq!(lines[2].trans_message.as_deref(), Some("Tidak cocok"));
+    }
+
+    #[test]
+    fn replace_preserve_case_prefix_suffix_and_zero_length() {
+        let mut lines = vec![ProofreadLineInput {
+            line_num: 1,
+            name: None,
+            message: String::new(),
+            trans_name: None,
+            trans_message: Some("xfoo".into()),
+            is_translated: true,
+            hidden: false,
+            human_locked: false,
+            epub_img_src: None,
+        }];
+        let res = replace_lines(
+            &mut lines,
+            false,
+            &ProofreadReplaceQuery {
+                query: "foo".into(),
+                replacement: "$'".into(),
+                is_regex: false,
+                is_case: false,
+                is_exact: false,
+                preserve_case: true,
+                only_trans: true,
+                scope: "message".into(),
+                excluded_line_nums: vec![],
+            },
+        )
+        .unwrap();
+        assert_eq!(res.patches.len(), 1);
+        assert_eq!(lines[0].trans_message.as_deref(), Some("x"));
+
+        let mut lines2 = vec![ProofreadLineInput {
+            line_num: 2,
+            name: None,
+            message: String::new(),
+            trans_name: None,
+            trans_message: Some("ab".into()),
+            is_translated: true,
+            hidden: false,
+            human_locked: false,
+            epub_img_src: None,
+        }];
+        replace_lines(
+            &mut lines2,
+            false,
+            &ProofreadReplaceQuery {
+                query: "x*".into(),
+                replacement: "-".into(),
+                is_regex: true,
+                is_case: false,
+                is_exact: false,
+                preserve_case: false,
+                only_trans: true,
+                scope: "message".into(),
+                excluded_line_nums: vec![],
+            },
+        )
+        .unwrap();
+        assert_eq!(lines2[0].trans_message.as_deref(), Some("-a-b-"));
     }
 }

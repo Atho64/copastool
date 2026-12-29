@@ -238,7 +238,11 @@ export async function onExport(): Promise<void> {
         if (!zipBlob && (window as any).JSZip) {
           const zip = new (window as any).JSZip();
           res.forEach(f => zip.file(f.fn, f.content));
-          zipBlob = await zip.generateAsync({ type: 'blob' });
+          zipBlob = await zip.generateAsync({
+            type: 'blob',
+            compression: 'DEFLATE',
+            compressionOptions: { level: 6 },
+          });
         }
         if (!exportStillActive()) return;
         if (zipBlob) {
@@ -378,7 +382,11 @@ export async function onExport(): Promise<void> {
           if (!zipBlob && (window as any).JSZip) {
             const zip = new (window as any).JSZip();
             for (const f of res) zip.file(f.fn, f.content);
-            zipBlob = await zip.generateAsync({ type: 'blob' });
+            zipBlob = await zip.generateAsync({
+              type: 'blob',
+              compression: 'DEFLATE',
+              compressionOptions: { level: 6 },
+            });
           }
           if (!exportStillActive()) return;
           if (zipBlob) {

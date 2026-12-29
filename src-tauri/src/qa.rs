@@ -7,6 +7,7 @@
 
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use crate::ensure_main_window;
@@ -103,11 +104,55 @@ fn has_kana_or_kanji(text: &str) -> bool {
 }
 
 #[inline]
-fn unescape_stored_newlines(text: &str) -> String {
+fn unescape_stored_newlines(text: &str) -> Cow<'_, str> {
     if !text.contains("\\n") {
-        return text.to_string();
+        return Cow::Borrowed(text);
     }
-    text.replace("\\n", "\n")
+    Cow::Owned(text.replace("\\n", "\n"))
+}
+
+/// Exact one-decimal rounding matching JS `Number.prototype.toFixed(1)` on
+/// the binary double value (ties toward +Infinity, no decimal pre-rounding).
+fn js_to_fixed_1(x: f64) -> String {
+    if !x.is_finite() {
+        return if x.is_nan() { "NaN".to_string() } else if x > 0.0 { "Infinity".to_string() } else { "-Infinity".to_string() };
+    }
+    if x < 0.0 {
+        return format!("-{}", js_to_fixed_1(-x));
+    }
+    let bits = x.to_bits();
+    let exp_bits = ((bits >> 52) & 0x7ff) as i32;
+    let frac = bits & ((1u64 << 52) - 1);
+    let (mut mantissa, mut exp) = if exp_bits == 0 {
+        (frac, -1074i32)
+    } else {
+        (frac | (1u64 << 52), exp_bits - 1075)
+    };
+    while mantissa != 0 && mantissa & 1 == 0 {
+        mantissa >>= 1;
+        exp += 1;
+    }
+    let num = mantissa as u128 * 10u128;
+    let scaled: u128 = if exp >= 0 {
+        if exp >= 100 {
+            return format!("{:.1}", x);
+        }
+        num << exp
+    } else {
+        let shift = (-exp) as u32;
+        if shift >= 128 {
+            0
+        } else {
+            let denom = 1u128 << shift;
+            let mut q = num / denom;
+            let r = num % denom;
+            if r.saturating_mul(2) >= denom {
+                q += 1;
+            }
+            q
+        }
+    };
+    format!("{}.{}", scaled / 10, scaled % 10)
 }
 
 fn count_linebreaks(text: &str) -> usize {
@@ -237,7 +282,10 @@ const EN_SUFFIXES: &[&str] = &[
 ];
 
 static WORD_SPLIT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[\s\p{P}\u{FEFF}]+").expect("valid word split regex")
+    Regex::new(
+        r"[\t\n\x0B\f\r \u{00A0}\u{FEFF}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\p{P}]+",
+    )
+    .expect("valid word split regex")
 });
 
 pub fn detect_english_fallback(text: &str) -> bool {
@@ -417,13 +465,13 @@ pub fn run_qa_sync(
         }
 
         if opts.check_gloss && !compiled_glossary.is_empty() {
-            let combined_orig = if !orig_raw_name.is_empty() {
-                format!("{}\n{}", orig_raw_name, orig_raw_msg)
+            let combined_orig: Cow<'_, str> = if !orig_raw_name.is_empty() {
+                Cow::Owned(format!("{}\n{}", orig_raw_name, orig_raw_msg))
             } else {
                 orig_raw_msg.clone()
             };
-            let combined_trans = if !trans_raw_name.is_empty() {
-                format!("{}\n{}", trans_raw_name, trans_raw_msg)
+            let combined_trans: Cow<'_, str> = if !trans_raw_name.is_empty() {
+                Cow::Owned(format!("{}\n{}", trans_raw_name, trans_raw_msg))
             } else {
                 trans_raw_msg.clone()
             };
@@ -457,8 +505,10 @@ pub fn run_qa_sync(
                 let ratio = trans_len as f64 / orig_len as f64;
                 if ratio > length_threshold {
                     errors.push(format!(
-                        "Length {:.1}x ({}/{})",
-                        ratio, trans_len, orig_len
+                        "Length {}x ({}/{})",
+                        js_to_fixed_1(ratio),
+                        trans_len,
+                        orig_len
                     ));
                     counts.length += 1;
                 }
@@ -466,8 +516,8 @@ pub fn run_qa_sync(
         }
 
         if opts.check_language {
-            let combined = if !trans_raw_name.is_empty() {
-                format!("{} {}", trans_raw_name, trans_raw_msg)
+            let combined: Cow<'_, str> = if !trans_raw_name.is_empty() {
+                Cow::Owned(format!("{} {}", trans_raw_name, trans_raw_msg))
             } else {
                 trans_raw_msg.clone()
             };
@@ -478,7 +528,11 @@ pub fn run_qa_sync(
         }
 
         if opts.check_punct {
-            let combined = format!("{}{}", trans_raw_name, trans_raw_msg);
+            let combined: Cow<'_, str> = if !trans_raw_name.is_empty() {
+                Cow::Owned(format!("{}{}", trans_raw_name, trans_raw_msg))
+            } else {
+                trans_raw_msg.clone()
+            };
             let jp_puncts = find_jp_punctuation(&combined);
             if !jp_puncts.is_empty() {
                 errors.push(format!("JP Punct ({})", jp_puncts));
@@ -534,6 +588,13 @@ mod tests {
         for w in EN_MARKERS.windows(2) {
             assert!(w[0] < w[1], "EN_MARKERS unsorted: {} >= {}", w[0], w[1]);
         }
+    }
+
+    #[test]
+    fn to_fixed_matches_js_rounding() {
+        assert_eq!(js_to_fixed_1(61.0 / 20.0), "3.0");
+        assert_eq!(js_to_fixed_1(13.0 / 4.0), "3.3");
+        assert_eq!(js_to_fixed_1(2.55), "2.5");
     }
 
     #[test]
