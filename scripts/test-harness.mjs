@@ -412,6 +412,7 @@ modules['marked'] = markedPackage;
 modules['dompurify'] = dompurifyPackage;
 const agentToolsSchema = loadTs('agent-tools-schema');
 modules['./agent-tools-schema'] = agentToolsSchema;
+modules['./agent-stop'] = loadTs('agent-stop');
 const aiAgent = loadTs('ai-agent', {
   './ai-format': modules['./ai-format'],
   './glossary': glossaryMock,

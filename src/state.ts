@@ -69,6 +69,7 @@ export const state: AppState = {
   aiModel: 'gpt-4o-mini',
   /** 0 = auto (per-model lookup); >0 = manual context window override in tokens. */
   aiContextWindow: 0,
+  aiCompactRatio: 0.75,
   aiTemperature: 1.0,
   aiTopP: 1.0,
   aiMaxTokens: 8192,
@@ -78,6 +79,7 @@ export const state: AppState = {
   aiReasoningEffort: 'default',
   aiRpm: 10,
   aiRequestTimeoutMs: 120000,
+  aiRetryMaxAttempts: 3,
   aiThinkingMode: 'default',
   aiFilterThinkingOutput: true,
   aiMergeSystemPrompt: false,

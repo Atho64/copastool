@@ -1413,22 +1413,23 @@ if (ui.settingsCheckSimilarity) {
       return;
     }
 
-    // A main-agent question is waiting: forward the typed text as the answer, ahead
-    // of steering (the agent is explicitly blocked on it).
+    // A main-agent question is waiting: forward the typed text as the answer to
+    // that exact question id, ahead of steering.
     if (subagentMod.hasPendingSubagentQuestion()) {
-      const card = ui.agentChatHistory?.querySelector('.agent-question-card:not([data-answered])') as HTMLElement | null;
-      input.value = '';
-      const id = card?.dataset.questionId;
-      if (card && id) {
-        card.dataset.answered = '1';
-        card.querySelectorAll('button').forEach(b => ((b as HTMLButtonElement).disabled = true));
-        const ansEl = document.createElement('div');
-        ansEl.className = 'agent-question-answered';
-        ansEl.textContent = `➤ ${text}`;
-        card.appendChild(ansEl);
+      const gateArea = document.getElementById('agentGateArea');
+      const mainCard = gateArea?.querySelector('.gate-question-card:not([data-answered])')
+        || ui.agentChatHistory?.querySelector('.agent-question-card:not([data-answered])')
+        || null;
+      const id = mainCard?.dataset.questionId || '';
+      if (id) {
+        input.value = '';
+        const answerer = (mainCard as (HTMLElement & { __cstlAnswerQuestion?: (t: string) => boolean }) | null)?.__cstlAnswerQuestion;
+        if (answerer) answerer(text);
+        else subagentMod.resolveSubagentQuestion(id, text);
+        return;
       }
-      subagentMod.resolveSubagentQuestion(id || '', text);
-      return;
+      // Only subagent questions remain: never guess an unknown id from the main
+      // input, which used to resolve an arbitrary pending question.
     }
 
     // Agent working: this is a STEERING message, not a new turn.
@@ -1528,6 +1529,15 @@ if (ui.settingsCheckSimilarity) {
         if (!meta?.streaming) {
           paint.cancel();
           setAgentMessageHtml(respDiv, msg, false);
+          if (meta?.stopReason && meta.stopReason !== 'completed') {
+            respDiv.dataset.stopReason = meta.stopReason;
+            respDiv.classList.add('agent-stop-notice');
+            if (meta.stopReason !== 'user_cancelled') respDiv.style.color = 'var(--warning-text, var(--danger-text))';
+          } else {
+            delete respDiv.dataset.stopReason;
+            respDiv.classList.remove('agent-stop-notice');
+            respDiv.style.color = '';
+          }
           historyEl.scrollTop = historyEl.scrollHeight;
           return;
         }
@@ -1537,14 +1547,17 @@ if (ui.settingsCheckSimilarity) {
         });
       });
       respDiv.classList.remove('streaming');
-    } catch (e: any) {
-      const aborted = e?.name === 'AiAbortError' || /dibatalkan/i.test(String(e?.message || ''));
+    } catch (e: unknown) {
+      const errObj = e && typeof e === 'object' ? e as { name?: unknown; reason?: unknown; message?: unknown } : {};
+      const isUserCancel = (errObj.name === 'AiAbortError' && errObj.reason !== 'timeout') || /dibatalkan/i.test(String(errObj.message || ''));
       respDiv.className = 'agent-msg system';
       respDiv.classList.remove('streaming');
-      respDiv.style.color = aborted ? '' : 'var(--danger-text)';
-      respDiv.textContent = aborted
-        ? 'Dibatalkan.'
-        : `Error: ${e.message}`;
+      respDiv.style.color = isUserCancel ? '' : 'var(--danger-text)';
+      if (errObj.name === 'AiAbortError' && errObj.reason === 'timeout') {
+        respDiv.textContent = String(errObj.message || 'Request AI timeout.');
+      } else {
+        respDiv.textContent = isUserCancel ? 'Dihentikan oleh pengguna.' : `Error: ${String(errObj.message || e)}`;
+      }
     } finally {
       paint.cancel();
       finishThinking();
@@ -1571,12 +1584,17 @@ if (ui.settingsCheckSimilarity) {
   });
 
   ui.btnAgentSend?.addEventListener('click', doAgentSend);
-  // Stop aborts every in-flight AI request and cancels RPM/backoff waits; the
-  // catch above turns that into a "Dibatalkan" notice and restores input.
+  // Stop is scoped to the Chat run and its subagents. Auto Translate / Auto
+  // Glossary running in their own scopes are never cancelled by this button.
   ui.btnAgentStop?.addEventListener('click', () => {
     const focusedRunId = getFocusedSubagentRunId();
     if (focusedRunId && abortSubagentRun(focusedRunId)) return;
-    import('./ai-client').then(m => m.abortActiveRequests());
+    void import('./ai-client').then(m => {
+      m.abortActiveRequests('chat');
+      m.abortActiveRequests('subagent');
+    });
+    void import('./agent-review').then(m => m.cancelPendingMutations());
+    void import('./skill-approval').then(m => m.cancelPendingApprovals());
   });
   ui.agentInput?.addEventListener('keydown', (e: Event) => {
     const ke = e as KeyboardEvent;

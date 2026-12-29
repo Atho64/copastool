@@ -572,7 +572,12 @@ function isPythonSkillTool(skill: InstalledSkill, tool: SkillToolDecl): boolean 
   return /^scripts\/.+\.py$/.test(script) && !!skill.files?.includes(script);
 }
 
-export async function runAgentSkillTool(ref: string, name: string, input: unknown): Promise<string> {
+export async function runAgentSkillTool(
+  ref: string,
+  name: string,
+  input: unknown,
+  opts: { isCancelled?: () => boolean } = {},
+): Promise<string> {
   const skill = findInstalledSkill(ref);
   const tool = skill?.tools.find(t => t.name === name);
   if (!skill || !tool || !isPythonSkillTool(skill, tool)) throw new Error('Unknown Python skill tool.');
@@ -583,7 +588,7 @@ export async function runAgentSkillTool(ref: string, name: string, input: unknow
     if (project !== state.currentProjectId || findInstalledSkill(skill.id)?.installedAt !== skill.installedAt) {
       throw new Error('Project or skill changed.');
     }
-    const result = await runSkillTool(skill.id, tool.name, input);
+    const result = await runSkillTool(skill.id, tool.name, input, opts);
     if (!result.ok) throw new Error(result.error);
     return typeof result.result === 'string' ? result.result : JSON.stringify(result.result ?? {});
   });
@@ -633,6 +638,7 @@ export async function approveSkillToolUse(
   skill: InstalledSkill,
   tool: SkillToolDecl,
   input: unknown,
+  opts: { isCancelled?: () => boolean } = {},
 ): Promise<SkillToolRunResult | null> {
   const project = state.currentProjectId;
   const approvalKey = skill.source === 'installed'
@@ -646,7 +652,11 @@ export async function approveSkillToolUse(
     command: tool.command,
     description: tool.description,
     detail: JSON.stringify(input ?? {}).slice(0, 400),
+    isCancelled: opts.isCancelled,
   });
+  if (decision.cancelled) {
+    return { ok: false, error: `Pemanggilan tool skill ${skill.name}/${tool.name} dibatalkan.` };
+  }
   const current = findInstalledSkill(skill.id);
   if (project !== state.currentProjectId || !isSkillEnabled(skill.id)
     || current?.installedAt !== skill.installedAt || !current?.tools.some(t => t.name === tool.name)) {
@@ -699,6 +709,7 @@ export async function runSkillTool(
   skillId: string,
   toolName: string,
   input: unknown,
+  opts: { isCancelled?: () => boolean } = {},
 ): Promise<SkillToolRunResult> {
   const skill = listInstalledSkills().find(s => s.id === skillId);
   if (!skill) return { ok: false, error: `Skill tidak ditemukan: ${skillId}.` };
@@ -713,7 +724,7 @@ export async function runSkillTool(
   const schemaErr = validateSimpleSchema(tool.schema, input);
   if (schemaErr) return { ok: false, error: schemaErr };
 
-  const denied = await approveSkillToolUse(skill, tool, input);
+  const denied = await approveSkillToolUse(skill, tool, input, opts);
   if (denied) return denied;
 
   if (skill.source === 'builtin') {

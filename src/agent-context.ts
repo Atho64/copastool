@@ -122,8 +122,20 @@ export function getEffectiveContextWindow(): number {
   return lookupContextWindow(state.aiModel);
 }
 
-/** Compact when the estimated conversation exceeds this share of the window. */
-const COMPACT_RATIO = 0.75;
+/** Default share of the context window that triggers auto-compaction. */
+export const COMPACT_RATIO = 0.75;
+
+export function getCompactRatio(): number {
+  const r = Number(state.aiCompactRatio);
+  return Number.isFinite(r) && r >= 0.35 && r <= 0.95 ? r : COMPACT_RATIO;
+}
+
+export interface CompactionOptions {
+  /** Bypass the threshold check (manual compaction button). */
+  force?: boolean;
+  /** Override threshold ratio (0.35 to 0.95). */
+  ratio?: number;
+}
 
 /** Hard cap for the summarizer request itself: it must fit in the window too. */
 const SUMMARY_MAX_CHARS = 120_000;
@@ -159,13 +171,15 @@ function batchStart(messages: ChatMessage[], start: number): number {
  */
 export async function compactAgentContextIfNeeded(
   history: ChatMessage[],
-  summarize: (messages: ChatMessage[]) => Promise<string>
+  summarize: (messages: ChatMessage[]) => Promise<string>,
+  options: CompactionOptions = {},
 ): Promise<CompactionResult> {
   const window = getEffectiveContextWindow();
   const modelHistory = history.filter(m => !m._displayOnly);
   const before = estimateMessagesTokens(modelHistory);
   const result: CompactionResult = { compacted: false, estimatedTokensBefore: before, estimatedTokensAfter: before, contextWindow: window };
-  if (before <= window * COMPACT_RATIO) return result;
+  const ratio = options.ratio ?? getCompactRatio();
+  if (!options.force && before <= window * ratio) return result;
 
   // Tool calls and their results are internal in the UI, but still consume the
   // model context and must participate in compaction for long autonomous runs.

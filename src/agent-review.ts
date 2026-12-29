@@ -73,6 +73,28 @@ export function resolvePendingMutation(id: string, approved: boolean): void {
   pendingMutations.get(id)?.(approved);
 }
 
+export function cancelPendingMutations(): number {
+  const ids = [...pendingMutations.keys()];
+  for (const id of ids) pendingMutations.get(id)?.(false);
+  return ids.length;
+}
+
+function syncGateAreaVisibility(area: HTMLElement): void {
+  const hasGates = area.querySelector ? area.querySelector('.gate-card') !== null : (area.children?.length ?? 0) > 0;
+  area.hidden = !hasGates;
+  if (area.style) area.style.display = hasGates ? 'flex' : 'none';
+}
+
+function getGateContainer(): HTMLElement | null {
+  const area = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+    ? document.getElementById('agentGateArea')
+    : null;
+  // Prefer the dedicated gate area when it is a real element in the document;
+  // fall back to chat history in unit-test hosts without #agentGateArea.
+  if (area && typeof area.querySelector === 'function') return area;
+  return (ui.agentChatHistory as HTMLElement | null) || null;
+}
+
 export interface MutationPreviewItem {
   num: number;
   oldText: string;
@@ -86,13 +108,13 @@ function awaitMutationApproval(
   isCancelled: () => boolean
 ): Promise<boolean> {
   return new Promise(resolve => {
-    const historyEl = ui.agentChatHistory as HTMLElement | null;
-    if (!historyEl || isCancelled()) { resolve(false); return; }
+    const host = getGateContainer();
+    if (!host || isCancelled()) { resolve(false); return; }
     const id = 'm' + (++nextMutationId);
     const project = state.currentProjectId;
     const cancelled = () => isCancelled() || project !== state.currentProjectId;
     const card = document.createElement('div');
-    card.className = 'agent-msg assistant agent-mutation-card';
+    card.className = 'agent-msg assistant agent-mutation-card gate-card';
     card.dataset.mutationId = id;
 
     const title = document.createElement('div');
@@ -151,7 +173,11 @@ function awaitMutationApproval(
     card.appendChild(btns);
 
     const check = setInterval(() => {
-      if (cancelled() || !historyEl.contains(card)) resolvePendingMutation(id, false);
+      // While mounted in the persistent gate area the card survives history
+      // re-renders; only cancel when cancelled or removed from the DOM.
+      if (cancelled() || (!host.contains(card) && !(card.isConnected && host.id === 'agentGateArea'))) {
+        resolvePendingMutation(id, false);
+      }
     }, 500);
     pendingMutations.set(id, approved => {
       clearInterval(check);
@@ -159,15 +185,27 @@ function awaitMutationApproval(
       const accepted = approved && !cancelled();
       card.dataset.answered = '1';
       btns.querySelectorAll('button').forEach(x => { x.disabled = true; });
+      // Answered cards live in the gate area; remove after a brief confirmation
+      // so settled gates never pile up above the conversation.
       const note = document.createElement('div');
       note.className = 'agent-question-answered';
       note.dataset.chatLabel = accepted ? 'Disetujui' : 'Dibatalkan';
       note.textContent = t(note.dataset.chatLabel);
       card.appendChild(note);
+      const finishCleanup = () => {
+        card.remove?.();
+        syncGateAreaVisibility(host);
+      };
+      if (host.id === 'agentGateArea') setTimeout(finishCleanup, 1800);
       resolve(accepted);
     });
-    historyEl.appendChild(card);
-    historyEl.scrollTop = historyEl.scrollHeight;
+    host.appendChild(card);
+    if (host.id === 'agentGateArea') {
+      host.hidden = false;
+      syncGateAreaVisibility(host);
+    } else {
+      host.scrollTop = host.scrollHeight;
+    }
     const openChatHook = globalThis as unknown as { __cstlOpenChatForGate?: () => void };
     openChatHook.__cstlOpenChatForGate?.();
   });

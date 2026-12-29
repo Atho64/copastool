@@ -1,0 +1,745 @@
+// Behavior tests for harness polish: stop causes, scoped cancellation, retry
+// backoff, gate resilience and human_locked safety. Runs real TS modules in a
+// VM sandbox with a mock fetch and a minimal DOM (no network, no API keys).
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import ts from 'typescript';
+import vm from 'node:vm';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+let checks = 0;
+let failures = 0;
+
+function check(cond, message) {
+  checks++;
+  if (cond) {
+    console.log(`  PASS ${message}`);
+  } else {
+    failures++;
+    console.error(`  FAIL ${message}`);
+  }
+}
+
+function section(title) {
+  console.log(`\n== ${title} ==`);
+}
+
+// ---------------------------------------------------------------------------
+// Minimal DOM mock
+// ---------------------------------------------------------------------------
+function makeElement(tag = 'div', ownerDoc = null) {
+  const el = {
+    tagName: String(tag).toUpperCase(),
+    id: '',
+    className: '',
+    children: [],
+    parentNode: null,
+    style: { cssText: '' },
+    dataset: {},
+    attributes: {},
+    textContent: '',
+    innerHTML: '',
+    hidden: false,
+    disabled: false,
+    open: false,
+    value: '',
+    listeners: {},
+    get isConnected() {
+      return !!ownerDoc?.allElements?.includes(el) || el._mounted !== false;
+    },
+    appendChild(child) {
+      if (!child) return child;
+      if (child.parentNode) child.parentNode.removeChild(child);
+      this.children.push(child);
+      child.parentNode = this;
+      ownerDoc?.allElements?.push(child);
+      return child;
+    },
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n && typeof n === 'object') this.appendChild(n);
+        else this.appendChild(this._makeText(String(n)));
+      }
+    },
+    _makeText(t) {
+      return { tagName: '#text', textContent: t, children: [], parentNode: this };
+    },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) this.children.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    },
+    remove() {
+      if (this.parentNode) this.parentNode.removeChild(this);
+      this._removed = true;
+    },
+    setAttribute(k, v) {
+      this.attributes[k] = String(v);
+      if (k === 'id') this.id = String(v);
+      if (k.startsWith('data-')) {
+        const key = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        this.dataset[key] = String(v);
+      }
+    },
+    getAttribute(k) {
+      return k in this.attributes ? this.attributes[k] : (this.dataset[k] ?? null);
+    },
+    addEventListener(type, fn) {
+      (this.listeners[type] || (this.listeners[type] = [])).push(fn);
+    },
+    removeEventListener(type, fn) {
+      if (!this.listeners[type]) return;
+      this.listeners[type] = this.listeners[type].filter(f => f !== fn);
+    },
+    dispatch(type, extra = {}) {
+      for (const fn of [...(this.listeners[type] || [])]) fn({ type, target: this, ...extra });
+    },
+    click() {
+      if (this.disabled) return;
+      this.dispatch('click');
+    },
+    focus() {},
+    contains(node) {
+      if (node === this) return true;
+      return this.children.some(c => c.contains ? c.contains(node) : c === node);
+    },
+    closest(selector) {
+      let cur = this;
+      while (cur) {
+        if (matchesSelector(cur, selector)) return cur;
+        cur = cur.parentNode || null;
+      }
+      return null;
+    },
+    querySelectorAll(selector) {
+      const out = [];
+      walk(this, child => { if (matchesSelector(child, selector)) out.push(child); });
+      return out;
+    },
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null;
+    },
+    set innerHtmlSetter(_) {},
+    scrollHeight: 0,
+    scrollTop: 0,
+  };
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return this._innerHTML || ''; },
+    set(v) { this._innerHTML = String(v); if (v === '') this.children.length = 0; },
+  });
+  return el;
+}
+
+function walk(node, fn) {
+  for (const c of [...(node.children || [])]) {
+    fn(c);
+    walk(c, fn);
+  }
+}
+
+function matchesCompound(el, part) {
+  if (!el || el.tagName === '#text') return false;
+  // Handles tag, .class (multiple), [attr], [attr="val"], :not([attr])
+  const tokens = part.match(/([a-zA-Z0-9_-]+|\*|\[[^\]]+\]|\.[^\s.#:[\]]+|:not\([^)]+\))/g) || [];
+  for (const t of tokens) {
+    if (t === '*') continue;
+    if (t.startsWith('.')) {
+      if (!String(el.className || '').split(/\s+/).includes(t.slice(1))) return false;
+    } else if (t.startsWith(':not(')) {
+      const inner = t.slice(5, -1);
+      if (matchesCompound(el, inner)) return false;
+    } else if (t.startsWith('[')) {
+      const inner = t.slice(1, -1);
+      const eq = inner.indexOf('=');
+      if (eq < 0) {
+        const key = inner.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        const val = el.dataset?.[key] ?? el.attributes?.[inner];
+        if (val === undefined || val === null) return false;
+      } else {
+        const attr = inner.slice(0, eq).trim();
+        const val = inner.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '');
+        const key = attr.replace(/^data-/, '').replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        const actual = attr.startsWith('data-') ? el.dataset?.[key] : el.attributes?.[attr];
+        if (String(actual) !== val) return false;
+      }
+    } else if (el.tagName !== t.toUpperCase()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function matchesSelector(el, selector) {
+  const parts = selector.split(',').map(s => s.trim()).filter(Boolean);
+  return parts.some(p => {
+    const steps = p.split(/\s+/).filter(Boolean);
+    if (!steps.length) return false;
+    if (!matchesCompound(el, steps[steps.length - 1])) return false;
+    let cur = el.parentNode;
+    for (let i = steps.length - 2; i >= 0; i--) {
+      while (cur && !matchesCompound(cur, steps[i])) cur = cur.parentNode;
+      if (!cur) return false;
+      cur = cur.parentNode;
+    }
+    return true;
+  });
+}
+
+function makeDocument() {
+  const byId = new Map();
+  const body = makeElement('body');
+  const doc = {
+    body,
+    allElements: [body],
+    documentElement: makeElement('html'),
+    createElement(tag) { return makeElement(tag, doc); },
+    getElementById(id) {
+      return byId.get(id) || doc.allElements.find(el => el.id === id) || null;
+    },
+    register(el) {
+      if (el.id) byId.set(el.id, el);
+      doc.allElements.push(el);
+      body.appendChild(el);
+      return el;
+    },
+    querySelector(sel) { return doc.allElements.filter(el => matchesSelector(el, sel))[0] || null; },
+    querySelectorAll(sel) { return doc.allElements.filter(el => matchesSelector(el, sel)); },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const gateArea = makeElement('div', doc);
+  gateArea.id = 'agentGateArea';
+  gateArea.style.display = 'none';
+  doc.register(gateArea);
+  const chatHistory = makeElement('div', doc);
+  chatHistory.id = 'agentChatHistory';
+  doc.register(chatHistory);
+  return doc;
+}
+
+// ---------------------------------------------------------------------------
+// VM module loader
+// ---------------------------------------------------------------------------
+function createRuntime(dom) {
+  const modules = new Map();
+  const storage = new Map();
+  const localStorage = {
+    getItem: k => storage.get(k) ?? null,
+    setItem: (k, v) => { storage.set(String(k), String(v)); },
+    removeItem: k => { storage.delete(k); },
+  };
+  let fetchImpl = async () => { throw new Error('Fetch mock belum diset.'); };
+
+  const renderMock = {
+    pushUndoSnapshot() {},
+    refreshWorkspaceFast() {},
+    refreshAll() {},
+    flashHint() {},
+    renderPreviewRows() {},
+    syncCheckboxUI() {},
+  };
+  const projectMock = {
+    projectIsClosing: () => false,
+    queueAutoSave() {},
+    flushAutoSaveNow: async () => {},
+    fetchProjectData: async () => ({}),
+    openProject: async () => {},
+    closeProject: async () => {},
+    isProjectFile: name => /\.(copas|cstl)$/i.test(String(name)),
+    stripProjectExt: name => String(name).replace(/\.(copas|cstl)$/i, ''),
+    buildProjectPersistenceSnapshot: () => ({
+      version: '0.1.16', projectName: state.projectName, projectType: 'json',
+      glossary_text: state.glossaryText, lines: state.lines, source_lang: 'Japanese', target_lang: 'Indonesian',
+    }),
+  };
+  const i18nMod = {
+    getLang: () => 'id',
+    t: (text, args) => String(text || '').replace(/\{(\w+)\}/g, (s, key) => String(args?.[key] ?? s)),
+  };
+  const overrides = new Map([
+    ['./import-source', { importJsonFile: async () => {}, parsePluginFormat: () => null }],
+    ['./storage-worker', { parseStoredProject: (b) => JSON.parse(new TextDecoder().decode(b)), stringifyAsync: async (o) => new TextEncoder().encode(JSON.stringify(o)), exportProjectAsync: async (o) => JSON.stringify(o) }],
+    ['./epub-ruby', { stripRuby: s => s }],
+    ['./i18n', i18nMod],
+    ['./selection', { getDisplayOrderedLines: () => [], scrollPreviewToLine() {} }],
+    ['./skills', {
+      buildAgentSkillPromptSection: () => '',
+      runAgentSkillTool: async () => 'Error: skill tool tidak tersedia dalam unit test.',
+    }],
+    ['./copas-skill-runtime', {
+      runCopasCliTool: async () => 'Error: copas runtime tidak aktif dalam unit test.',
+      readSkillFileForAgent: async () => 'Error: tidak tersedia',
+      readSkillWorkFile: async () => 'Error: tidak tersedia',
+      editSkillWorkFile: async () => 'Error: tidak tersedia',
+      writeSkillWorkFile: async () => 'Error: tidak tersedia',
+    }],
+    ['./glossary', {
+      parseGlossaryToMap: () => new Map(),
+      mergeGlossaryEntries: () => ({ added: 0, updated: 0 }),
+      formatGlossaryEntry: s => String(s),
+      renderGlossaryPreview() {},
+    }],
+    ['./render', renderMock],
+    ['./project', projectMock],
+    ['./vndb-anilist', {
+      fetchVndbVnByName: async () => [], fetchVndbCharacters: async () => [],
+      fetchAnilistMediaByName: async () => [], fetchAnilistMediaCharacters: async () => [],
+      collectVndbGlossaryEntries: () => [], collectAnilistGlossaryEntries: () => [], applyVndbNameTranslations: () => 0,
+    }],
+    ['./ai-format', { buildTranslationPrompt: () => '', parseTranslationResponse: () => [] }],
+    ['./native-harness', {
+      nativeWriteStorageText: async () => true,
+      nativeReadStorageText: async () => null,
+      nativeDeleteStorageEntry: async () => true,
+      nativeRunSkillTool: async () => null,
+    }],
+    ['./native-storage', { isTauri: () => true }],
+    ['./platform', { isAndroidPlatform: () => false }],
+    ['./marked', { marked: { parse: t => t } }],
+    ['./dompurify', { default: { sanitize: t => t } }],
+  ]);
+
+  function load(name) {
+    const clean = name.replace(/\.ts$/, '');
+    if (overrides.has('./' + clean)) return overrides.get('./' + clean);
+    if (modules.has(clean)) return modules.get(clean);
+    const file = path.join(ROOT, 'src', clean + '.ts');
+    if (!fs.existsSync(file)) {
+      const empty = {};
+      modules.set(clean, empty);
+      return empty;
+    }
+    const source = fs.readFileSync(file, 'utf8');
+    const js = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    }).outputText;
+    const mod = { exports: {} };
+    modules.set(clean, mod.exports);
+    const requireFn = (id) => {
+      if (id.startsWith('./')) {
+        const parentDir = path.posix.dirname(clean);
+        const resolved = path.posix.normalize(path.posix.join(parentDir, id));
+        return load(resolved);
+      }
+      if (id === 'marked' || id === 'dompurify') return overrides.get('./' + id);
+      return {};
+    };
+    const sandbox = {
+      exports: mod.exports,
+      module: mod,
+      console,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      queueMicrotask,
+      Promise,
+      Date,
+      Math,
+      JSON,
+      Error,
+      Map,
+      Set,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      RegExp,
+      TypeError,
+      DOMException,
+      URL,
+      URLSearchParams,
+      TextEncoder,
+      TextDecoder,
+      Response,
+      Request,
+      Headers,
+      AbortController,
+      AbortSignal,
+      fetch: (...args) => fetchImpl(...args),
+      localStorage,
+      document: dom,
+      window: { addEventListener() {}, removeEventListener() {} },
+      crypto: globalThis.crypto,
+      performance: globalThis.performance,
+      require: requireFn,
+      structuredClone: globalThis.structuredClone,
+      alert() {},
+      confirm: () => true,
+    };
+    vm.runInNewContext(js, sandbox, { filename: clean + '.ts' });
+    modules.set(clean, mod.exports);
+    return mod.exports;
+  }
+
+  // Pre-load state so overrides can reference it.
+  const stateMod = load('state');
+  const state = stateMod.state;
+  state.aiApiType = 'openai';
+  state.aiApiKey = 'sk-secret-key-xyz';
+  state.aiApiUrl = 'https://api.example.test/v1';
+  state.aiModel = 'test-model';
+  state.aiRpm = 0;
+  state.aiMaxTokens = 8192;
+  state.aiStreaming = true;
+  state.aiRetryMaxAttempts = 3;
+  state.aiRequestTimeoutMs = 120000;
+  state.agentMaxTurns = 0;
+  state.currentProjectId = 'proj_test.copas';
+  state.projectName = 'Test Project';
+  state.harness.decisionLog.length = 0;
+
+  return {
+    load,
+    state,
+    ui: stateMod.ui || null,
+    setFetch: fn => { fetchImpl = fn; },
+    localStorage,
+  };
+}
+
+function makeLines(state, count = 5) {
+  const lines = Array.from({ length: count }, (_, i) => ({
+    line_num: i + 1, name: 'Mio', message: `JP line ${i + 1}`,
+    trans_name: '', trans_message: '', is_translated: false, file: 'script.txt',
+  }));
+  state.lines = lines;
+  state.lineByNum = new Map(lines.map(l => [l.line_num, l]));
+  return lines;
+}
+
+function sseResponse(events) {
+  const body = events.map(e => e === '[DONE]' ? 'data: [DONE]' : `data: ${JSON.stringify(e)}`).join('\n\n') + '\n\n';
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+async function main() {
+  section('Backoff primitives');
+  const dom = makeDocument();
+  const rt = createRuntime(dom);
+  const aiClient = rt.load('ai-client');
+  const agentStop = rt.load('agent-stop');
+  const state = rt.state;
+  const uiObj = (rt.load('state').ui) || {};
+  Object.assign(state, {});
+
+  check(aiClient.backoffDelayMs(1, null, () => 0) === 1500, 'backoff attempt 1 lower bound = 1500 ms');
+  check(aiClient.backoffDelayMs(2, null, () => 0) === 3000, 'backoff attempt 2 doubles base');
+  check(aiClient.backoffDelayMs(1, null, () => 0.5) === 1875, 'jitter factor 1.25 stays inside 1..1.5');
+  check(aiClient.backoffDelayMs(20, null, () => 0) === 30000, 'backoff capped at 30s max');
+  check(aiClient.backoffDelayMs(2, 90000, () => 0) === 60000, 'Retry-After honored and capped at 60s');
+
+  section('Scoped abort isolation');
+  {
+    let chatFetchCount = 0;
+    const pending = [];
+    rt.setFetch((_url, opts) => new Promise((resolve, reject) => {
+      opts.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      pending.push(() => {
+        resolve(sseResponse([
+          { choices: [{ delta: { content: 'OK chat' }, finish_reason: 'stop' }] },
+          '[DONE]',
+        ]));
+      });
+    }));
+    const chatP = aiClient.chatCompletion([{ role: 'user', content: 'chat' }], { scope: 'chat' });
+    const autoP = aiClient.chatCompletion([{ role: 'user', content: 'auto' }], { scope: 'auto-translate' }).then(
+      v => ({ ok: true, v }), e => ({ ok: false, name: e.name, reason: e.reason }),
+    );
+    // Let both fetches start.
+    await new Promise(r => setTimeout(r, 10));
+    chatFetchCount = pending.length;
+    check(chatFetchCount === 2, 'both scoped requests are in flight');
+    const abortedAuto = aiClient.abortActiveRequests('auto-translate');
+    const autoRes = await autoP;
+    check(abortedAuto === 1 && autoRes.ok === false && autoRes.reason === 'user', 'Stop in auto-translate scope aborts only auto-translate request');
+    pending[0](); // finish chat response
+    const chatText = await chatP;
+    check(chatText === 'OK chat', 'chat request in chat scope survives auto-translate Stop');
+  }
+
+  section('Retry backoff and error classification');
+  {
+    let calls = 0;
+    const retryInfos = [];
+    const sleeps = [];
+    rt.setFetch(async () => {
+      calls++;
+      if (calls <= 2) {
+        return new Response('busy', { status: 503, headers: { 'retry-after': '2' } });
+      }
+      return sseResponse([{ choices: [{ delta: { content: 'pulih' }, finish_reason: 'stop' }] }, '[DONE]']);
+    });
+    const text = await aiClient.chatCompletionText('hello', {
+      scope: 'chat',
+      sleep: async ms => { sleeps.push(ms); },
+      onRetry: info => retryInfos.push(info),
+    });
+    check(text === 'pulih' && calls === 3, '503 twice then 200 recovers after 2 retries (3 network calls)');
+    check(sleeps.length === 2 && sleeps[0] === 2000 && sleeps[1] === 2000, 'Retry-After header drives exact backoff delay');
+    check(retryInfos.length === 2 && retryInfos[0].attempt === 1 && retryInfos[1].attempt === 2 && retryInfos[0].maxRetries === 2,
+      'onRetry callback exposes attempt count and max retries');
+
+    // Exponential growth without Retry-After.
+    calls = 0; sleeps.length = 0;
+    rt.setFetch(async () => {
+      calls++;
+      if (calls <= 3) return new Response('err', { status: 502 });
+      return sseResponse([{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }, '[DONE]']);
+    });
+    const origRandom = Math.random;
+    Math.random = () => 0; // deterministic jitter floor for assertion
+    try {
+      await aiClient.chatCompletionText('hello', { scope: 'chat', maxAttempts: 4, sleep: async ms => { sleeps.push(ms); } });
+    } finally { Math.random = origRandom; }
+    check(sleeps.length === 3 && sleeps[0] === 1500 && sleeps[1] === 3000 && sleeps[2] === 6000, 'sleeps follow exponential backoff 1.5s -> 3s -> 6s');
+
+    // Permanent 400 never retries on same key.
+    calls = 0;
+    rt.setFetch(async () => { calls++; return new Response('bad request body', { status: 400 }); });
+    let err400 = null;
+    try { await aiClient.chatCompletionText('bad', { scope: 'chat', sleep: async () => {} }); } catch (e) { err400 = e; }
+    check(calls === 1 && err400?.status === 400, 'HTTP 400 is not retried on the same key');
+
+    // 401 rotates to backup key without retrying 401 on primary.
+    calls = 0;
+    const modelsSeen = [];
+    state.aiBackupKeys = 'sk-backup-key-2|https://api2.example.test/v1|backup-model';
+    rt.setFetch(async (_u, opts) => {
+      calls++;
+      const body = JSON.parse(opts.body);
+      modelsSeen.push(body.model);
+      if (body.model === 'test-model') return new Response('unauthorized', { status: 401 });
+      return sseResponse([{ choices: [{ delta: { content: 'backup ok' }, finish_reason: 'stop' }] }, '[DONE]']);
+    });
+    const fallbacks = [];
+    const text401 = await aiClient.chatCompletionText('hi', { scope: 'chat', onFallback: i => fallbacks.push(i) });
+    state.aiBackupKeys = '';
+    check(text401 === 'backup ok' && calls === 2 && modelsSeen[0] === 'test-model' && modelsSeen[1] === 'backup-model',
+      'HTTP 401 rotates once to backup model/key without retrying bad key');
+    check(fallbacks.length === 1 && fallbacks[0].fromModel === 'test-model' && fallbacks[0].toModel === 'backup-model',
+      'onFallback callback reports model switch from/to');
+
+    // Non-numeric provider error code rate_limit_exceeded inside HTTP 200 JSON is retryable.
+    calls = 0;
+    rt.setFetch(async () => {
+      calls++;
+      if (calls === 1) {
+        return new Response(JSON.stringify({ error: { code: 'rate_limit_exceeded', message: 'too fast' } }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      return sseResponse([{ choices: [{ delta: { content: 'rate ok' }, finish_reason: 'stop' }] }, '[DONE]']);
+    });
+    const rateText = await aiClient.chatCompletionText('rl', { scope: 'chat', sleep: async () => {} });
+    check(rateText === 'rate ok' && calls === 2, 'provider error code rate_limit_exceeded is classified transient and retried');
+
+    // Abort during backoff cancels promptly without starting another request.
+    calls = 0;
+    rt.setFetch(async () => { calls++; return new Response('err', { status: 503 }); });
+    const slowP = aiClient.chatCompletionText('slow', { scope: 'chat', maxAttempts: 5 }).then(
+      () => 'resolved', e => ({ name: e.name, reason: e.reason }),
+    );
+    await new Promise(r => setTimeout(r, 30));
+    aiClient.abortActiveRequests('chat');
+    const cancelledBackoff = await Promise.race([
+      slowP,
+      new Promise(r => setTimeout(() => r({ timeout: true }), 1500)),
+    ]);
+    check(cancelledBackoff?.name === 'AiAbortError' && cancelledBackoff.reason === 'user' && calls === 1,
+      'Stop during backoff cancels delay promptly without extra network calls');
+  }
+
+  section('Agent stop reasons and loop safety');
+  const aiAgent = rt.load('ai-agent');
+  const translationWriter = rt.load('translate');
+  void translationWriter;
+  makeLines(state, 10);
+
+  const runAgent = async (prompt, mockStructured) => {
+    const original = aiClient.chatCompletionStructured;
+    if (mockStructured) aiClient.chatCompletionStructured = mockStructured;
+    const updates = [];
+    try {
+      const summary = await aiAgent.sendAgentMessage(prompt, (msg, role, meta) => updates.push({ msg, role, meta }));
+      return { summary, updates };
+    } finally {
+      aiClient.chatCompletionStructured = original;
+    }
+  };
+
+  {
+    // 1. Completed normal reply.
+    aiAgent.chatHistory.length = 0;
+    const r = await runAgent('hai', async () => ({ text: 'Jawaban normal.', toolCalls: [], finishReason: 'stop' }));
+    check(r.summary.reason === 'completed' && r.summary.message === 'Selesai.', 'normal final reply yields reason completed');
+
+    // 2. Timeout is reported as idle_timeout, not user cancel.
+    state.aiRequestTimeoutMs = 40;
+    state.aiRetryMaxAttempts = 1;
+    rt.setFetch((_u, opts) => new Promise((_resolve, reject) => {
+      opts.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    }));
+    aiAgent.chatHistory.length = 0;
+    const to = await runAgent('lambat').catch(e => ({ summary: { reason: 'threw', detail: e.message }, updates: [] }));
+    check(to.summary.reason === 'idle_timeout' && to.summary.message.includes('timeout provider') && !to.summary.message.startsWith('Dihentikan oleh pengguna'),
+      `idle timeout classified as idle_timeout, not user cancel (got ${to.summary.reason})`);
+    state.aiRequestTimeoutMs = 120000;
+    state.aiRetryMaxAttempts = 3;
+
+    // 3. Token limit with partial text is not treated as completed reply.
+    aiAgent.chatHistory.length = 0;
+    const tl = await runAgent('panjang', async () => ({ text: 'Kalimat yang belum selesai', toolCalls: [], finishReason: 'length' }));
+    check(tl.summary.reason === 'token_limit' && tl.summary.message.includes('Max Output Tokens'),
+      'finish_reason length with partial prose yields token_limit reason');
+
+    // 4. Truncated native tool args never execute and stop at malformed_limit.
+    aiAgent.chatHistory.length = 0;
+    makeLines(state, 10);
+    let toolExecuted = 0;
+    const rBadArgs = await runAgent('edit', async () => ({
+      text: '',
+      toolCalls: [{ id: 'c1', name: 'applyTranslations', arguments: {}, argumentsInvalid: true }],
+      finishReason: 'length',
+    }));
+    check(toolExecuted === 0 && rBadArgs.summary.reason === 'malformed_limit',
+      `invalid/truncated tool args never loop forever (reason ${rBadArgs.summary.reason}, ${rBadArgs.summary.loopCount} loops)`);
+    check(state.lines.every(l => !l.trans_message), 'no project lines modified by truncated tool arguments');
+
+    // 5. Malformed text tool calls cap at 3 with agentMaxTurns=0 (unlimited).
+    aiAgent.chatHistory.length = 0;
+    state.agentMaxTurns = 0;
+    let malformedCalls = 0;
+    const rMal = await runAgent('mal', async () => { malformedCalls++; return { text: '{"tool_calls": [', toolCalls: [] }; });
+    check(rMal.summary.reason === 'malformed_limit' && malformedCalls === 3,
+      `unbounded agentMaxTurns still caps malformed tool calls at 3 (got ${malformedCalls})`);
+
+    // 6. Iteration limit.
+    aiAgent.chatHistory.length = 0;
+    state.agentMaxTurns = 3;
+    const rIt = await runAgent('iter', async () => ({ text: '', toolCalls: [{ name: 'getGlossary', arguments: {} }] }));
+    state.agentMaxTurns = 0;
+    check(rIt.summary.reason === 'iteration_limit' && rIt.summary.message.includes('batas 3 giliran'),
+      'agentMaxTurns=3 yields iteration_limit reason with actionable message');
+
+    // 7. User cancel via scoped abort during run yields user_cancelled.
+    aiAgent.chatHistory.length = 0;
+    const userCancelP = (async () => {
+      const orig = aiClient.chatCompletionStructured;
+      aiClient.chatCompletionStructured = async (_msgs, opts) => {
+        // Simulate provider request aborted by user pressing Stop on chat scope.
+        void opts;
+        aiClient.abortActiveRequests('chat');
+        throw new aiClient.AiAbortError('user');
+      };
+      try {
+        return await aiAgent.sendAgentMessage('henti', () => {});
+      } finally {
+        aiClient.chatCompletionStructured = orig;
+      }
+    })();
+    const uc = await userCancelP;
+    check(uc.reason === 'user_cancelled' && uc.message === 'Dihentikan oleh pengguna.',
+      'scoped chat Stop yields user_cancelled reason (not mislabelled as error or silent)');
+
+    // 8. Cross-scope abort during agent run does NOT stop the agent.
+    aiAgent.chatHistory.length = 0;
+    let rounds = 0;
+    const cross = await runAgent('lintas', async () => {
+      rounds++;
+      if (rounds === 1) {
+        aiClient.abortActiveRequests('auto-translate');
+        return { text: '', toolCalls: [{ name: 'getGlossary', arguments: {} }] };
+      }
+      return { text: 'Tetap jalan sampai selesai.', toolCalls: [], finishReason: 'stop' };
+    });
+    check(cross.summary.reason === 'completed' && cross.updates.some(u => u.msg === 'Tetap jalan sampai selesai.'),
+      'abortActiveRequests(auto-translate) mid-chat does not stop chat agent');
+
+    // 9. Content block reason reported explicitly.
+    aiAgent.chatHistory.length = 0;
+    const cb = await runAgent('blok', async () => { throw new aiClient.AiEmptyResponseError('content_filter'); });
+    check(cb.summary.reason === 'content_block' && cb.summary.message.includes('memblokir jawaban'),
+      'content_filter empty response yields content_block reason');
+
+    const stopLogs = state.harness.decisionLog.filter(d => d.type === 'agent_stop');
+    check(stopLogs.length >= 5 && stopLogs.every(d => d.data?.reason), 'abnormal stops recorded in harness decisionLog with reason code');
+  }
+
+  section('Compaction failure resilience');
+  {
+    state.aiContextWindow = 150; // tiny window forces >75% threshold
+    aiAgent.chatHistory.length = 0;
+    aiAgent.chatHistory.push({ role: 'system', content: 'sistem' });
+    for (let i = 0; i < 8; i++) {
+      aiAgent.chatHistory.push({ role: i % 2 ? 'assistant' : 'user', content: 'Pesan lama yang panjang sekali '.repeat(20) });
+    }
+    let sawFallbackMsg = false;
+    const origCompact = aiClient.chatCompletion;
+    const origStruct = aiClient.chatCompletionStructured;
+    aiClient.chatCompletion = async () => { throw new aiClient.ApiHttpError(429, 'rate limit on summarizer'); };
+    aiClient.chatCompletionStructured = async () => ({ text: 'Lanjut setelah compact darurat.', toolCalls: [], finishReason: 'stop' });
+    try {
+      aiAgent.chatHistory.length = 0;
+      for (let i = 0; i < 10; i++) aiAgent.chatHistory.push({ role: i % 2 ? 'assistant' : 'user', content: 'Riwayat panjang untuk compaction '.repeat(15) });
+      await aiAgent.sendAgentMessage('lanjut tugas', msg => { if (String(msg).includes('dipadatkan lokal')) sawFallbackMsg = true; });
+    } finally {
+      aiClient.chatCompletion = origCompact;
+      aiClient.chatCompletionStructured = origStruct;
+      state.aiContextWindow = 0;
+    }
+    check(sawFallbackMsg, 'failing AI summarizer falls back to local compaction and keeps run going');
+  }
+
+  section('Gate and question integrity');
+  {
+    // Ensure ai-client/ai-agent bindings restored cleanly by reloading check.
+    const review = rt.load('agent-review');
+    const gateArea = dom.getElementById('agentGateArea');
+    const hist = dom.getElementById('agentChatHistory');
+
+    const p = review.gateMutation('applyTranslations', Array.from({ length: 12 }, (_, i) => ({ num: i + 1, oldText: 'a', newText: 'b' })), { isCancelled: () => false });
+    check(gateArea.children.length === 1 && hist.children.length === 0, 'mutation preview card mounts in #agentGateArea above chat');
+    hist.innerHTML = '';
+    await new Promise(r => setTimeout(r, 20));
+    check(review.hasPendingMutation(), 'clearing chat history does not cancel pending gate in gate area');
+    const card = gateArea.children[0];
+    const buttons = card.querySelectorAll('button');
+    check(buttons.length === 2, 'gate card has two action buttons');
+    buttons[0].click();
+    const approved = await p;
+    check(approved === true && !review.hasPendingMutation(), 'clicking Terapkan resolves mutation gate true');
+
+    // Cancel pending mutations via Stop helper.
+    const p2 = review.gateMutation('editLines', [{ num: 1, oldText: 'a', newText: 'b' }], { forcePreview: true, isCancelled: () => false });
+    review.cancelPendingMutations();
+    check((await p2) === false && !review.hasPendingMutation(), 'cancelPendingMutations rejects pending gate without hanging');
+
+    // Stale unknown question id must never answer a different pending question.
+    const sub = rt.load('agent-subagent');
+    let qSettled = null;
+    const qp = sub.askUserMainThread('Pertanyaan A?', ['Ya', 'Tidak'], () => false).then(v => { qSettled = { answered: v }; }, e => { qSettled = { error: e.message }; });
+    await new Promise(r => setTimeout(r, 20));
+    sub.resolveSubagentQuestion('q-does-not-exist', 'Jawaban salah');
+    await new Promise(r => setTimeout(r, 20));
+    check(qSettled === null, 'resolveSubagentQuestion with unknown id does not answer another pending question');
+    const cancelledCount = sub.cancelPendingQuestions();
+    await qp;
+    check(cancelledCount === 1 && qSettled?.error !== undefined, 'cancelPendingQuestions rejects pending question cleanly');
+  }
+
+  console.log(`\nHarness polish checks: ${checks} checks, ${failures} failures`);
+  if (failures > 0) process.exit(1);
+}
+
+main().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

@@ -46,6 +46,25 @@ export interface TokenUsage {
   cachedInputTokens: number | null;
 }
 
+export interface RetryStatusInfo {
+  /** 1-based retry attempt currently being scheduled (attempt 1 = first retry). */
+  attempt: number;
+  maxRetries: number;
+  waitMs: number;
+  reason: string;
+  keyIndex: number;
+  totalKeys: number;
+  model: string;
+}
+
+export interface FallbackStatusInfo {
+  fromModel: string;
+  toModel: string;
+  fromKeyIndex: number;
+  toKeyIndex: number;
+  reason: string;
+}
+
 export interface ChatCompletionOptions {
   onDelta?: StreamDeltaCallback;
   /** Native provider reasoning and explicit <think> blocks, kept out of final text. */
@@ -56,12 +75,21 @@ export interface ChatCompletionOptions {
   onUsage?: (usage: TokenUsage) => void;
   /** Cancel only this request without aborting sibling subagents. */
   signal?: AbortSignal;
+  /**
+   * Cancellation scope label (e.g. 'chat', 'subagent', 'auto-translate').
+   * Requests in one scope ignore aborts targeted at another scope.
+   */
+  scope?: string;
   /** Internal: chatCompletionStructured requests metadata alongside text. */
   returnMetadata?: boolean;
   /** Override the idle timeout for this call (ms). 0 disables the timeout. */
   idleTimeoutMs?: number;
   /** Optional logger so callers can route messages to the project log. */
   log?: (title: string, detail?: string) => void;
+  /** Called before each backoff wait so the UI can show retry status. */
+  onRetry?: (info: RetryStatusInfo) => void;
+  /** Called when the request gives up on one key/model and moves to the next. */
+  onFallback?: (info: FallbackStatusInfo) => void;
   /** Set when the caller already knows a user cancellation is in progress. */
   isCancelled?: () => boolean;
   /**
@@ -84,6 +112,10 @@ export interface ChatCompletionOptions {
   disableStreaming?: boolean;
   /** Subagent file writes must stream even when the global streaming toggle is off. */
   forceStreaming?: boolean;
+  /** Custom backoff sleep strategy. Default uses cancellable scoped delay. */
+  sleep?: (ms: number) => Promise<void>;
+  /** Total attempts per key including the first request (1 = no retries). Default 3 or state.aiRetryMaxAttempts. */
+  maxAttempts?: number;
 }
 
 export interface ToolStreamDelta {
@@ -96,9 +128,11 @@ export interface ToolStreamDelta {
 /** A tool invocation requested by the model (native function calling). */
 export interface ToolCallRequest {
   name: string;
-  arguments: Record<string, any>;
+  arguments: Record<string, unknown>;
   /** Provider-native call id when available. */
   id?: string;
+  /** True when arguments could not be parsed as JSON (e.g. token-truncated). */
+  argumentsInvalid?: boolean;
 }
 
 /** Structured result: text reply and/or requested tool calls. */
@@ -107,6 +141,7 @@ export interface StructuredCompletionResult {
   toolCalls: ToolCallRequest[];
   reasoning: string;
   usage: TokenUsage | null;
+  finishReason?: string | null;
 }
 
 /** Max characters of a provider error body kept in the message. */
@@ -118,18 +153,36 @@ export class ApiHttpError extends Error {
   readonly body: string;
   /** Parsed Retry-After header in ms (capped at 60s), when the server sent one. */
   readonly retryAfterMs: number | null;
+  readonly providerCode?: string;
 
-  constructor(status: number, body: string, retryAfterMs: number | null = null) {
+  constructor(status: number, body: string, retryAfterMs: number | null = null, providerCode?: string) {
     const trimmed = String(body ?? '');
-    const shown = trimmed.length > ERROR_BODY_LIMIT
-      ? trimmed.slice(0, ERROR_BODY_LIMIT) + '…'
-      : trimmed;
+    const text = trimmed.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    const shown = text.length > ERROR_BODY_LIMIT
+      ? text.slice(0, ERROR_BODY_LIMIT) + '…'
+      : text;
     super(`HTTP ${status}: ${shown}`);
     this.name = 'ApiHttpError';
     this.status = status;
     this.body = trimmed;
     this.retryAfterMs = retryAfterMs;
+    if (providerCode) this.providerCode = String(providerCode);
   }
+}
+
+/** Actionable Indonesian hint for a failed AI request. Never includes secrets. */
+export function describeApiErrorAction(err: unknown): string {
+  if (isInsufficientQuotaError(err)) return 'Kuota/billing provider habis. Ganti model/key, isi ulang kuota provider, atau atur fallback model.';
+  if (err instanceof ApiHttpError) {
+    if (err.status === 401 || err.status === 403) return 'API key ditolak atau tidak punya izin. Periksa API key dan URL provider di Pengaturan API.';
+    if (err.status === 404) return 'Endpoint atau nama model tidak ditemukan. Periksa nama model di Pengaturan API.';
+    if (err.status === 429) return 'Rate limit (RPM) provider tercapai. Naikkan jeda RPM atau gunakan fallback key/model.';
+    if (err.status === 408 || err.status === 425) return 'Provider meminta menunggu sebentar sebelum request berikutnya.';
+  }
+  if ((err as any)?.reason === 'timeout') {
+    return 'Provider diam melebihi batas Timeout Diam. Naikkan Timeout Diam di Pengaturan API (model reasoning sering berpikir lama sebelum token pertama) atau cek koneksi.';
+  }
+  return '';
 }
 
 /** Parses a `Retry-After` header (delay-seconds or HTTP-date) into ms. */
@@ -145,11 +198,18 @@ function parseRetryAfterMs(header: string | null): number | null {
 /** Request stopped deliberately, by the user or by the idle timeout. */
 export class AiAbortError extends Error {
   readonly reason: 'user' | 'timeout';
+  readonly idleMs?: number;
 
-  constructor(reason: 'user' | 'timeout') {
-    super(reason === 'user' ? 'Dibatalkan oleh pengguna.' : 'Request AI timeout (tidak ada respons).');
+  constructor(reason: 'user' | 'timeout', idleMs?: number) {
+    const durasi = idleMs && idleMs < 1000 ? `${idleMs} ms` : `${Math.round((idleMs || 0) / 1000)} detik`;
+    super(reason === 'user'
+      ? 'Dibatalkan oleh pengguna.'
+      : idleMs && idleMs > 0
+        ? `Request AI timeout: provider diam selama ${durasi} tanpa mengirim data.`
+        : 'Request AI timeout (tidak ada respons).');
     this.name = 'AiAbortError';
     this.reason = reason;
+    if (idleMs !== undefined) this.idleMs = idleMs;
   }
 }
 
@@ -174,8 +234,14 @@ function wantsStructured(options: ChatCompletionOptions): boolean {
   return options.returnMetadata === true || !!options.tools?.length;
 }
 
-function structuredText(text: string, toolCalls: ToolCallRequest[], reasoning: string, usage: TokenUsage | null): StructuredCompletionResult {
-  return { text, toolCalls, reasoning, usage };
+function structuredText(
+  text: string,
+  toolCalls: ToolCallRequest[],
+  reasoning: string,
+  usage: TokenUsage | null,
+  finishReason: string | null = null,
+): StructuredCompletionResult {
+  return { text, toolCalls, reasoning, usage, finishReason };
 }
 
 function readTokenUsage(raw: unknown): TokenUsage | null {
@@ -201,7 +267,12 @@ function readTokenUsage(raw: unknown): TokenUsage | null {
     details('output_tokens_details').reasoning_tokens,
     data.thoughtsTokenCount,
   );
-  const cached = numberOrNull(details('prompt_tokens_details').cached_tokens, data.cache_read_input_tokens);
+  const cached = numberOrNull(
+    details('prompt_tokens_details').cached_tokens,
+    data.cache_read_input_tokens,
+    data.cachedContentTokenCount,
+    data.prompt_cache_hit_tokens,
+  );
   if (input === null && output === null && total === null && reasoning === null && cached === null) return null;
   const inputTokens = input ?? 0;
   const outputTokens = output ?? 0;
@@ -319,17 +390,39 @@ export function parseBackupKeys(): ApiConfig[] {
  * HTTP status instead of matching substrings, so an invalid or expired key
  * (401/403) rotates to the backups instead of aborting the run.
  */
-export function shouldTryNextKey(err: unknown): boolean {
-  const e = err as any;
+interface ErrorLike {
+  name?: unknown;
+  message?: unknown;
+  body?: unknown;
+  providerCode?: unknown;
+  status?: unknown;
+  emptyResponse?: unknown;
+  retryable?: unknown;
+  reason?: unknown;
+}
 
+function asErrorLike(err: unknown): ErrorLike | null {
+  return err !== null && typeof err === 'object' ? err as ErrorLike : null;
+}
+
+export function isInsufficientQuotaError(err: unknown): boolean {
+  const e = asErrorLike(err);
+  const text = `${e?.providerCode || ''} ${e?.message || ''} ${e?.body || ''}`.toLowerCase();
+  return /insufficient_quota|billing_hard_limit|billing_not_active|insufficient.*balance|credit_balance_exhausted/.test(text);
+}
+
+export function shouldTryNextKey(err: unknown): boolean {
   // The user pressed Stop: do not keep spending keys.
-  if (e instanceof AiAbortError) return e.reason === 'timeout';
+  if (err instanceof AiAbortError) return err.reason === 'timeout';
 
   // Provider refusals and safety blocks are deterministic, not gateway failures.
-  if (e?.emptyResponse) return e?.retryable !== false;
+  const e = asErrorLike(err);
+  if (e?.emptyResponse) return e.retryable !== false;
 
-  if (e instanceof ApiHttpError) {
-    const s = e.status;
+  if (isInsufficientQuotaError(err)) return true;
+
+  if (err instanceof ApiHttpError) {
+    const s = err.status;
     return s === 401 || s === 403 || s === 408 || s === 409 || s === 425
         || s === 429 || s >= 500;
   }
@@ -347,25 +440,65 @@ export function shouldTryNextKey(err: unknown): boolean {
 interface ActiveRequest {
   controller: AbortController;
   reason: 'user' | 'timeout';
+  scope: string;
 }
 
 const activeRequests = new Set<ActiveRequest>();
 
 /**
- * Bumped on every abortActiveRequests() call. RPM/backoff waits capture the epoch
- * when they start, so a Stop press cancels them too, not just the HTTP requests.
+ * Epoch for unscoped callers. Scoped callers compare only their own scope epoch
+ * so Stop in Auto Translate never cancels a running Chat agent.
  */
 let abortEpoch = 0;
+const scopeEpochs = new Map<string, number>();
+
+export function currentScopeEpoch(scope = 'default'): number {
+  return scopeEpochs.get(scope) || 0;
+}
+
+export interface AbortScopeToken {
+  scope: string;
+  scopeEpoch: number;
+  globalEpoch: number;
+}
+
+export function captureAbortScope(scope = 'default'): AbortScopeToken {
+  const resolved = scope || 'default';
+  return { scope: resolved, scopeEpoch: currentScopeEpoch(resolved), globalEpoch: abortEpoch };
+}
+
+function isScopeCancelled(scope: string | undefined, startScopeEpoch: number, startGlobalEpoch: number, options?: ChatCompletionOptions): boolean {
+  if (options?.isCancelled?.() || options?.signal?.aborted) return true;
+  if (abortEpoch !== startGlobalEpoch) return true;
+  const resolved = scope || 'default';
+  return currentScopeEpoch(resolved) !== startScopeEpoch;
+}
+
+export function isAbortScopeCancelled(token: AbortScopeToken, options?: Pick<ChatCompletionOptions, 'isCancelled' | 'signal'>): boolean {
+  return isScopeCancelled(token.scope, token.scopeEpoch, token.globalEpoch, options);
+}
 
 /** True while at least one AI request is in flight. */
 export function hasActiveRequest(): boolean {
   return activeRequests.size > 0;
 }
 
-/** Aborts every in-flight AI request (Stop buttons). Returns how many were signalled. */
-export function abortActiveRequests(): number {
-  abortEpoch++;
+/**
+ * Aborts in-flight AI requests. With a scope, only that scope's requests and
+ * backoff waits are cancelled; without a scope, everything is cancelled.
+ */
+export function abortActiveRequests(scope?: string): number {
   let n = 0;
+  if (scope && scope !== 'default') {
+    scopeEpochs.set(scope, currentScopeEpoch(scope) + 1);
+    for (const req of activeRequests) {
+      if (req.scope !== scope) continue;
+      try { req.reason = 'user'; req.controller.abort(); n++; } catch { /* already settled */ }
+    }
+    return n;
+  }
+  // Unscoped stop: cancels every scope via the shared global epoch.
+  abortEpoch++;
   for (const req of activeRequests) {
     try { req.reason = 'user'; req.controller.abort(); n++; } catch { /* already settled */ }
   }
@@ -374,19 +507,44 @@ export function abortActiveRequests(): number {
 }
 
 /** Cancellable delay used by the RPM gate and retry backoff. */
-function abortableDelay(ms: number, epoch: number, options?: ChatCompletionOptions): Promise<void> {
+function abortableDelay(
+  ms: number,
+  startGlobalEpoch: number,
+  startScopeEpoch: number,
+  options?: ChatCompletionOptions,
+): Promise<void> {
+  // Target is Chrome 105 / ES2022, so Promise.withResolvers is not available.
   return new Promise((resolve, reject) => {
-    if (ms <= 0) { resolve(); return; }
-    const start = Date.now();
+    const scope = options?.scope;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const startedAt = Date.now();
+    const finish = (err?: AiAbortError) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options?.signal?.removeEventListener('abort', onSignal);
+      if (err) reject(err);
+      else resolve();
+    };
+    const onSignal = () => finish(new AiAbortError('user'));
     const check = () => {
-      if (epoch !== abortEpoch || options?.isCancelled?.()) {
-        reject(new AiAbortError('user'));
+      if (isScopeCancelled(scope, startScopeEpoch, startGlobalEpoch, options)) {
+        finish(new AiAbortError('user'));
         return;
       }
-      if (Date.now() - start >= ms) { resolve(); return; }
-      setTimeout(check, 200);
+      if (Date.now() - startedAt >= ms) {
+        finish();
+        return;
+      }
+      timer = setTimeout(check, Math.min(100, Math.max(1, ms - (Date.now() - startedAt))));
     };
-    check();
+    if (isScopeCancelled(scope, startScopeEpoch, startGlobalEpoch, options)) {
+      finish(new AiAbortError('user'));
+      return;
+    }
+    options?.signal?.addEventListener('abort', onSignal, { once: true });
+    timer = setTimeout(check, Math.min(100, Math.max(1, ms)));
   });
 }
 
@@ -408,13 +566,14 @@ async function acquireRequestSlot(options: ChatCompletionOptions): Promise<void>
   const interval = rpmIntervalMs();
   if (interval === null) return;
   const epoch = abortEpoch;
+  const scopeEpoch = currentScopeEpoch(options.scope || 'default');
   const run = async () => {
     const waitMs = rpmLastStartAt + interval - Date.now();
     if (waitMs > 0) {
       if (waitMs > 1000) {
         options.log?.('Menunggu jeda RPM', `${(waitMs / 1000).toFixed(1)}s sebelum request berikutnya (limit ${state.aiRpm} RPM).`);
       }
-      await abortableDelay(waitMs, epoch, options);
+      await abortableDelay(waitMs, epoch, scopeEpoch, options);
     }
     rpmLastStartAt = Date.now();
   };
@@ -423,34 +582,48 @@ async function acquireRequestSlot(options: ChatCompletionOptions): Promise<void>
   await slot;
 }
 
-const TRANSIENT_ATTEMPTS_PER_KEY = 3;
-const BACKOFF_BASE_MS = 1500;
-const BACKOFF_MAX_MS = 30000;
+export const DEFAULT_TRANSIENT_ATTEMPTS_PER_KEY = 3;
+export const BACKOFF_BASE_MS = 1500;
+export const BACKOFF_MAX_MS = 30000;
 
 /**
  * True for failures worth retrying on the SAME key with a backoff wait:
  * 429/5xx/408/425, network errors, idle timeouts, empty completions.
- * Auth failures (401/403) are not transient: they rotate to the next key.
+ * Auth failures (401/403), invalid requests and quota exhaustion are not
+ * transient: quota and auth rotate to the next key, invalid requests stop.
  */
-function isTransientError(err: unknown): boolean {
+export function isTransientError(err: unknown): boolean {
+  if (isInsufficientQuotaError(err)) return false;
   if (err instanceof AiAbortError) return err.reason === 'timeout';
   if (err instanceof ApiHttpError) {
     return err.status === 408 || err.status === 425 || err.status === 429 || err.status >= 500;
   }
-  if ((err as any)?.emptyResponse) return (err as any)?.retryable !== false;
-  if ((err as any)?.name === 'TypeError') return true; // fetch() network failure
+  const e = asErrorLike(err);
+  if (e?.emptyResponse) return e.retryable !== false;
+  if (e?.name === 'TypeError') return true; // fetch() network failure
   return false;
 }
 
-function backoffDelayMs(attempt: number, retryAfterMs?: number | null): number {
-  if (retryAfterMs && retryAfterMs > 0) return Math.min(60000, retryAfterMs);
-  const jitter = 1 + Math.random() * 0.5;
-  return Math.min(BACKOFF_MAX_MS, Math.round(BACKOFF_BASE_MS * Math.pow(2, attempt - 1) * jitter));
+/** Exponential backoff with positive jitter and Retry-After support, capped. */
+export function backoffDelayMs(
+  attempt: number,
+  retryAfterMs?: number | null,
+  random: () => number = Math.random,
+): number {
+  if (retryAfterMs !== null && retryAfterMs !== undefined && retryAfterMs > 0) return Math.min(60000, retryAfterMs);
+  const jitter = 1 + random() * 0.5;
+  return Math.min(BACKOFF_MAX_MS, Math.round(BACKOFF_BASE_MS * Math.pow(2, Math.max(0, attempt - 1)) * jitter));
 }
 
-/** Current cancellation epoch, bumped on every abortActiveRequests() call. */
-export function currentAbortEpoch(): number {
-  return abortEpoch;
+export function maxAttemptsForKey(options: ChatCompletionOptions): number {
+  const raw = options.maxAttempts ?? Number(state.aiRetryMaxAttempts);
+  if (!Number.isFinite(Number(raw))) return DEFAULT_TRANSIENT_ATTEMPTS_PER_KEY;
+  return Math.min(10, Math.max(1, Math.trunc(Number(raw))));
+}
+
+/** Epoch for legacy unscoped callers. Scoped callers use currentScopeEpoch. */
+export function currentAbortEpoch(scope?: string): number {
+  return scope ? currentScopeEpoch(scope) : abortEpoch;
 }
 
 /** Streaming is on unless the user explicitly disabled it in API settings. */
@@ -471,12 +644,13 @@ const DEFAULT_IDLE_TIMEOUT_MS = 120000;
 
 function resolveIdleTimeout(options: ChatCompletionOptions): number {
   if (typeof options.idleTimeoutMs === 'number') return options.idleTimeoutMs;
-  const fromState = Number((state as any).aiRequestTimeoutMs);
+  const fromState = Number(state.aiRequestTimeoutMs);
   return Number.isFinite(fromState) && fromState >= 0 ? fromState : DEFAULT_IDLE_TIMEOUT_MS;
 }
 
 interface RequestCtx {
   signal: AbortSignal;
+  idleMs: number;
   /** (Re)starts the idle countdown. Called on every received chunk. */
   arm: () => void;
   disarm: () => void;
@@ -488,7 +662,8 @@ interface RequestCtx {
  * the first token, but must not be killed while bytes keep arriving.
  */
 async function withAiRequest<T>(options: ChatCompletionOptions, run: (ctx: RequestCtx) => Promise<T>): Promise<T> {
-  const entry: ActiveRequest = { controller: new AbortController(), reason: 'user' };
+  const scope = options.scope && options.scope !== 'default' ? options.scope : '';
+  const entry: ActiveRequest = { controller: new AbortController(), reason: 'user', scope: scope || 'default' };
   activeRequests.add(entry);
   const abortExternal = () => {
     entry.reason = 'user';
@@ -498,10 +673,11 @@ async function withAiRequest<T>(options: ChatCompletionOptions, run: (ctx: Reque
   else options.signal?.addEventListener('abort', abortExternal, { once: true });
 
   const idleMs = resolveIdleTimeout(options);
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
   const disarm = () => {
-    if (timer !== null) { clearTimeout(timer); timer = null; }
+    clearTimeout(timer);
+    timer = undefined;
   };
   const arm = () => {
     disarm();
@@ -513,13 +689,13 @@ async function withAiRequest<T>(options: ChatCompletionOptions, run: (ctx: Reque
     }
   };
 
-  const ctx: RequestCtx = { signal: entry.controller.signal, arm, disarm };
+  const ctx: RequestCtx = { signal: entry.controller.signal, idleMs, arm, disarm };
   arm();
 
   try {
     return await run(ctx);
-  } catch (err: any) {
-    if (err?.name === 'AbortError') throw new AiAbortError(entry.reason);
+  } catch (err: unknown) {
+    if (asErrorLike(err)?.name === 'AbortError') throw new AiAbortError(entry.reason, entry.reason === 'timeout' ? idleMs : undefined);
     throw err;
   } finally {
     disarm();
@@ -666,11 +842,22 @@ function throwIfProviderError(payload: unknown): void {
     message = 'Error provider tidak dikenal.';
     if ('message' in raw && typeof raw.message === 'string') message = raw.message;
     if ('code' in raw) code = raw.code;
-    if ('status' in raw) code = raw.status;
+    else if ('status' in raw) code = raw.status;
+    if (code == null && 'type' in raw) code = raw.type;
   }
   const status = Number(code);
   if (Number.isInteger(status) && status >= 400 && status <= 599) {
-    throw new ApiHttpError(status, message);
+    throw new ApiHttpError(status, message, null, code != null ? String(code) : undefined);
+  }
+  const codeText = String(code || '').toLowerCase();
+  if (/rate_limit|overload|too_many|unavailable|timeout|temporarily|server_error|internal_error|bad_gateway/.test(codeText)) {
+    throw new ApiHttpError(503, message, null, codeText);
+  }
+  if (/insufficient_quota|quota_exceeded|billing/.test(codeText)) {
+    throw new ApiHttpError(429, message, null, codeText);
+  }
+  if (/invalid_api_key|authentication|unauthorized|permission_denied/.test(codeText)) {
+    throw new ApiHttpError(401, message, null, codeText);
   }
   throw new Error(`Provider AI: ${message}`);
 }
@@ -782,7 +969,7 @@ async function chatCompletionOpenAI(
       }
       if (onDeltaSafe(options) && text) options.onDelta!(text, text);
       return wantsStructured(options)
-        ? structuredText(text, toolCalls, reasoning.value(), usage)
+        ? structuredText(text, toolCalls, reasoning.value(), usage, finish)
         : text;
     }
 
@@ -828,23 +1015,32 @@ async function chatCompletionOpenAI(
     const toolCalls = toolCallAcc.finish();
     if (!finalText.trim() && !toolCalls.length) throw makeEmptyResponseError(finishReason, refusalReason);
     return wantsStructured(options)
-      ? structuredText(finalText, toolCalls, reasoning.value(), usage)
+      ? structuredText(finalText, toolCalls, reasoning.value(), usage, finishReason)
       : finalText;
   });
 }
 
 /** Extract native tool calls from a non-streaming OpenAI response message. */
-function extractOpenAiToolCalls(msg: any): ToolCallRequest[] {
-  const raw = msg?.tool_calls;
-  const calls: ToolCallRequest[] = Array.isArray(raw) ? raw.map((tc: any) => ({
-    id: typeof tc?.id === 'string' ? tc.id : undefined,
-    name: String(tc?.function?.name || ''),
-    arguments: safeParseToolArgs(tc?.function?.arguments),
-  })) : [];
-  if (msg?.function_call?.name) {
+function extractOpenAiToolCalls(msg: Record<string, unknown> | undefined): ToolCallRequest[] {
+  if (!msg) return [];
+  const raw = msg.tool_calls;
+  const calls: ToolCallRequest[] = Array.isArray(raw) ? raw.map((tc: unknown) => {
+    const rec = tc as { id?: unknown; function?: { name?: unknown; arguments?: unknown } };
+    const parsed = parseToolArgsChecked(rec.function?.arguments);
+    return {
+      id: typeof rec.id === 'string' ? rec.id : undefined,
+      name: String(rec.function?.name || ''),
+      arguments: parsed.args,
+      ...(parsed.invalid ? { argumentsInvalid: true } : {}),
+    };
+  }) : [];
+  const legacyFn = msg.function_call as { name?: unknown; arguments?: unknown } | undefined;
+  if (legacyFn?.name) {
+    const parsed = parseToolArgsChecked(legacyFn.arguments);
     calls.push({
-      name: String(msg.function_call.name),
-      arguments: safeParseToolArgs(msg.function_call.arguments),
+      name: String(legacyFn.name),
+      arguments: parsed.args,
+      ...(parsed.invalid ? { argumentsInvalid: true } : {}),
     });
   }
   return calls.filter(tc => tc.name);
@@ -875,7 +1071,10 @@ function createOpenAiToolCallAccumulator() {
     finish(): ToolCallRequest[] {
       return [...parts.entries()]
         .sort((a, b) => a[0] - b[0])
-        .map(([, p]) => ({ id: p.id, name: p.name, arguments: safeParseToolArgs(p.args) }))
+        .map(([, p]) => {
+          const parsed = parseToolArgsChecked(p.args);
+          return { id: p.id, name: p.name, arguments: parsed.args, ...(parsed.invalid ? { argumentsInvalid: true } : {}) };
+        })
         .filter(tc => tc.name);
     },
     deltas(): ToolStreamDelta[] {
@@ -886,12 +1085,21 @@ function createOpenAiToolCallAccumulator() {
   };
 }
 
-/** Parse tool-call arguments JSON; tolerate empty/malformed payloads. */
-function safeParseToolArgs(raw: any): Record<string, any> {
-  if (raw && typeof raw === 'object') return raw;
+function parseToolArgsChecked(raw: unknown): { args: Record<string, unknown>; invalid: boolean } {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return { args: raw as Record<string, unknown>, invalid: false };
+  }
   const s = String(raw || '').trim();
-  if (!s) return {};
-  try { return JSON.parse(s); } catch { return { _raw: s }; }
+  if (!s) return { args: {}, invalid: false };
+  try {
+    const parsed: unknown = JSON.parse(s);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return { args: parsed as Record<string, unknown>, invalid: false };
+    }
+    return { args: {}, invalid: true };
+  } catch {
+    return { args: {}, invalid: true };
+  }
 }
 
 function onDeltaSafe(options: ChatCompletionOptions): boolean {
@@ -1085,7 +1293,7 @@ async function chatCompletionAnthropic(
       if (!text.trim() && !toolCalls.length) throw makeEmptyResponseError(data?.stop_reason ?? null);
       if (onDeltaSafe(options) && text) options.onDelta!(text, text);
       return wantsStructured(options)
-        ? structuredText(text, toolCalls, reasoning.value(), usage)
+        ? structuredText(text, toolCalls, reasoning.value(), usage, data?.stop_reason ?? null)
         : text;
     }
 
@@ -1157,7 +1365,7 @@ async function chatCompletionAnthropic(
     const toolCalls = [...toolCallAcc.finish(), ...openAiToolCallAcc.finish()];
     if (!finalText.trim() && !toolCalls.length) throw makeEmptyResponseError(finishReason);
     return wantsStructured(options)
-      ? structuredText(finalText, toolCalls, reasoning.value(), usage)
+      ? structuredText(finalText, toolCalls, reasoning.value(), usage, finishReason)
       : finalText;
   });
 }
@@ -1191,11 +1399,10 @@ function createAnthropicToolCallAccumulator() {
     finish(): ToolCallRequest[] {
       return [...parts.entries()]
         .sort((a, b) => a[0] - b[0])
-        .map(([, p]) => ({
-          id: p.id,
-          name: p.name,
-          arguments: safeParseToolArgs(p.json),
-        }))
+        .map(([, p]) => {
+          const parsed = parseToolArgsChecked(p.json);
+          return { id: p.id, name: p.name, arguments: parsed.args, ...(parsed.invalid ? { argumentsInvalid: true } : {}) };
+        })
         .filter(tc => tc.name);
     },
     deltas(): ToolStreamDelta[] {
@@ -1360,7 +1567,7 @@ async function chatCompletionGemini(
       const finalText = state.aiFilterThinkingOutput ? stripThinkingTags(full) : full;
       if (!finalText.trim() && !toolCalls.length) throw makeEmptyResponseError(finishReason, blockReason);
       return wantsStructured(options)
-        ? structuredText(finalText, toolCalls, reasoning.value(), usage)
+        ? structuredText(finalText, toolCalls, reasoning.value(), usage, finishReason)
         : finalText;
     }
 
@@ -1405,7 +1612,7 @@ async function chatCompletionGemini(
     const finalText = state.aiFilterThinkingOutput ? stripThinkingTags(full) : full;
     if (!finalText.trim() && !toolCalls.length) throw makeEmptyResponseError(finishReason, blockReason);
     return wantsStructured(options)
-      ? structuredText(finalText, toolCalls, reasoning.value(), usage)
+      ? structuredText(finalText, toolCalls, reasoning.value(), usage, finishReason)
       : finalText;
   });
 }
@@ -1437,39 +1644,40 @@ export async function chatCompletion(
   let ordered = configs;
   if (state.aiKeyStrategy === 'random') ordered = shuffleArray(configs);
 
-  let lastError: Error | null = null;
-  const startEpoch = currentAbortEpoch();
+  const maxAttempts = maxAttemptsForKey(options);
+  let lastError: unknown = null;
+  const scope = options.scope || 'default';
+  const startScopeEpoch = currentScopeEpoch(scope);
+  const startGlobalEpoch = abortEpoch;
   let requestMessages = messages;
   let requestOptions = options;
   let emptyRecoveryAdded = false;
 
   for (let i = 0; i < ordered.length; i++) {
     const config = ordered[i];
-    if (options.isCancelled?.() || currentAbortEpoch() > startEpoch) throw new AiAbortError('user');
+    if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
 
-    // Transient failures (429/5xx/network/empty) are retried on the SAME key with
-    // exponential backoff + Retry-After before any key is spent, so a single blip
-    // does not kill a run that has one key configured.
     let attempt = 0;
     while (true) {
-      if (options.isCancelled?.() || currentAbortEpoch() > startEpoch) throw new AiAbortError('user');
+      if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
       try {
         if (requestOptions.rateLimited) await acquireRequestSlot(requestOptions);
         requestOptions.log?.(
           `Mengirim request AI via ${state.aiApiType}`,
           `Model: ${config.model}${useStreaming(requestOptions) ? ' | streaming' : ''} | key ${i + 1}/${ordered.length}${attempt > 0 ? ` | percobaan ${attempt + 1}` : ''}`
         );
-        if (state.aiApiType === 'gemini') return await chatCompletionGemini(requestMessages, config, requestOptions) as any;
-        if (state.aiApiType === 'anthropic') return await chatCompletionAnthropic(requestMessages, config, requestOptions) as any;
-        return await chatCompletionOpenAI(requestMessages, config, requestOptions) as any;
-      } catch (err: any) {
+        if (state.aiApiType === 'gemini') return await chatCompletionGemini(requestMessages, config, requestOptions) as unknown as string;
+        if (state.aiApiType === 'anthropic') return await chatCompletionAnthropic(requestMessages, config, requestOptions) as unknown as string;
+        return await chatCompletionOpenAI(requestMessages, config, requestOptions) as unknown as string;
+      } catch (err: unknown) {
         lastError = err;
-        options.log?.('Request AI gagal', err?.message || String(err));
+        const errText = err instanceof Error ? err.message : String(err);
+        options.log?.('Request AI gagal', errText);
 
-        // A user cancellation must stop the whole run, not burn the other keys.
         if (err instanceof AiAbortError && err.reason === 'user') throw err;
 
-        if (err?.emptyResponse && err?.retryable !== false && !emptyRecoveryAdded) {
+        const e = asErrorLike(err);
+        if (e?.emptyResponse && e.retryable !== false && !emptyRecoveryAdded) {
           requestMessages = [...messages, {
             role: 'user',
             content: '[Instruksi sistem internal] Respons sebelumnya tidak memiliki teks jawaban. Jawab permintaan terakhir sekarang, tetap ikuti format output atau tool call yang diminta, dan berikan jawaban final, bukan hanya reasoning.',
@@ -1478,30 +1686,53 @@ export async function chatCompletion(
           emptyRecoveryAdded = true;
         }
 
-        if (attempt < TRANSIENT_ATTEMPTS_PER_KEY - 1 && isTransientError(err)) {
+        if (attempt < maxAttempts - 1 && isTransientError(err)) {
           attempt++;
           const waitMs = backoffDelayMs(attempt, err instanceof ApiHttpError ? err.retryAfterMs : null);
+          options.onRetry?.({
+            attempt,
+            maxRetries: maxAttempts - 1,
+            waitMs,
+            reason: errText.slice(0, 160),
+            keyIndex: i + 1,
+            totalKeys: ordered.length,
+            model: config.model,
+          });
           options.log?.(
-            `Menunggu ${Math.round(waitMs / 1000)}s sebelum mencoba lagi`,
-            `Gangguan sementara (percobaan ${attempt + 1}/${TRANSIENT_ATTEMPTS_PER_KEY}): ${err?.message || err}`
+            `Menunggu ${(waitMs / 1000).toFixed(1)}s sebelum mencoba lagi`,
+            `Gangguan sementara (percobaan ${attempt + 1}/${maxAttempts}): ${errText}`
           );
-          try {
-            await abortableDelay(waitMs, abortEpoch, options);
-          } catch {
-            throw new AiAbortError('user'); // aborted while backing off
+          if (options.sleep) {
+            await options.sleep(waitMs);
+            if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
+          } else {
+            try {
+              await abortableDelay(waitMs, startGlobalEpoch, startScopeEpoch, options);
+            } catch {
+              throw new AiAbortError('user');
+            }
           }
           continue;
         }
 
         if (i < ordered.length - 1 && shouldTryNextKey(err)) {
-          options.log?.('Mencoba API key berikutnya', `Key ${i + 1} gagal: ${err?.message || err}`);
-          break; // next key
+          const next = ordered[i + 1];
+          options.log?.('Mencoba API key/model berikutnya', `Model ${config.model} gagal: ${errText}`);
+          options.onFallback?.({
+            fromModel: config.model,
+            toModel: next.model,
+            fromKeyIndex: i + 1,
+            toKeyIndex: i + 2,
+            reason: errText.slice(0, 160),
+          });
+          break;
         }
         throw err;
       }
     }
   }
-  throw lastError || new Error('Semua API key gagal.');
+  if (lastError instanceof Error) throw lastError;
+  throw new Error(lastError ? String(lastError) : 'Semua API key gagal.');
 }
 
 /** Wrapper for callers that only have a single prompt string. */
@@ -1529,9 +1760,10 @@ export async function chatCompletionStructured(
       toolCalls: result.toolCalls,
       reasoning: String(result.reasoning ?? ''),
       usage: result.usage ?? null,
-    } as StructuredCompletionResult;
+      finishReason: result.finishReason ?? null,
+    };
   }
-  return { text: String(result ?? ''), toolCalls: [], reasoning: '', usage: null };
+  return { text: String(result ?? ''), toolCalls: [], reasoning: '', usage: null, finishReason: null };
 }
 
 export { THINKING_TAGS };

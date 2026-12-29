@@ -16,7 +16,7 @@ import { onApplyAiCheckCorrections } from './ai-check';
 import { normalizeForNoopCheck } from './ai-check-linter';
 import { escapeStoredNewlines } from './string-utils';
 import { appendProjectLog, updateStreamingLog, finishStreamingLog } from './logging';
-import { chatCompletionText, abortActiveRequests } from './ai-client';
+import { chatCompletionText, abortActiveRequests, backoffDelayMs } from './ai-client';
 import { getDisplayOrderedLines } from './selection';
 import { fetchModelCatalog } from './model-catalog';
 import type { ModelInfo } from './model-catalog';
@@ -54,6 +54,14 @@ export function loadApiSettings(): void {
       if (p.aiReasoningEffort) state.aiReasoningEffort = p.aiReasoningEffort;
       if (p.aiRpm !== undefined) state.aiRpm = Number(p.aiRpm);
       if (p.aiRequestTimeoutMs !== undefined) state.aiRequestTimeoutMs = Number(p.aiRequestTimeoutMs);
+      if (p.aiRetryMaxAttempts !== undefined) {
+        const n = Math.trunc(Number(p.aiRetryMaxAttempts));
+        if (Number.isFinite(n)) state.aiRetryMaxAttempts = Math.min(10, Math.max(1, n));
+      }
+      if (p.aiCompactRatio !== undefined) {
+        const r = Number(p.aiCompactRatio);
+        if (Number.isFinite(r)) state.aiCompactRatio = Math.min(0.95, Math.max(0.35, r));
+      }
       if (p.aiThinkingMode) state.aiThinkingMode = p.aiThinkingMode;
       if (p.aiFilterThinkingOutput !== undefined) state.aiFilterThinkingOutput = !!p.aiFilterThinkingOutput;
       if (p.aiMergeSystemPrompt !== undefined) state.aiMergeSystemPrompt = !!p.aiMergeSystemPrompt;
@@ -93,6 +101,8 @@ export function saveApiSettings(): void {
     aiReasoningEffort: state.aiReasoningEffort,
     aiRpm: state.aiRpm,
     aiRequestTimeoutMs: state.aiRequestTimeoutMs,
+    aiRetryMaxAttempts: state.aiRetryMaxAttempts,
+    aiCompactRatio: state.aiCompactRatio,
     aiThinkingMode: state.aiThinkingMode,
     aiFilterThinkingOutput: state.aiFilterThinkingOutput,
     aiMergeSystemPrompt: state.aiMergeSystemPrompt,
@@ -135,6 +145,10 @@ export function onOpenApiSettings(): void {
   if (ui.apiReasoningEffortSelect) (ui.apiReasoningEffortSelect as HTMLSelectElement).value = state.aiReasoningEffort || 'default';
   if (ui.apiRpmInput) (ui.apiRpmInput as HTMLInputElement).value = String(state.aiRpm ?? 10);
   if (ui.apiTimeoutInput) (ui.apiTimeoutInput as HTMLInputElement).value = String(Math.round((state.aiRequestTimeoutMs ?? 120000) / 1000));
+  const retryInput = document.getElementById('apiRetryMaxAttemptsInput') as HTMLInputElement | null;
+  if (retryInput) retryInput.value = String(state.aiRetryMaxAttempts ?? 3);
+  const compactRatioInput = document.getElementById('apiCompactRatioInput') as HTMLInputElement | null;
+  if (compactRatioInput) compactRatioInput.value = String(state.aiCompactRatio ?? 0.75);
   if (ui.apiThinkingSelect) (ui.apiThinkingSelect as HTMLSelectElement).value = state.aiThinkingMode || 'default';
   if (ui.apiFilterThinkingCheck) (ui.apiFilterThinkingCheck as HTMLInputElement).checked = state.aiFilterThinkingOutput !== false;
   if (ui.apiMergeSystemCheck) (ui.apiMergeSystemCheck as HTMLInputElement).checked = !!state.aiMergeSystemPrompt;
@@ -436,7 +450,21 @@ export function updateDelayPreview(): void {
   (ui.apiDelayPreview as HTMLElement).textContent = String(delay);
 }
 
+function readRetryAndCompactInputs(): void {
+  const retryEl = document.getElementById('apiRetryMaxAttemptsInput') as HTMLInputElement | null;
+  if (retryEl) {
+    const n = Math.trunc(numberFromInput(retryEl, state.aiRetryMaxAttempts || 3));
+    state.aiRetryMaxAttempts = Math.min(10, Math.max(1, n || 3));
+  }
+  const ratioEl = document.getElementById('apiCompactRatioInput') as HTMLInputElement | null;
+  if (ratioEl) {
+    const r = numberFromInput(ratioEl, state.aiCompactRatio || 0.75);
+    state.aiCompactRatio = Math.min(0.95, Math.max(0.35, r));
+  }
+}
+
 export function onSaveApiSettings(): void {
+  readRetryAndCompactInputs();
   if (ui.apiTypeSelect) state.aiApiType = (ui.apiTypeSelect as HTMLSelectElement).value as any;
   if (ui.apiUrlInput) state.aiApiUrl = (ui.apiUrlInput as HTMLInputElement).value.trim();
   if (ui.apiKeyInput) state.aiApiKey = (ui.apiKeyInput as HTMLInputElement).value.trim();
@@ -533,8 +561,9 @@ export async function onAutoTranslate(): Promise<void> {
   if (isAutoTranslating) {
     isAutoTranslating = false;
     // The flag only stops the *next* request, so abort what is in flight: a hung
-    // request would keep running (and burning quota) after Stop.
-    const aborted = abortActiveRequests();
+    // request would keep running (and burning quota) after Stop. Scoped so a
+    // running Chat agent in another scope is never cancelled by this button.
+    const aborted = abortActiveRequests('auto-translate');
     flashHint(aborted > 0 ? 'Auto Translate dihentikan (request dibatalkan).' : 'Auto Translate dihentikan.');
     btn.textContent = 'Menghentikan...';
     btn.classList.remove('btn-danger');
@@ -626,7 +655,7 @@ export async function onAutoTranslate(): Promise<void> {
         while (true) {
           try {
             const rawResult = await fetchWithRetry(async () => {
-              const result = await fetchApiResult(prompt);
+              const result = await fetchApiResult(prompt, { scope: 'auto-translate', isCancelled: () => !isAutoTranslating });
               if (!isAutoTranslating) throw new Error('Dibatalkan oleh pengguna.');
               // onApplyTranslation strips the trailing glossary block and merges
               // it, so the batch text only goes over the wire once.
@@ -710,7 +739,7 @@ export async function onAutoTranslate(): Promise<void> {
           fetchResults = await Promise.allSettled(subPrompts.map(async (sp, idx) => {
             if (!isAutoTranslating) throw new Error('Dibatalkan oleh pengguna.');
             const result = await fetchWithRetry(async () => {
-              const attemptResult = await fetchApiResult(sp.prompt);
+              const attemptResult = await fetchApiResult(sp.prompt, { scope: 'auto-translate', isCancelled: () => !isAutoTranslating });
               if (!isAutoTranslating) throw new Error('Dibatalkan oleh pengguna.');
               const pasteArea = ui.pasteArea as HTMLTextAreaElement;
               const prevVal = pasteArea.value;
@@ -778,12 +807,17 @@ export type { ApiConfig } from './ai-client';
 // pipeline and the agent share one implementation. Re-exported for existing importers.
 export { parseBackupKeys, shuffleArray, shouldTryNextKey, stripThinkingTags } from './ai-client';
 
-export async function fetchApiResult(prompt: string, opts: { rateLimited?: boolean } = {}): Promise<string> {
+export async function fetchApiResult(
+  prompt: string,
+  opts: { rateLimited?: boolean; scope?: string; isCancelled?: () => boolean } = {},
+): Promise<string> {
   try {
     return await chatCompletionText(prompt, {
       // Automated pipelines go through the shared RPM limiter so parallel
       // sub-batches respect the request rate. Interactive callers pass false.
       rateLimited: opts.rateLimited !== false,
+      scope: opts.scope || 'ops',
+      isCancelled: opts.isCancelled,
       log: (title, detail) => appendProjectLog(title, detail),
       onDelta: (_delta, fullText) => updateStreamingLog(fullText),
     });
@@ -798,7 +832,7 @@ export async function onAutoGlossary(): Promise<void> {
   const btn = ui.btnAutoGlossaryAi as HTMLButtonElement;
   if (isAutoGlossary) {
     isAutoGlossary = false;
-    const aborted = abortActiveRequests();
+    const aborted = abortActiveRequests('auto-glossary');
     flashHint(aborted > 0 ? 'Auto Glossary dihentikan (request dibatalkan).' : 'Auto Glossary dihentikan.');
     btn.textContent = 'Menghentikan...';
     btn.classList.remove('btn-danger');
@@ -846,9 +880,13 @@ export async function onAutoGlossary(): Promise<void> {
       const out = buildGlossarySourceLines(batchLines);
       const prompt = buildGlossaryExtractionPrompt(out.join('\n'));
 
-      let rawResult = await fetchWithRetry(() => fetchApiResult(prompt), (retry) => {
-        btn.textContent = `${formatRetryLabel(retry)}... (Klik Stop)`;
-      }, () => !isAutoGlossary);
+      let rawResult = await fetchWithRetry(
+        () => fetchApiResult(prompt, { scope: 'auto-glossary', isCancelled: () => !isAutoGlossary }),
+        (retry) => {
+          btn.textContent = `${formatRetryLabel(retry)}... (Klik Stop)`;
+        },
+        () => !isAutoGlossary,
+      );
 
       if (!rawResult || !rawResult.trim()) {
         throw new Error('Respons dari API kosong.');
@@ -879,8 +917,9 @@ export async function onAutoAiCheck(): Promise<void> {
   const btn = ui.btnAutoAiCheck as HTMLButtonElement;
   if (isAutoAiCheck) {
     isAutoAiCheck = false;
+    abortActiveRequests('ai-check');
     resolveReviewAction('stop');
-      flashHint('Auto AI Check dihentikan.');
+    flashHint('Auto AI Check dihentikan.');
     btn.textContent = 'Menghentikan...';
     btn.classList.remove('btn-danger');
     btn.classList.add('btn-success');
@@ -970,7 +1009,7 @@ export async function onAutoAiCheck(): Promise<void> {
       let deepPass1Queue: typeof state.aiCheckCorrections = [];
       if (state.aiCheckDeepMode) {
         const accPrompt = buildAiCheckPrompt(batchLines, { basePrompt: DEFAULT_AI_CHECK_ACCURACY_PROMPT, deepPassFormat: true, lintBlock });
-        const accRaw = await fetchWithRetry(() => fetchApiResult(accPrompt), (retry) => {
+        const accRaw = await fetchWithRetry(() => fetchApiResult(accPrompt, { scope: 'ai-check', isCancelled: () => !isAutoAiCheck }), (retry) => {
           btn.textContent = `${formatRetryLabel(retry)} (akurasi)... (Klik Stop)`;
         }, () => !isAutoAiCheck);
         if (accRaw && accRaw.trim()) {
@@ -1001,12 +1040,12 @@ export async function onAutoAiCheck(): Promise<void> {
         }
         // Pass 2: naturalness specialist on the possibly corrected text.
         const natPrompt = buildAiCheckPrompt(batchLines, { basePrompt: DEFAULT_AI_CHECK_NATURALNESS_PROMPT, deepPassFormat: true, lintBlock });
-        rawResult = await fetchWithRetry(() => fetchApiResult(natPrompt), (retry) => {
+        rawResult = await fetchWithRetry(() => fetchApiResult(natPrompt, { scope: 'ai-check', isCancelled: () => !isAutoAiCheck }), (retry) => {
           btn.textContent = `${formatRetryLabel(retry)} (naturalness)... (Klik Stop)`;
         }, () => !isAutoAiCheck);
       } else {
         const prompt = buildAiCheckPrompt(batchLines, { lintBlock });
-        rawResult = await fetchWithRetry(() => fetchApiResult(prompt), (retry) => {
+        rawResult = await fetchWithRetry(() => fetchApiResult(prompt, { scope: 'ai-check', isCancelled: () => !isAutoAiCheck }), (retry) => {
           btn.textContent = `${formatRetryLabel(retry)}... (Klik Stop)`;
         }, () => !isAutoAiCheck);
       }
@@ -1146,21 +1185,25 @@ async function fetchWithRetry(runAttempt: () => Promise<string>, onRetry: (retry
     if (shouldCancel?.()) throw new Error('Dibatalkan oleh pengguna.');
     try {
       return await runAttempt();
-    } catch (err: any) {
-      // `emptyResponse` comes from ai-client when a request completed but
-      // carried no text; some gateways do this intermittently, so retry.
-      const retryable = err?.retryable || err?.emptyResponse;
+    } catch (err: unknown) {
+      if (shouldCancel?.()) throw new Error('Dibatalkan oleh pengguna.');
+      const e = (err && typeof err === 'object' ? err : {}) as { retryable?: unknown; emptyResponse?: unknown; message?: unknown };
+      // Transport (network/429/5xx/timeout) retries already run inside ai-client
+      // with backoff. This outer loop covers format/empty-apply failures with
+      // exponential backoff + jitter rather than a fixed 2s sleep.
+      const retryable = e.retryable === true || e.emptyResponse === true;
       if (retryable) {
         attempt++;
         if (attempt >= maxRetries) {
-          const reason = err?.emptyResponse
+          const reason = e.emptyResponse
             ? 'respons AI terus kosong'
             : 'format respons AI terus tidak cocok';
-          throw new Error(`Gagal setelah ${maxRetries} percobaan karena ${reason}. ${String(err?.message || err || '')}`.trim());
+          throw new Error(`Gagal setelah ${maxRetries} percobaan karena ${reason}. ${String(e.message || err || '')}`.trim());
         }
-        const reason = err?.emptyResponse ? 'respons AI kosong' : 'format respons AI tidak cocok';
-        onRetry({ attempt, maxRetries, waitMs: 2000, reason });
-        await delay(2000, shouldCancel);
+        const reason = e.emptyResponse ? 'respons AI kosong' : 'format respons AI tidak cocok';
+        const waitMs = backoffDelayMs(attempt + 1);
+        onRetry({ attempt, maxRetries, waitMs, reason });
+        await delay(waitMs, shouldCancel);
         continue;
       }
 

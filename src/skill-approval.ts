@@ -20,6 +20,8 @@ export interface SkillApprovalRequest {
   command?: string;
   description?: string;
   detail?: string;
+  /** Optional cancellation predicate; Stop/project close resolves the card as rejected. */
+  isCancelled?: () => boolean;
 }
 
 export interface SkillApprovalDecision {
@@ -28,6 +30,17 @@ export interface SkillApprovalDecision {
 }
 
 let pendingCount = 0;
+const activeCancels = new Set<() => void>();
+
+/** Rejects every visible approval card (project close, global Stop). Returns how many were closed. */
+export function cancelPendingApprovals(): number {
+  let cancelled = 0;
+  for (const finish of [...activeCancels]) {
+    finish();
+    cancelled++;
+  }
+  return cancelled;
+}
 
 export function getPendingSkillApprovalCount(): number {
   return pendingCount;
@@ -96,18 +109,22 @@ export function requestApprovalCard(req: ApprovalCardRequest): Promise<SkillAppr
     deny.textContent = req.denyLabel || 'Tolak';
 
     let settled = false;
-    const poll = req.isCancelled ? setInterval(() => {
+    const cancel = () => finish(false);
+    const poll = setInterval(() => {
       if (req.isCancelled?.()) finish(false);
-    }, 250) : undefined;
+    }, 250);
     const finish = (approved: boolean) => {
       if (settled) return;
       settled = true;
       clearInterval(poll);
+      activeCancels.delete(cancel);
       pendingCount = Math.max(0, pendingCount - 1);
       card.remove();
-      area.style.display = area.querySelector('.gate-card') ? 'flex' : 'none';
+      const areaVisible = area.hidden === false;
+      if (areaVisible) area.style.display = area.querySelector('.gate-card') ? 'flex' : 'none';
       resolve({ approved, cancelled: !approved });
     };
+    activeCancels.add(cancel);
     allow.addEventListener('click', () => finish(true));
     deny.addEventListener('click', () => finish(false));
     actions.append(allow, deny);
@@ -125,6 +142,7 @@ export function requestApprovalCard(req: ApprovalCardRequest): Promise<SkillAppr
 export function requestSkillApproval(req: SkillApprovalRequest): Promise<SkillApprovalDecision> {
   return requestApprovalCard({
     requireReview: req.requireReview,
+    isCancelled: req.isCancelled,
     badge: 'IZIN',
     title: `Jalankan tool ${req.skillName} / ${req.toolName}`,
     description: req.description,

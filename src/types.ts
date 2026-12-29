@@ -89,6 +89,8 @@ export interface AppState {
   aiModel: string;
   /** Manual context window override (tokens). 0 = auto per model lookup. */
   aiContextWindow: number;
+  /** Auto-compaction threshold as a fraction of context window (0.35 to 0.95). */
+  aiCompactRatio: number;
   aiTemperature: number;
   aiTopP: number;
   aiMaxTokens: number;
@@ -103,6 +105,8 @@ export interface AppState {
    * may think for a while before its first token. `0` disables it.
    */
   aiRequestTimeoutMs: number;
+  /** Total attempts per API key including the first (1 = no retries, 1..10). */
+  aiRetryMaxAttempts: number;
   aiThinkingMode: 'default' | 'off' | 'on';
   aiFilterThinkingOutput: boolean;
   /** Merge role:system into user message (workaround for gateways that drop system on OpenAI-compatible routes). */

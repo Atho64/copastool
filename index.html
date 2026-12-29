@@ -1674,6 +1674,16 @@
               <span class="hint-sm">detik · 0 = tanpa batas</span>
             </div>
             <div>
+              <label class="form-label" for="apiRetryMaxAttemptsInput">Maks Percobaan / Key</label>
+              <input id="apiRetryMaxAttemptsInput" type="number" class="text-input w-full" min="1" max="10" step="1" value="3" />
+              <span class="hint-sm">termasuk percobaan pertama (1 = tanpa retry)</span>
+            </div>
+            <div>
+              <label class="form-label" for="apiCompactRatioInput">Ambang Compact Otomatis</label>
+              <input id="apiCompactRatioInput" type="number" class="text-input w-full" min="0.35" max="0.95" step="0.05" value="0.75" />
+              <span class="hint-sm">rasio window konteks (0,35 sampai 0,95)</span>
+            </div>
+            <div>
               <label class="form-label" for="apiSeedInput">Seed</label>
               <input id="apiSeedInput" type="number" class="text-input w-full" step="1" placeholder="Acak" />
             </div>

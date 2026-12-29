@@ -2,7 +2,7 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import * as AiFormatModule from './ai-format';
 import * as GlossaryModule from './glossary';
-import { reviewChangedLines } from './harness-state';
+import { reviewChangedLines, logDecision } from './harness-state';
 import { state, ui, isTranslated } from './state';
 import { scrollPreviewToLine } from './selection';
 import { getSessionData, deleteSessionData, deriveSessionName, legacyChatKey, persistActiveSession, renderSessionList, renameSession, getActiveSessionPointer, writeSessionPointer } from './agent-sessions';
@@ -20,7 +20,24 @@ import type { AgentMemory, MemoryCategory, MemoryScope } from './types';
 // Providers, SSE parser and key rotation live in ai-client.ts so the agent and
 // auto-translate share one request path (idle timeout, cancellation, key rotation).
 
-import { chatCompletion, currentAbortEpoch, stripThinkingTagsForStream, type AgentArtifactMeta, type ChatMessage, type ChatRole, type ToolCallRequest } from './ai-client';
+import {
+  chatCompletion,
+  captureAbortScope,
+  isAbortScopeCancelled,
+  stripThinkingTagsForStream,
+  type AbortScopeToken,
+  type AgentArtifactMeta,
+  type ChatMessage,
+  type ChatRole,
+  type ToolCallRequest,
+} from './ai-client';
+import {
+  describeStopReason,
+  isContentBlockReason,
+  isTokenLimitFinish,
+  type AgentRunSummary,
+  type AgentStopReason,
+} from './agent-stop';
 import { salvageJsonObject } from './json-repair';
 import { escapeStoredNewlines } from './string-utils';
 import { getLang, t } from './i18n';
@@ -519,10 +536,17 @@ export function renderChatHistory(): void {
  * answer back into the card so the transcript stays readable.
  */
 export function showSubagentQuestion(id: string, question: string, options: string[]): void {
-  const historyEl = ui.agentChatHistory as HTMLElement | null;
-  if (!historyEl) return;
+  const gateArea = typeof document !== 'undefined' ? document.getElementById('agentGateArea') : null;
+  const inGateArea = !!(gateArea && typeof gateArea.querySelector === 'function');
+  const hostEl = (inGateArea ? gateArea : ui.agentChatHistory) as HTMLElement | null;
+  if (!hostEl) return;
+  // A newer question replaces an unanswered main-thread card in the gate area
+  // only visually via its own slot; each card keeps its own id so answers bind
+  // strictly to their own question id.
   const card = document.createElement('div');
-  card.className = 'agent-msg assistant agent-question-card';
+  card.className = inGateArea
+    ? 'agent-msg assistant agent-question-card gate-card gate-question-card'
+    : 'agent-msg assistant agent-question-card';
   card.style.cssText = 'width: 100%; max-width: 94%; box-sizing: border-box;';
   card.dataset.questionId = id;
 
@@ -590,8 +614,53 @@ export function showSubagentQuestion(id: string, question: string, options: stri
   hint.textContent = t(hint.dataset.chatLabel);
   card.appendChild(hint);
 
-  historyEl.appendChild(card);
-  historyEl.scrollTop = historyEl.scrollHeight;
+  const answerWithFreeText = (text: string) => {
+    if (card.dataset.answered) return false;
+    card.dataset.answered = '1';
+    optsEl.querySelectorAll('button').forEach(b => (b as HTMLButtonElement).disabled = true);
+    const ansEl = document.createElement('div');
+    ansEl.className = 'agent-question-answered';
+    ansEl.textContent = text;
+    card.appendChild(ansEl);
+    import('./agent-subagent').then(m => m.resolveSubagentQuestion(id, text));
+    if (inGateArea) {
+      setTimeout(() => {
+        card.remove?.();
+        if (gateArea) {
+          const anyLeft = gateArea.querySelector('.gate-card') !== null;
+          gateArea.hidden = !anyLeft;
+          gateArea.style.display = anyLeft ? 'flex' : 'none';
+        }
+      }, 1500);
+    }
+    return true;
+  };
+  (card as HTMLElement & { __cstlAnswerQuestion?: (text: string) => boolean }).__cstlAnswerQuestion = answerWithFreeText;
+
+  const cleanupGateCard = () => {
+    card.remove?.();
+    if (inGateArea && gateArea) {
+      const anyLeft = gateArea.querySelector('.gate-card') !== null;
+      gateArea.hidden = !anyLeft;
+      gateArea.style.display = anyLeft ? 'flex' : 'none';
+    }
+  };
+  card.addEventListener('click', (ev: Event) => {
+    const target = ev.target as HTMLElement | null;
+    if (target?.closest?.('.agent-question-option') && card.dataset.answered) {
+      setTimeout(cleanupGateCard, 1500);
+    }
+  });
+
+  hostEl.appendChild(card);
+  if (inGateArea && gateArea) {
+    gateArea.hidden = false;
+    gateArea.style.display = 'flex';
+    const hook = globalThis as unknown as { __cstlOpenChatForGate?: () => void };
+    hook.__cstlOpenChatForGate?.();
+  } else {
+    hostEl.scrollTop = hostEl.scrollHeight;
+  }
 }
 
 function getProjectStats() {
@@ -1521,12 +1590,13 @@ Complete this slice only. Other slices belong to other subagents.`;
  */
 async function delegateAgent(
   task: string,
-  opts: { maxTurns?: number; onUpdate?: (msg: string) => void; onArtifact?: HarnessArtifactHandler } = {}
+  opts: { maxTurns?: number; onUpdate?: (msg: string) => void; onArtifact?: HarnessArtifactHandler } = {},
+  scopeToken?: AbortScopeToken,
 ): Promise<string> {
   const t = String(task || '').trim();
   if (!t) return 'Error: task tidak boleh kosong.';
   const { runSubagent } = await import('./agent-subagent');
-  const { currentAbortEpoch } = await import('./ai-client');
+  const token = scopeToken || captureAbortScope('chat');
 
   const emit = (activity: import('./agent-subagent').SubagentActivity) => {
     if (activity.kind === 'question') {
@@ -1543,8 +1613,8 @@ async function delegateAgent(
   try {
     const result = await runSubagent(t, {
       emit,
-      isCancelled: () => currentAbortEpoch() > startEpochOfDelegate,
-      startEpoch: startEpochOfDelegate,
+      isCancelled: () => isAbortScopeCancelled(token),
+      abortScope: token.scope,
       sessionId: getActiveSessionId(),
       runTitle: t.slice(0, 48),
     }, (msg) => opts.onUpdate?.(msg), opts.maxTurns);
@@ -1558,7 +1628,8 @@ async function delegateAgent(
 /** Spawn several autonomous subagents concurrently for independent slices. */
 async function delegateAgents(
   rawTasks: unknown,
-  opts: { onUpdate?: (msg: string) => void; onArtifact?: HarnessArtifactHandler } = {}
+  opts: { onUpdate?: (msg: string) => void; onArtifact?: HarnessArtifactHandler } = {},
+  scopeToken?: AbortScopeToken,
 ): Promise<string> {
   const list = Array.isArray(rawTasks) ? rawTasks : [];
   const cleaned = list.slice(0, 6).map((item: any, index: number) => {
@@ -1574,8 +1645,7 @@ async function delegateAgents(
   }).filter(item => !!item.task);
   if (!cleaned.length) return 'Error: delegateAgents butuh minimal satu tugas berisi task.';
   const { runSubagent } = await import('./agent-subagent');
-  const { currentAbortEpoch } = await import('./ai-client');
-  const epoch = startEpochOfDelegate || currentAbortEpoch();
+  const token = scopeToken || captureAbortScope('chat');
   const n = cleaned.length;
   const results = await Promise.all(cleaned.map(async (item, index) => {
     const label = `Subagent ${index + 1}/${n} (${item.title})`;
@@ -1595,8 +1665,8 @@ async function delegateAgents(
               opts.onUpdate?.(`${label}: ${activity.message}`);
             }
           },
-          isCancelled: () => currentAbortEpoch() > epoch,
-          startEpoch: epoch,
+          isCancelled: () => isAbortScopeCancelled(token),
+          abortScope: token.scope,
           sessionId: getActiveSessionId(),
           runTitle: `${index + 1}/${n} ${item.title}`,
         },
@@ -1617,8 +1687,8 @@ async function delegateAgents(
   return results.map(r => `=== HASIL ${r.label} ===\n${r.output}`).join('\n\n');
 }
 
-// Epoch of the currently-running main-agent turn, captured at tool dispatch.
-let startEpochOfDelegate = 0;
+// Per-run AbortScopeToken is passed through executeTool so nested subagent calls
+// never overwrite another run's cancellation epoch.
 
 async function searchVn(query: string, source: string = 'vndb'): Promise<string> {
   if (!query?.trim()) return 'Error: query tidak boleh kosong.';
@@ -1764,12 +1834,13 @@ function summarizeGlossaryChanges(beforeText: string, afterText: string): string
 
 export async function executeTool(
   name: string,
-  args: any,
+  args: unknown,
   onProgress?: (msg: string) => void,
   onArtifact?: HarnessArtifactHandler,
+  scopeToken?: AbortScopeToken,
 ): Promise<string> {
   const glossaryBefore = state.glossaryText;
-  const result = await executeToolDispatch(name, args, onProgress, onArtifact);
+  const result = await executeToolDispatch(name, args, onProgress, onArtifact, scopeToken);
   if (state.glossaryText !== glossaryBefore) {
     const content = summarizeGlossaryChanges(glossaryBefore, state.glossaryText);
     if (content) onArtifact?.({ kind: 'glossary', name: 'Glosarium proyek', content });
@@ -1779,20 +1850,20 @@ export async function executeTool(
 
 async function executeToolDispatch(
   name: string,
-  args: any,
+  args: unknown,
   onProgress?: (msg: string) => void,
   onArtifact?: HarnessArtifactHandler,
+  scopeToken?: AbortScopeToken,
 ): Promise<string> {
-  // Spawned subagents must die with this turn.
-  startEpochOfDelegate = currentAbortEpoch();
+  const scope = scopeToken || captureAbortScope('chat');
   // Tool errors must never kill the agent turn: the model reads the error text
   // and self-corrects on its next turn.
   const safe = (fn: () => string | Promise<string>): Promise<string> =>
     Promise.resolve()
       .then(fn)
-      .catch((e: any) => `Error: ${e?.message || String(e)}`);
+      .catch((e: unknown) => `Error: ${e instanceof Error ? e.message : String(e)}`);
 
-  const a = (args && typeof args === 'object') ? args : {};
+  const a = (args && typeof args === 'object') ? args as Record<string, any> : {};
 
   switch (name) {
     case 'getProjectStats': return safe(getProjectStats);
@@ -1802,9 +1873,9 @@ async function executeToolDispatch(
     case 'getCharacterNames': return safe(getCharacterNames);
     case 'analyzeQuality': return safe(() => analyzeQuality(Number(a.limit)));
     case 'getProgressReport': return safe(getProgressReport);
-    case 'applyTranslations': return safe(() => applyTranslations(a.updates ?? a.translations, { isCancelled: () => currentAbortEpoch() > startEpochOfDelegate, onUpdate: onProgress }));
+    case 'applyTranslations': return safe(() => applyTranslations(a.updates ?? a.translations, { isCancelled: () => isAbortScopeCancelled(scope), onUpdate: onProgress }));
     case 'editLine': return safe(() => editLine(coerceLineNum(a.line_num ?? a.lineNum ?? a.num), a.fields));
-    case 'editLines': return safe(() => editLines(a.updates, { isCancelled: () => currentAbortEpoch() > startEpochOfDelegate, onUpdate: onProgress }));
+    case 'editLines': return safe(() => editLines(a.updates, { isCancelled: () => isAbortScopeCancelled(scope), onUpdate: onProgress }));
     case 'clearTranslations': return safe(() => {
       const requested = Array.isArray(a.line_nums ?? a.lineNums) ? (a.line_nums ?? a.lineNums) as unknown[] : [];
       const locked = requested.filter(n => state.lineByNum.get(Number(n))?.human_locked);
@@ -1835,9 +1906,7 @@ async function executeToolDispatch(
         if (!question) return 'Error: question tidak boleh kosong.';
         const options = Array.isArray(a.options) ? a.options.map((o: any) => String(o)).filter(Boolean).slice(0, 6) : [];
         const { askUserMainThread } = await import('./agent-subagent');
-        const { currentAbortEpoch } = await import('./ai-client');
-        const epoch = currentAbortEpoch();
-        return askUserMainThread(question, options, () => currentAbortEpoch() > epoch);
+        return askUserMainThread(question, options, () => isAbortScopeCancelled(scope), scope.scope);
       });
     case 'setPlan': return safe(async () => { const m = await import('./agent-plan'); return m.toolSetPlan(a.steps); });
     case 'updatePlanStep': return safe(async () => { const m = await import('./agent-plan'); return m.toolUpdatePlanStep(a.step ?? a.index, a.status); });
@@ -1846,10 +1915,10 @@ async function executeToolDispatch(
       maxTurns: a.max_turns ?? a.maxTurns,
       onUpdate: (msg) => onProgress?.(msg),
       onArtifact,
-    }));
-    case 'delegateAgents': return safe(() => delegateAgents(a.tasks, { onUpdate: msg => onProgress?.(msg), onArtifact }));
+    }, scope));
+    case 'delegateAgents': return safe(() => delegateAgents(a.tasks, { onUpdate: msg => onProgress?.(msg), onArtifact }, scope));
     case 'runSkillTool':
-      return safe(() => runAgentSkillTool(String(a.skill ?? ''), String(a.tool ?? ''), a.input ?? {}));
+      return safe(() => runAgentSkillTool(String(a.skill ?? ''), String(a.tool ?? ''), a.input ?? {}, { isCancelled: () => isAbortScopeCancelled(scope) }));
     case 'copas_translate':
       return safe(async () => {
         const rt = await import('./copas-skill-runtime');
@@ -2168,24 +2237,32 @@ function emptyResponseGuidance(error: { finishReason?: unknown; blockReason?: un
   return 'Pemulihan non-streaming tanpa reasoning juga tidak menghasilkan teks. Periksa kompatibilitas model atau coba provider lain.';
 }
 
-async function compactContextIfNeeded(onUpdate: (msg: string, role: 'assistant' | 'system') => void): Promise<void> {
-  const { compactAgentContextIfNeeded, getEffectiveContextWindow, estimateMessagesTokens } = await import('./agent-context');
+async function compactContextIfNeeded(
+  onUpdate: (msg: string, role: 'assistant' | 'system') => void,
+  scopeToken?: AbortScopeToken,
+  opts: { force?: boolean } = {},
+): Promise<boolean> {
+  const { compactAgentContextIfNeeded, forceCompactAgentContext } = await import('./agent-context');
+  const summarize = async (msgs: ChatMessage[]) => {
+    onUpdate('Compacting context...', 'system');
+    return chatCompletion(msgs, { scope: scopeToken?.scope || 'compact', isCancelled: scopeToken ? () => isAbortScopeCancelled(scopeToken) : undefined });
+  };
   try {
-    const res = await compactAgentContextIfNeeded(chatHistory, async (msgs) => {
-      onUpdate('Compacting context...', 'system');
-      return chatCompletion(msgs);
-    });
+    const res = await compactAgentContextIfNeeded(chatHistory, summarize, { force: opts.force });
     if (res.compacted) {
       const win = res.contextWindow >= 1000 ? `${Math.round(res.contextWindow / 1000)}K` : String(res.contextWindow);
-      onUpdate(`Context dipadatkan: ~${Math.round(res.estimatedTokensBefore / 1000)}K → ~${Math.round(res.estimatedTokensAfter / 1000)}K token (window ~${win}).`, 'system');
+      onUpdate(`Context dipadatkan: ~${Math.round(res.estimatedTokensBefore / 1000)}K menjadi ~${Math.round(res.estimatedTokensAfter / 1000)}K token (window ~${win}).`, 'system');
+      saveChatHistory();
+      void updateTokenMeter();
     }
-    void getEffectiveContextWindow;
-    void estimateMessagesTokens;
-  } catch (error: any) {
-    if (!error?.emptyResponse) throw error;
-    const { forceCompactAgentContext } = await import('./agent-context');
-    await forceCompactAgentContext(chatHistory, async (msgs) => chatCompletion(msgs), 0.35);
-    onUpdate('Ringkasan AI kosong; konteks dipadatkan tanpa AI dan percakapan dilanjutkan.', 'system');
+    return res.compacted;
+  } catch (error: unknown) {
+    if (scopeToken && isAbortScopeCancelled(scopeToken)) throw error;
+    const { forceCompactAgentContext: fallback } = { forceCompactAgentContext };
+    await fallback(chatHistory, async () => '', 0.35);
+    onUpdate('Ringkasan AI gagal; konteks dipadatkan lokal tanpa membuang jalur percakapan dan run dilanjutkan.', 'system');
+    saveChatHistory();
+    return true;
   }
 }
 
@@ -2431,273 +2508,356 @@ function modelChatHistory(): ChatMessage[] {
     : chatHistory;
 }
 
+const MAX_CONSECUTIVE_MALFORMED = 3;
+
+/** Tracks the latest terminal state for UI and diagnostics. */
+let lastAgentRunSummary: AgentRunSummary | null = null;
+
+export function getLastAgentRunSummary(): AgentRunSummary | null {
+  return lastAgentRunSummary;
+}
+
+function summarizeErrorForStop(err: unknown): { reason: AgentStopReason; detail: string } {
+  const obj = err !== null && typeof err === 'object' ? err as Record<string, unknown> : {};
+  const detail = String(obj.message || err || 'Kesalahan tidak dikenal.');
+  if (obj.name === 'AiAbortError') {
+    if (obj.reason === 'timeout') return { reason: 'idle_timeout', detail };
+    return { reason: 'user_cancelled', detail: 'Dibatalkan oleh pengguna.' };
+  }
+  if (obj.emptyResponse) {
+    const block = String(obj.blockReason || '');
+    if (isContentBlockReason(block)) return { reason: 'content_block', detail: emptyResponseGuidance({ finishReason: obj.finishReason, blockReason: block }) };
+    if (isTokenLimitFinish(String(obj.finishReason || ''))) return { reason: 'token_limit', detail: emptyResponseGuidance({ finishReason: obj.finishReason }) };
+    return { reason: 'empty_response', detail: emptyResponseGuidance({ finishReason: obj.finishReason }) };
+  }
+  if (/preview mutasi|permintaan persetujuan.*batal/i.test(detail)) return { reason: 'gate_cancelled', detail };
+  return { reason: 'provider_error', detail };
+}
+
 export async function sendAgentMessage(
   userMessage: string,
-  onUpdate: (msg: string, role: 'assistant' | 'system', meta?: { streaming?: boolean; thinking?: boolean; artifact?: AgentArtifactMeta; comment?: boolean; toolActivity?: boolean }) => void
-): Promise<void> {
+  onUpdate: (msg: string, role: 'assistant' | 'system', meta?: { streaming?: boolean; thinking?: boolean; artifact?: AgentArtifactMeta; comment?: boolean; toolActivity?: boolean; stopReason?: AgentStopReason }) => void,
+): Promise<AgentRunSummary> {
   if (isAgentRunning()) throw new Error('Agent masih berjalan.');
   if (projectIsClosing()) throw new Error('Proyek sedang ditutup.');
   if (activeArchive(state.currentProjectId)) ensureActiveSession();
-  resetPlanForNewRun();
   setAgentRunning(true);
-  try {
-  if (chatHistory.length === 0 || chatHistory[0].role !== 'system') {
-    chatHistory.unshift({ role: 'system', content: buildSystemPrompt() });
-  } else {
-    // Refresh the prompt so project stats stay current.
-    chatHistory[0].content = buildSystemPrompt();
-  }
-
-  await compactContextIfNeeded(onUpdate);
-
-  chatHistory.push({ role: 'user', content: userMessage });
-  saveChatHistory();
-
-  // The Settings UI exposes agentMaxTurns; 0 = unlimited (Stop is the only
-  // exit, same philosophy as interactive coding-agent CLIs).
-  const configuredTurns = Math.floor(Number(state.agentMaxTurns));
-  const maxLoops = configuredTurns === 0 || !Number.isFinite(configuredTurns)
-    ? 0 // unlimited
-    : Math.min(999, Math.max(3, configuredTurns));
-  const startEpoch = currentAbortEpoch();
-
-  let finishedWithReply = false;
-  let userStopped = false;
-  let emergencyCompactedThisTurn = false;
+  const scopeToken = captureAbortScope('chat');
+  const cancelled = () => isAbortScopeCancelled(scopeToken);
   let loopCount = 0;
-  let planEntry: ChatMessage | undefined;
-  const publishedArtifacts = new Map<string, string>();
-  const publishArtifact: HarnessArtifactHandler = (artifact) => {
-    if (artifact.kind === 'markdown' && !isImportantHarnessMarkdown(artifact.name)) return;
-    const key = `${artifact.kind}:${artifact.name}`;
-    if (publishedArtifacts.get(key) === artifact.content) return;
-    publishedArtifacts.set(key, artifact.content);
-    const meta: AgentArtifactMeta = { kind: artifact.kind, name: artifact.name, edited: artifact.edited };
-    chatHistory.push({ role: 'assistant', content: artifact.content, _displayOnly: true, _artifact: meta });
-    saveChatHistory();
-    onUpdate(artifact.content, 'assistant', { artifact: meta });
+  let summary: AgentRunSummary | null = null;
+  let lastDetail = '';
+  const finishRun = (reason: AgentStopReason, detail = '', overrides?: { silent?: boolean }): AgentRunSummary => {
+    const message = describeStopReason(reason, {
+      detail: detail || lastDetail,
+      maxTurns: reason === 'iteration_limit' ? maxLoops : undefined,
+      malformedCount: reason === 'malformed_limit' ? malformedCount : undefined,
+    });
+    const item: AgentRunSummary = { reason, detail, message, loopCount };
+    summary = item;
+    lastAgentRunSummary = item;
+    if (reason !== 'completed' && !overrides?.silent) onUpdate(message, 'system', { stopReason: reason });
+    return item;
   };
-  // Native function calling: enabled automatically when the backend responds
-  // with structured tool calls. Falls back to JSON-in-text parsing when the
-  // provider/gateway ignores the tools declaration (result comes back as text).
-  let nativeToolsActive = chatHistory.some(m => !m._displayOnly && m._nativeToolCalls?.length);
-  while (maxLoops === 0 || loopCount < maxLoops) {
-    // Stop pressed between turns (e.g. while a local tool runs): bail out
-    // instead of starting another model round-trip.
-    if (currentAbortEpoch() > startEpoch) { userStopped = true; break; }
-    loopCount++;
-    onUpdate(t('Memproses...'), 'system');
 
-    let responseText = '';
-    let streamedComment = '';
-    let streamedReasoning = '';
-    let nativeToolCalls: ToolCallRequest[] = [];
+  let maxLoops = 0;
+  let malformedCount = 0;
+  let lastRetryText = '';
+  try {
+    if (chatHistory.length === 0 || chatHistory[0].role !== 'system') {
+      chatHistory.unshift({ role: 'system', content: buildSystemPrompt() });
+    } else {
+      chatHistory[0].content = buildSystemPrompt();
+    }
+
     try {
-      const { chatCompletionStructured } = await import('./ai-client');
-      const { AGENT_TOOL_SCHEMAS } = await import('./agent-tools-schema');
-      const structured = await chatCompletionStructured(modelChatHistory(), {
-        tools: nativeToolsActive ? AGENT_TOOL_SCHEMAS : undefined,
-        onReasoning: (_delta, fullReasoning) => {
-          streamedReasoning = fullReasoning;
-          if (fullReasoning.trim()) onUpdate(fullReasoning, 'assistant', { streaming: true, thinking: true });
-        },
-        onDelta: (_delta, fullText) => {
-          const display = agentStreamComment(state.aiFilterThinkingOutput ? stripThinkingTagsForStream(fullText) : fullText);
-          if (display && display !== streamedComment) {
-            streamedComment = display;
-            onUpdate(display, 'assistant', { streaming: true });
-          }
-        },
-      });
-      responseText = structured.text;
-      emergencyCompactedThisTurn = false;
-      nativeToolCalls = structured.toolCalls;
-      if (structured.reasoning && structured.reasoning !== streamedReasoning) {
-        onUpdate(structured.reasoning, 'assistant', { streaming: true, thinking: true });
+      await compactContextIfNeeded(onUpdate, scopeToken);
+    } catch (err: unknown) {
+      if (cancelled()) return finishRun('user_cancelled');
+      return finishRun('compaction_error', err instanceof Error ? err.message : String(err));
+    }
+
+    chatHistory.push({ role: 'user', content: userMessage });
+    saveChatHistory();
+
+    const configuredTurns = Math.floor(Number(state.agentMaxTurns));
+    maxLoops = configuredTurns === 0 || !Number.isFinite(configuredTurns)
+      ? 0
+      : Math.min(999, Math.max(3, configuredTurns));
+
+    let emergencyCompactedThisTurn = false;
+    let planEntry: ChatMessage | undefined;
+    const publishedArtifacts = new Map<string, string>();
+    const publishArtifact: HarnessArtifactHandler = (artifact) => {
+      if (artifact.kind === 'markdown' && !isImportantHarnessMarkdown(artifact.name)) return;
+      const key = `${artifact.kind}:${artifact.name}`;
+      if (publishedArtifacts.get(key) === artifact.content) return;
+      publishedArtifacts.set(key, artifact.content);
+      const meta: AgentArtifactMeta = { kind: artifact.kind, name: artifact.name, edited: artifact.edited };
+      chatHistory.push({ role: 'assistant', content: artifact.content, _displayOnly: true, _artifact: meta });
+      saveChatHistory();
+      onUpdate(artifact.content, 'assistant', { artifact: meta });
+    };
+    let nativeToolsActive = chatHistory.some(m => !m._displayOnly && m._nativeToolCalls?.length);
+    while (maxLoops === 0 || loopCount < maxLoops) {
+      if (cancelled()) return finishRun('user_cancelled');
+      loopCount++;
+      onUpdate(t('Memproses...'), 'system');
+
+      let responseText = '';
+      let streamedComment = '';
+      let streamedReasoning = '';
+      let finishReason: string | null = null;
+      let nativeToolCalls: ToolCallRequest[] = [];
+      try {
+        const { chatCompletionStructured } = await import('./ai-client');
+        const { AGENT_TOOL_SCHEMAS } = await import('./agent-tools-schema');
+        const structured = await chatCompletionStructured(modelChatHistory(), {
+          scope: scopeToken.scope,
+          isCancelled: cancelled,
+          tools: nativeToolsActive ? AGENT_TOOL_SCHEMAS : undefined,
+          log: (title, detail) => {
+            lastDetail = detail || title;
+          },
+          onRetry: info => {
+            const text = `Mencoba ulang request AI (${info.attempt}/${info.maxRetries}) untuk ${info.model} dalam ${(info.waitMs / 1000).toFixed(1)} dtk. Alasan: ${info.reason}`;
+            lastRetryText = text;
+            onUpdate(text, 'system');
+          },
+          onFallback: info => {
+            const text = `Mengganti model dari ${info.fromModel} ke ${info.toModel}. Alasan: ${info.reason}`;
+            lastDetail = text;
+            onUpdate(text, 'system');
+          },
+          onReasoning: (_delta, fullReasoning) => {
+            streamedReasoning = fullReasoning;
+            if (fullReasoning.trim()) onUpdate(fullReasoning, 'assistant', { streaming: true, thinking: true });
+          },
+          onDelta: (_delta, fullText) => {
+            const display = agentStreamComment(state.aiFilterThinkingOutput ? stripThinkingTagsForStream(fullText) : fullText);
+            if (display && display !== streamedComment) {
+              streamedComment = display;
+              onUpdate(display, 'assistant', { streaming: true });
+            }
+          },
+        });
+        if (cancelled()) return finishRun('user_cancelled');
+        responseText = structured.text;
+        finishReason = structured.finishReason ?? null;
+        lastDetail = lastRetryText || finishReason || '';
+        emergencyCompactedThisTurn = false;
+        nativeToolCalls = structured.toolCalls;
+        if (structured.reasoning && structured.reasoning !== streamedReasoning) {
+          onUpdate(structured.reasoning, 'assistant', { streaming: true, thinking: true });
+        }
+        const shownThinking = structured.reasoning || streamedReasoning;
+        if (shownThinking?.trim()) {
+          chatHistory.push({ role: 'assistant', content: shownThinking, _thinking: true, _displayOnly: true });
+        }
+        if (nativeToolCalls.length) nativeToolsActive = true;
+      } catch (e: unknown) {
+        if (cancelled()) return finishRun('user_cancelled');
+        if (isContextLengthError(e) && !emergencyCompactedThisTurn) {
+          emergencyCompactedThisTurn = true;
+          onUpdate('Context window terlampaui, memadatkan darurat...', 'system');
+          const { forceCompactAgentContext } = await import('./agent-context');
+          await forceCompactAgentContext(chatHistory, async () => '', 0.35);
+          saveChatHistory();
+          loopCount--;
+          continue;
+        }
+        const classified = summarizeErrorForStop(e);
+        lastDetail = classified.detail;
+        return finishRun(classified.reason, classified.detail);
       }
-      const shownThinking = structured.reasoning || streamedReasoning;
-      if (shownThinking?.trim()) {
-        chatHistory.push({ role: 'assistant', content: shownThinking, _thinking: true, _displayOnly: true });
+
+      const hasInvalidNativeArgs = nativeToolCalls.some(call => call.argumentsInvalid === true);
+      const finishIsLength = isTokenLimitFinish(finishReason);
+      const finishIsBlock = isContentBlockReason(finishReason);
+      const validNativeCalls = hasInvalidNativeArgs ? [] : nativeToolCalls.map(call => ({
+        ...call,
+        id: call.id || `call_${loopCount}_${Math.random().toString(36).slice(2, 10)}`,
+      }));
+
+      if (finishIsBlock && !hasInvalidNativeArgs) {
+        return finishRun('content_block', `finish_reason: ${finishReason}`);
       }
-      if (nativeToolCalls.length) nativeToolsActive = true;
-    } catch (e: any) {
-      // Context-length failure: the estimate missed (unknown model, wrong
-      // manual window, oversized tool result). Emergency-compact hard and
-      // retry ONCE on the same turn instead of dying.
-      if (isContextLengthError(e) && !emergencyCompactedThisTurn) {
-        emergencyCompactedThisTurn = true;
-        onUpdate('Context window terlampaui, memadatkan darurat...', 'system');
-        const { forceCompactAgentContext } = await import('./agent-context');
-        await forceCompactAgentContext(chatHistory, async (msgs) => chatCompletion(msgs), 0.35);
-        loopCount--; // this turn does not count, retry it
+
+      const { parsed, malformed, comment } = splitAgentTurn(responseText, hasInvalidNativeArgs ? [] : validNativeCalls, nativeToolsActive);
+      if (comment) {
+        chatHistory.push({ role: 'assistant', content: comment, _displayOnly: true });
+        onUpdate(comment, 'assistant', { comment: true });
+      }
+
+      // Token-truncated native tool arguments or finish_reason=length tool call:
+      // never execute partial arguments. Ask for a complete call, capped.
+      if (malformed || hasInvalidNativeArgs || finishIsLength) {
+        malformedCount++;
+        if (finishIsLength && !parsed?.calls.length && !hasInvalidNativeArgs && responseText.trim()) {
+          // Pure prose truncated by max_tokens: keep the partial text visible
+          // and report token_limit instead of pretending the answer finished.
+          chatHistory.push({ role: 'assistant', content: responseText, _displayOnly: false });
+          saveChatHistory();
+          onUpdate(responseText, 'assistant', { streaming: false });
+          return finishRun('token_limit', 'Respons teks terpotong di tengah kalimat.');
+        }
+        if (malformedCount >= MAX_CONSECUTIVE_MALFORMED) {
+          return finishRun('malformed_limit', detailForMalformed(finishIsLength, hasInvalidNativeArgs, finishReason));
+        }
+        chatHistory.push({ role: 'assistant', content: responseText, _internal: true });
+        const reasonLine = hasInvalidNativeArgs || finishIsLength
+          ? 'Error: Argumen tool call terpotong atau tidak lengkap (finish_reason length/max_tokens). '
+            + 'Naikkan keringkasan argumen dan panggil ulang HANYA tool call dengan JSON lengkap.'
+          : 'Error: Tool call-mu tidak bisa diparse (kemungkinan terpotong atau malformed). '
+            + 'JANGAN ulangi seluruh tool call sebelumnya. Respon ulang HANYA tool call valid, '
+            + 'boleh JSON berformat {"tool_calls": [{"name": ..., "arguments": {...}}]} '
+            + 'atau DSML dengan tag calls/invoke/parameter yang lengkap. Tanpa teks lain atau markdown fence.';
+        chatHistory.push({ role: 'user', content: reasonLine, _internal: true });
+        saveChatHistory();
         continue;
       }
-      if (e?.emptyResponse) {
-        onUpdate(`AI tidak mengirim jawaban teks. ${emptyResponseGuidance(e)}`, 'system');
-        finishedWithReply = true;
-        break;
-      }
-      // API errors are UI-only: persisting them as an assistant message poisoned
-      // the conversation (the model saw its own "error" as text on reload).
-      throw e;
-    }
 
-    const { parsed, malformed, comment } = splitAgentTurn(responseText, nativeToolCalls, nativeToolsActive);
-    // Keep the original turn in model history exactly once.
-    if (comment) {
-      chatHistory.push({ role: 'assistant', content: comment, _displayOnly: true });
-      onUpdate(comment, 'assistant', { comment: true });
-    }
-    if (malformed) {
-      chatHistory.push({ role: 'assistant', content: responseText, _internal: true });
-      chatHistory.push({
-        role: 'user',
-        content:
-          'Error: Tool call-mu tidak bisa diparse (kemungkinan terpotong atau malformed). '
-          + 'JANGAN ulangi seluruh tool call sebelumnya. Respon ulang HANYA tool call valid, '
-          + 'boleh JSON berformat {"tool_calls": [{"name": ..., "arguments": {...}}]} '
-          + 'atau DSML dengan tag calls/invoke/parameter yang lengkap. '
-          + 'Tanpa teks lain atau markdown fence; pastikan semua string, objek, dan tag tertutup.',
-        _internal: true,
-      });
-      saveChatHistory();
-      continue;
-    }
+      malformedCount = 0;
+      const useNativeProtocol = validNativeCalls.length > 0 && validNativeCalls.length === parsed?.calls.length;
+      const assistantTurn: ChatMessage = {
+        role: 'assistant',
+        content: responseText || (validNativeCalls.length
+          ? `[Calling tools: ${validNativeCalls.map(tc => tc.name).join(', ')}]`
+          : ''),
+        _internal: !!(parsed && parsed.calls.length > 0),
+        ...(useNativeProtocol ? { _nativeToolCalls: validNativeCalls } : {}),
+      };
+      if (parsed && parsed.calls.length > 0) {
+        const described = parsed.calls.map(c => describeToolCall(c.name, c.arguments)).join(', ');
+        const activity = `Tool · ${described}`;
+        chatHistory.push({ role: 'assistant', content: activity, _displayOnly: true, _toolActivity: true });
+        saveChatHistory();
+        onUpdate(activity, 'system', { toolActivity: true });
 
-    const useNativeProtocol = nativeToolCalls.length > 0 && nativeToolCalls.every(call => !!call.id);
-    const assistantTurn: ChatMessage = {
-      role: 'assistant',
-      content: responseText || (nativeToolCalls.length
-        ? `[Calling tools: ${nativeToolCalls.map(tc => tc.name).join(', ')}]`
-        : ''),
-      _internal: !!(parsed && parsed.calls.length > 0),
-      ...(useNativeProtocol ? { _nativeToolCalls: nativeToolCalls } : {}),
-    };
-    if (parsed && parsed.calls.length > 0) {
-      // Describe each call with its key argument so the user can follow the work.
-      const described = parsed.calls.map(c => describeToolCall(c.name, c.arguments)).join(', ');
-      const activity = `Tool · ${described}`;
-      chatHistory.push({ role: 'assistant', content: activity, _displayOnly: true, _toolActivity: true });
-      saveChatHistory();
-      onUpdate(activity, 'system', { toolActivity: true });
+        const READ_ONLY_TOOLS = new Set([
+          'getProjectStats', 'getLines', 'getContext', 'searchLines', 'getCharacterNames',
+          'analyzeQuality', 'getProgressReport', 'getGlossary', 'listSettings',
+          'getMemory', 'listMemory', 'webSearch', 'searchVn',
+          'readSkillFile', 'readSkillWorkFile',
+        ]);
+        const calls = parsed.calls;
+        const parallelizable = calls.length > 1 && calls.every(c => READ_ONLY_TOOLS.has(c.name));
 
-      // Independent read-only calls run in parallel; state-mutating calls and
-      // anything with progress callbacks stay sequential so their order and
-      // undo snapshots remain deterministic.
-      const READ_ONLY_TOOLS = new Set([
-        'getProjectStats', 'getLines', 'getContext', 'searchLines', 'getCharacterNames',
-        'analyzeQuality', 'getProgressReport', 'getGlossary', 'listSettings',
-        'getMemory', 'listMemory', 'webSearch', 'searchVn',
-        'readSkillFile', 'readSkillWorkFile',
-      ]);
-      const calls = parsed.calls;
-      const parallelizable = calls.length > 1 && calls.every(c => READ_ONLY_TOOLS.has(c.name));
-
-      let results: string[];
-      if (parallelizable) {
-        const settled = await Promise.all(calls.map(c => executeTool(c.name, c.arguments, undefined, publishArtifact)));
-        results = settled;
-      } else {
-        results = [];
-        for (const call of calls) {
-          if (call.name === 'askUser') {
-            const question = String(call.arguments?.question ?? call.arguments?.q ?? '').trim();
-            if (question) {
-              chatHistory.push({ role: 'assistant', content: '**Agent bertanya:** ' + question, _displayOnly: true });
-              saveChatHistory();
+        let results: string[];
+        if (parallelizable) {
+          const settled = await Promise.all(calls.map(c => executeTool(c.name, c.arguments, undefined, publishArtifact, scopeToken)));
+          results = settled;
+        } else {
+          results = [];
+          for (const call of calls) {
+            if (call.name === 'askUser') {
+              const question = String(call.arguments?.question ?? call.arguments?.q ?? '').trim();
+              if (question) {
+                chatHistory.push({ role: 'assistant', content: '**Agent bertanya:** ' + question, _displayOnly: true });
+                saveChatHistory();
+              }
             }
-          }
-          const output = await executeTool(call.name, call.arguments, (msg) => onUpdate(msg, 'system'), publishArtifact);
-          results.push(output);
-          if (call.name === 'askUser' && !output.startsWith('Error:')) {
-            chatHistory.push({ role: 'user', content: output, _displayOnly: true });
-          }
-          if (['setPlan', 'updatePlanStep', 'completePlan'].includes(call.name) && !output.startsWith('Error:')) {
-            if (!planEntry || call.name === 'setPlan') {
-              planEntry = { role: 'assistant', content: '', _displayOnly: true };
-              chatHistory.push(planEntry);
+            const output = await executeTool(call.name, call.arguments, (msg) => onUpdate(msg, 'system'), publishArtifact, scopeToken);
+            results.push(output);
+            if (call.name === 'askUser' && !output.startsWith('Error:')) {
+              chatHistory.push({ role: 'user', content: output, _displayOnly: true });
             }
-            planEntry.content = '**' + t('Rencana') + '**\n' + planTranscript();
+            if (['setPlan', 'updatePlanStep', 'completePlan'].includes(call.name) && !output.startsWith('Error:')) {
+              if (!planEntry || call.name === 'setPlan') {
+                planEntry = { role: 'assistant', content: '', _displayOnly: true };
+                chatHistory.push(planEntry);
+              }
+              planEntry.content = '**' + t('Rencana') + '**\n' + planTranscript();
+            }
           }
         }
-      }
 
-      // Keep every worker report: six independent reports must not share the
-      // single-tool 6K clipping budget, which previously discarded later slices.
-      const toolResults = calls.map((call, i) => {
-        // Work-file reads already page their output and supply a continuation offset.
-        if (call.name === 'readSkillWorkFile') return `Tool "${call.name}" result:\n${results[i]}`;
-        const limit = call.name === 'delegateAgents'
-          ? 36000
-          : call.name === 'copas_translate' || call.name === 'readSkillFile'
-            ? 12000
-            : 6000;
-        const clipped = results[i].length > limit
-          ? results[i].slice(0, limit) + `\n…(terpotong, ${results[i].length - limit} karakter lagi; baca file kerja atau persempit permintaan)`
-          : results[i];
-        return `Tool "${call.name}" result:\n${clipped}`;
-      });
+        if (cancelled()) return finishRun('user_cancelled');
 
-      // Commit the call and all its results together. A reload or cancellation
-      // during execution must never replay an unmatched tool request.
-      chatHistory.push(assistantTurn);
-      if (useNativeProtocol) {
-        calls.forEach((call, index) => {
-          chatHistory.push({
-            role: 'user',
-            content: toolResults[index],
-            _internal: true,
-            _toolCallId: nativeToolCalls[index].id,
-            _toolName: call.name,
-          });
+        const toolResults = calls.map((call, i) => {
+          if (call.name === 'readSkillWorkFile') return `Tool "${call.name}" result:\n${results[i]}`;
+          const limit = call.name === 'delegateAgents'
+            ? 36000
+            : call.name === 'copas_translate' || call.name === 'readSkillFile'
+              ? 12000
+              : 6000;
+          const clipped = results[i].length > limit
+            ? results[i].slice(0, limit) + `\n…(terpotong, ${results[i].length - limit} karakter lagi; baca file kerja atau persempit permintaan)`
+            : results[i];
+          return `Tool "${call.name}" result:\n${clipped}`;
         });
-      } else {
-        chatHistory.push({ role: 'user', content: toolResults.join('\n\n'), _internal: true });
-      }
-      saveChatHistory();
-      // Unlimited turns can accumulate huge tool results mid-turn, so compact
-      // between rounds too, not just before a new user message.
-      await compactContextIfNeeded(onUpdate);
 
-      // Steering: user typed a message while the agent was working. Inject it
-      // now so the model adjusts course on the next round.
-      const steer = drainSteer();
-      if (steer) {
-        chatHistory.push({ role: 'user', content: steer, _internal: true });
+        chatHistory.push(assistantTurn);
+        if (useNativeProtocol) {
+          calls.forEach((call, index) => {
+            chatHistory.push({
+              role: 'user',
+              content: toolResults[index],
+              _internal: true,
+              _toolCallId: validNativeCalls[index].id,
+              _toolName: call.name,
+            });
+          });
+        } else {
+          chatHistory.push({ role: 'user', content: toolResults.join('\n\n'), _internal: true });
+        }
         saveChatHistory();
-        onUpdate(t('Steering diterima.'), 'system');
-      }
-    } else {
-      chatHistory.push(assistantTurn);
-      saveChatHistory();
-      // Final paint without the streaming cursor (even if already streamed)
-      onUpdate(responseText || streamedComment || '(kosong)', 'assistant', { streaming: false });
-      finishedWithReply = true;
-      break;
-    }
-  }
+        try {
+          await compactContextIfNeeded(onUpdate, scopeToken);
+        } catch (err: unknown) {
+          if (cancelled()) return finishRun('user_cancelled');
+          void err;
+        }
 
-  // Turn budget exhausted without a final text reply: the loop above exits
-  // silently, so tell the user what happened instead of freezing the UI.
-  if (!finishedWithReply) {
-    if (userStopped) {
-      onUpdate(t('Dibatalkan.'), 'system');
-    } else if (maxLoops === 0) {
-      // An unlimited loop exiting without a reply means the malformed-JSON
-      // retries bailed out. Never freeze silently.
-      onUpdate(t('⚠️ Agent berhenti tanpa jawaban final. Coba kirim ulang instruksi.'), 'system');
-    } else {
-      onUpdate(
-        t('⚠️ Batas {n} giliran tool tercapai sebelum agent selesai. Set "Agent Max Turns" ke 0 (unlimited) di pengaturan atau lanjutkan dengan instruksi baru.', { n: maxLoops }),
-        'system'
-      );
+        const steer = drainSteer();
+        if (steer) {
+          chatHistory.push({ role: 'user', content: steer, _internal: true });
+          saveChatHistory();
+          onUpdate(t('Steering diterima.'), 'system');
+        }
+      } else {
+        chatHistory.push(assistantTurn);
+        saveChatHistory();
+        onUpdate(responseText || streamedComment || '(kosong)', 'assistant', { streaming: false });
+        return finishRun('completed');
+      }
     }
-  }
+
+    return finishRun('iteration_limit');
+  } catch (err: unknown) {
+    if (cancelled()) return finishRun('user_cancelled');
+    const classified = summarizeErrorForStop(err);
+    lastDetail = classified.detail;
+    return finishRun(classified.reason, classified.detail);
   } finally {
+    const finalSummary = lastAgentRunSummary;
+    if (finalSummary && finalSummary.reason !== 'completed' && finalSummary.loopCount === loopCount) {
+      try {
+        logDecision({
+          actor: 'system',
+          type: 'agent_stop',
+          summary: finalSummary.message,
+          detail: finalSummary.detail || finalSummary.reason,
+          data: { reason: finalSummary.reason, loopCount: finalSummary.loopCount },
+        });
+      } catch { /* decision log must never break chat cleanup */ }
+    }
+    void summary;
     const pending = drainSteer();
-    if (pending) chatHistory.push({ role: 'user', content: pending, _internal: true });
+    if (pending) {
+      // Do not silently swallow a mid-run steering message typed right before
+      // exit: return it as a visible display row so the user sees it.
+      chatHistory.push({ role: 'user', content: pending, _internal: true });
+      onUpdate(`Pesan steering belum sempat dijalankan dan disimpan untuk giliran berikutnya: ${pending}`, 'system');
+    }
     setAgentRunning(false);
     saveChatHistory();
     renderSessionsPanel();
   }
+}
+
+function detailForMalformed(tokenLimit: boolean, invalidArgs: boolean, finishReason: string | null): string {
+  if (tokenLimit) return `finish_reason=${finishReason || 'length'} pada argumen tool.`;
+  if (invalidArgs) return 'JSON argumen tool call tidak valid.';
+  return 'Format JSON/DSML tool call tidak valid.';
 }

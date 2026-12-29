@@ -140,7 +140,7 @@ export async function onAgentTranslate(): Promise<void> {
   if (isAgentTranslating) {
     isAgentTranslating = false;
     // The flag only stops the next request; abort the in-flight one so Stop is immediate.
-    const aborted = abortActiveRequests();
+    const aborted = abortActiveRequests('agent-translate');
     flashHint(aborted > 0 ? 'Agent Translate dihentikan (request dibatalkan).' : 'Agent Translate dihentikan.');
     btn.textContent = 'Menghentikan...';
     btn.classList.remove('btn-danger');
@@ -250,7 +250,11 @@ export async function onAgentTranslate(): Promise<void> {
 
         let responseText = '';
         try {
-          responseText = await chatCompletion(messages, { rateLimited: true });
+          responseText = await chatCompletion(messages, {
+            rateLimited: true,
+            scope: 'agent-translate',
+            isCancelled: () => !isAgentTranslating,
+          });
         } catch (e: any) {
           throw new Error(`Agent API error: ${e.message}`);
         }

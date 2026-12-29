@@ -23,15 +23,15 @@ export type SubagentActivity =
 
 interface PendingQuestion {
   resolve: (answer: string) => void;
+  cancel: () => void;
 }
 
 const pendingQuestions = new Map<string, PendingQuestion>();
 
 export function resolveSubagentQuestion(id: string, answer: string): void {
-  let key = id;
-  if (!pendingQuestions.has(key)) {
-    key = pendingQuestions.keys().next().value || '';
-  }
+  const key = String(id || '');
+  // Never fall back to another pending question: a stale click or a card from
+  // an earlier session must not answer a newer question by accident.
   const q = key ? pendingQuestions.get(key) : undefined;
   if (!q) return;
   pendingQuestions.delete(key);
@@ -51,6 +51,16 @@ export function resolveSubagentQuestion(id: string, answer: string): void {
 /** True while any question (main or parallel subagent) waits for the user. */
 export function hasPendingSubagentQuestion(): boolean {
   return pendingQuestions.size > 0;
+}
+
+/** Rejects every pending question (project close or explicit global cancel). */
+export function cancelPendingQuestions(): number {
+  const entries = [...pendingQuestions.entries()];
+  for (const [id, q] of entries) {
+    pendingQuestions.delete(id);
+    q.cancel();
+  }
+  return entries.length;
 }
 
 export function getPendingQuestionIds(): string[] {
@@ -83,6 +93,12 @@ export function askUserSubagent(
         cleanup();
         resolve(answer);
       },
+      cancel: () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error('Dibatalkan.'));
+      },
     });
     emit({ kind: 'question', id, question, options });
     check = setInterval(() => {
@@ -103,7 +119,8 @@ export function askUserSubagent(
 export function askUserMainThread(
   question: string,
   options: string[],
-  isCancelled: () => boolean
+  isCancelled: () => boolean,
+  abortScope?: string,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     if (isCancelled()) {
@@ -121,16 +138,47 @@ export function askUserMainThread(
         cleanup();
         resolve(answer);
       },
-    });
-    import('./ai-agent').then(({ showSubagentQuestion }) => showSubagentQuestion(id, question, options));
-    check = setInterval(() => {
-      if (isCancelled() && !settled) {
+      cancel: () => {
+        if (settled) return;
         settled = true;
         cleanup();
+        showCancelledQuestionNote(id);
         reject(new Error('Dibatalkan.'));
+      },
+    });
+    let cardMounted = false;
+    import('./ai-agent').then(({ showSubagentQuestion }) => {
+      showSubagentQuestion(id, question, options);
+      cardMounted = true;
+    }).catch(() => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(new Error('Gagal menampilkan kartu pertanyaan.'));
+      }
+    });
+    check = setInterval(() => {
+      // Once mounted, a card removed by session switch must not stall forever.
+      const cardGone = cardMounted
+        && typeof document !== 'undefined'
+        && typeof document.querySelector === 'function'
+        && document.querySelector(`[data-question-id="${id}"]`) === null;
+      if ((isCancelled() || cardGone) && !settled) {
+        settled = true;
+        cleanup();
+        reject(new Error(isCancelled() ? 'Dibatalkan.' : 'Pertanyaan dibatalkan karena tampilan percakapan berpindah.'));
       }
     }, 500);
+    void abortScope;
   });
+}
+
+function showCancelledQuestionNote(id: string): void {
+  if (typeof document === 'undefined') return;
+  const existing = document.querySelector(`[data-question-id="${id}"]`);
+  if (!existing) return;
+  existing.setAttribute('data-answered', '1');
+  existing.querySelectorAll('button').forEach(b => { (b as HTMLButtonElement).disabled = true; });
 }
 
 export interface SubagentToolContext {
@@ -139,8 +187,10 @@ export interface SubagentToolContext {
   /** Forward a line to the main agent chat as a system message. */
   emit: (activity: SubagentActivity) => void;
   isCancelled: () => boolean;
-  /** Abort epoch captured at spawn; Stop must kill subagent turns too. */
-  startEpoch: number;
+  /** Legacy field retained for callers; scope cancellation uses isCancelled. */
+  startEpoch?: number;
+  /** Scope label forwarded to model requests for this subagent run. */
+  abortScope?: string;
   /** Short label shown on the live progress board. */
   runTitle?: string;
 }
@@ -283,6 +333,10 @@ function bindVisibleSession(): void {
 
 export function releaseSubagentProject(): void {
   flushSubagentRunPersistence();
+  cancelPendingQuestions();
+  void import('./agent-review').then(m => m.cancelPendingMutations()).catch(() => {});
+  void import('./skill-approval').then(m => m.cancelPendingApprovals()).catch(() => {});
+  for (const control of subagentControls.values()) control.controller.abort();
   subagentRuns.clear();
   subagentControls.clear();
   loadedSubagentStorageKey = null;
@@ -631,7 +685,9 @@ export async function runSubagent(
   const runId = openSubagentRun(ctx.runTitle || task.slice(0, 48), task, ctx.sessionId);
   const control = subagentControls.get(runId)!;
   const runView = subagentRuns.get(runId)!;
-  const isCancelled = () => control.controller.signal.aborted || ctx.isCancelled() || currentAbortEpoch() > ctx.startEpoch;
+  const abortScope = ctx.abortScope || 'subagent';
+  const currentScopeEpochAtStart = currentAbortEpoch(abortScope);
+  const isCancelled = () => control.controller.signal.aborted || ctx.isCancelled() || currentAbortEpoch(abortScope) > currentScopeEpochAtStart;
   const updateContext = () => {
     runView.estimatedContextTokens = estimateMessagesTokens(history);
     runView.contextWindow = getEffectiveContextWindow();
@@ -656,6 +712,7 @@ export async function runSubagent(
   };
   const tracked: SubagentToolContext = {
     ...ctx,
+    isCancelled,
     emit: activity => {
       if (activity.kind === 'question') {
         appendSubagentEntry(runView, 'question', activity.question, {
@@ -699,16 +756,24 @@ export async function runSubagent(
 
     let responseText = '';
     let nativeToolCalls: ToolCallRequest[] = [];
+    let responseFinishReason: string | null = null;
     try {
       runView.requestCount++;
       updateContext();
       const structured = await chatCompletionStructured(history, {
         rateLimited: true,
+        scope: abortScope,
         tools: sendTools ? allowedSchemas : undefined,
         signal: control.controller.signal,
         isCancelled,
         forceStreaming: true,
         idleTimeoutMs: state.aiRequestTimeoutMs === 0 ? 0 : Math.max(Number(state.aiRequestTimeoutMs) || 120000, 300000),
+        onRetry: info => {
+          report(`Retry ${info.attempt}/${info.maxRetries} untuk ${info.model} dalam ${(info.waitMs / 1000).toFixed(1)} dtk (${info.reason.slice(0, 80)})`);
+        },
+        onFallback: info => {
+          report(`Beralih model dari ${info.fromModel} ke ${info.toModel} (${info.reason.slice(0, 80)})`);
+        },
         onDelta: (_delta, fullText) => {
           const text = stripThinkingTagsForStream(fullText);
           const display = agentStreamComment(text);
@@ -730,6 +795,7 @@ export async function runSubagent(
         },
       });
       responseText = structured.text;
+      responseFinishReason = structured.finishReason ?? null;
       nativeToolCalls = structured.toolCalls;
       if (structured.reasoning && !control.streams.has(`thinking:${turn}`)) {
         setSubagentStream(runId, `thinking:${turn}`, 'thinking', structured.reasoning);
@@ -737,6 +803,7 @@ export async function runSubagent(
       recordUsage(structured.usage);
       updateContext();
     } catch (e: unknown) {
+      if (isCancelled()) throw new Error('Dihentikan oleh pengguna.');
       if (e && typeof e === 'object' && 'emptyResponse' in e && e.emptyResponse) throw e;
       const msg = e instanceof Error ? e.message : String(e);
       if (sendTools && !retriedWithoutTools && /tool|function/i.test(msg)) {
@@ -752,7 +819,9 @@ export async function runSubagent(
     }
 
     const cleanResponse = stripThinkingTagsForStream(responseText).trim();
-    const { parsed, malformed, comment } = splitAgentTurn(cleanResponse, nativeToolCalls);
+    const hasInvalidNativeArgs = nativeToolCalls.some(call => call.argumentsInvalid === true);
+    const finishIsLength = /^(length|max_tokens)$/i.test(String(responseFinishReason || ''));
+    const { parsed, malformed, comment } = splitAgentTurn(cleanResponse, hasInvalidNativeArgs ? [] : nativeToolCalls);
     if (parsed?.calls.length || malformed) {
       const key = `assistant:${turn}`;
       if (comment) setSubagentStream(runId, key, 'assistant', comment);
@@ -762,17 +831,21 @@ export async function runSubagent(
       sealSubagentStreams(runId);
     }
 
-    if (malformed) {
+    if (malformed || hasInvalidNativeArgs || (finishIsLength && nativeToolCalls.length > 0)) {
       malformedRetries++;
       // Unlimited turns must not mean an infinite malformed-JSON loop.
       if (malformedRetries >= 5) {
-        report('5 respons malformed; meminta laporan BLOCKED dengan temuan yang tersedia');
+        report(finishIsLength || hasInvalidNativeArgs
+          ? 'Argumen tool terpotong batas token berulang; meminta laporan akhir'
+          : '5 respons malformed; meminta laporan BLOCKED dengan temuan yang tersedia');
         break;
       }
       history.push({ role: 'assistant', content: responseText, _internal: true });
       history.push({
         role: 'user',
-        content: 'Error: Tool call-mu tidak bisa diparse. Ulangi HANYA tool call valid berformat JSON {"tool_calls": [...]} atau DSML dengan seluruh tag calls/invoke/parameter tertutup, tanpa teks lain.',
+        content: hasInvalidNativeArgs || finishIsLength
+          ? 'Error: Argumen tool call terpotong atau bukan JSON lengkap (kemungkinan kena batas token output). Panggil ulang HANYA tool call dengan argumen JSON utuh dan lebih ringkas.'
+          : 'Error: Tool call-mu tidak bisa diparse. Ulangi HANYA tool call valid berformat JSON {"tool_calls": [...]} atau DSML dengan seluruh tag calls/invoke/parameter tertutup, tanpa teks lain.',
         _internal: true,
       });
       continue;
@@ -876,9 +949,13 @@ export async function runSubagent(
       try {
         await compactAgentContextIfNeeded(history, async (msgs) => {
           const { chatCompletion: cc } = await import('./ai-client');
-          return cc(msgs, { rateLimited: true, signal: control.controller.signal, isCancelled });
+          return cc(msgs, { rateLimited: true, scope: abortScope, signal: control.controller.signal, isCancelled });
         });
-      } catch { /* compaction is best-effort, never kill the run for it */ }
+      } catch (err: unknown) {
+        if (isCancelled()) throw new Error('Dihentikan oleh pengguna.');
+        // Compaction is best-effort, never kill the run for it.
+        report('Pemadatan konteks subagent gagal; konteks lama dipertahankan');
+      }
       updateContext();
       continue;
     }
@@ -932,8 +1009,12 @@ export async function runSubagent(
       // No tools on the forced turn: the model must answer with text.
       const forcedRes = await chatCompletionStructured(history, {
         rateLimited: true,
+        scope: abortScope,
         signal: control.controller.signal,
         isCancelled,
+        onRetry: info => {
+          report(`Retry laporan akhir ${info.attempt}/${info.maxRetries} dalam ${(info.waitMs / 1000).toFixed(1)} dtk`);
+        },
         onDelta: (_delta, fullText) => {
           const display = agentStreamComment(stripThinkingTagsForStream(fullText));
           if (display.trim()) setSubagentStream(runId, 'assistant:forced', 'assistant', display);
@@ -947,8 +1028,12 @@ export async function runSubagent(
         setSubagentStream(runId, 'thinking:forced', 'thinking', forcedRes.reasoning);
       }
       const forcedText = stripThinkingTagsForStream(forcedRes.text).trim();
-      const forcedTurn = splitAgentTurn(forcedText, forcedRes.toolCalls);
-      if (forcedTurn.parsed?.calls.length || forcedTurn.malformed) {
+      const forcedCalls = forcedRes.toolCalls;
+      if (/^(length|max_tokens)$/i.test(String(forcedRes.finishReason || ''))) {
+        throw new Error('Laporan final terpotong karena batas token output (finish_reason length/max_tokens).');
+      }
+      const forcedTurn = splitAgentTurn(forcedText, forcedCalls);
+      if (forcedTurn.parsed?.calls.length || forcedTurn.malformed || forcedCalls.some(c => c.argumentsInvalid)) {
         throw new Error('Model memanggil tool saat laporan final diminta.');
       }
       if (!SUBAGENT_FINAL_RE.test(forcedText)) {
@@ -974,6 +1059,10 @@ export async function runSubagent(
   return finalText.trim();
   } catch (e: unknown) {
     endStatus = 'error';
+    if (isCancelled()) {
+      endDetail = 'Dihentikan oleh pengguna.';
+      throw new Error(endDetail);
+    }
     endDetail = e instanceof Error ? e.message : String(e);
     throw e;
   } finally {
