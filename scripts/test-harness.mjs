@@ -2162,6 +2162,32 @@ section('Old project compatibility');
   check(harnessState.normalizeHarnessState(undefined).version === 2, 'old project without harness field gets valid default');
 }
 
+section('Proofread engine human_locked guard');
+{
+  const engine = loadTs('proofread-engine', { './string-utils': nativeStrings });
+  const lines = [
+    makeLine(1, { trans_message: 'Halo terkunci', extra: { human_locked: true } }),
+    makeLine(2, { trans_message: 'Halo normal' }),
+    makeLine(3, { trans_message: 'Halo dikecualikan' }),
+  ];
+  const result = engine.replaceAllLinesJs(lines, {
+    query: 'halo',
+    replacement: 'hai',
+    is_regex: false,
+    is_case: false,
+    is_exact: false,
+    preserve_case: false,
+    only_trans: true,
+    scope: 'message',
+    excluded_line_nums: [3],
+  }, false);
+  check(lines[0].trans_message === 'Halo terkunci', 'proofread engine leaves human_locked line unchanged');
+  check(result.lockedSkipped === 1, 'proofread engine reports lockedSkipped for matching human_locked line');
+  check(result.patches.length === 1 && result.patches[0].line_num === 2, 'proofread engine patches normal matching line');
+  check(lines[1].trans_message === 'hai normal', 'proofread engine applies replacement to normal line');
+  check(lines[2].trans_message === 'Halo dikecualikan' && result.patches.every(p => p.line_num !== 3), 'proofread engine still skips excluded line');
+}
+
 fs.rmSync(TEST_STORAGE, { recursive: true, force: true });
 console.log(`\nHarness checks: ${checks} checks, ${failures} failures`);
 process.exit(failures ? 1 : 0);

@@ -13,7 +13,7 @@ use crate::ensure_main_window;
 
 const EPUB_ILUSTRASI_MARKER: &str = "[Ilustrasi]";
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ProofreadLineInput {
     pub line_num: u64,
     #[serde(default)]
@@ -28,6 +28,8 @@ pub struct ProofreadLineInput {
     pub is_translated: bool,
     #[serde(default)]
     pub hidden: bool,
+    #[serde(default)]
+    pub human_locked: bool,
     #[serde(default)]
     pub epub_img_src: Option<String>,
 }
@@ -106,6 +108,108 @@ pub struct ProofreadLinePatch {
     pub trans_message: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct ProofreadReplaceResult {
+    pub patches: Vec<ProofreadLinePatch>,
+    #[serde(rename = "lockedSkipped")]
+    pub locked_skipped: usize,
+}
+
+/// Translates the JS regex subset (ASu flags) into Rust regex syntax so common
+/// classes/boundaries match the browser fallback.
+pub(crate) fn translate_js_regex_pattern(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len() + 16);
+    let mut chars = pattern.chars();
+    let mut in_class = false;
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(next) = chars.next() {
+                match next {
+                    'b' => {
+                        if in_class {
+                            out.push_str(r"\x08");
+                        } else {
+                            out.push_str(r"(?-u:\b)");
+                        }
+                    }
+                    'B' => {
+                        if in_class {
+                            out.push_str(r"\B");
+                        } else {
+                            out.push_str(r"(?-u:\B)");
+                        }
+                    }
+                    'w' => {
+                        if in_class {
+                            out.push_str("A-Za-z0-9_");
+                        } else {
+                            out.push_str("[A-Za-z0-9_]");
+                        }
+                    }
+                    'W' => {
+                        if in_class {
+                            out.push_str(r"\W");
+                        } else {
+                            out.push_str("[^A-Za-z0-9_]");
+                        }
+                    }
+                    'd' => {
+                        if in_class {
+                            out.push_str("0-9");
+                        } else {
+                            out.push_str("[0-9]");
+                        }
+                    }
+                    'D' => {
+                        if in_class {
+                            out.push_str(r"\D");
+                        } else {
+                            out.push_str("[^0-9]");
+                        }
+                    }
+                    's' => {
+                        if in_class {
+                            out.push_str(r"\s\u{FEFF}");
+                        } else {
+                            out.push_str(r"[\s\u{FEFF}]");
+                        }
+                    }
+                    'S' => {
+                        if in_class {
+                            out.push_str(r"\S");
+                        } else {
+                            out.push_str(r"[^\s\u{FEFF}]");
+                        }
+                    }
+                    other => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+            } else {
+                out.push('\\');
+            }
+            continue;
+        }
+        if in_class {
+            if ch == ']' {
+                in_class = false;
+            }
+            out.push(ch);
+            continue;
+        }
+        match ch {
+            '[' => {
+                in_class = true;
+                out.push(ch);
+            }
+            '.' => out.push_str(r"[^\n\r\u{2028}\u{2029}]"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 fn compile_search_regex(
     query: &str,
     is_regex: bool,
@@ -120,15 +224,21 @@ fn compile_search_regex(
     if is_exact {
         pattern = format!(r"\b(?:{})\b", pattern);
     }
-    RegexBuilder::new(&pattern)
+    let translated = translate_js_regex_pattern(&pattern);
+    RegexBuilder::new(&translated)
         .case_insensitive(!is_case)
         .build()
         .map_err(|e| format!("REGEX_COMPILE_ERROR: {}", e))
 }
 
-/// Converts JS `String.prototype.replace` replacement syntax (`$&`, `$$`, `$1`)
-/// into Rust `regex` replacement syntax (`$0`, `$$`, `${1}`).
-fn expand_js_replacement(caps: &Captures<'_>, rep: &str) -> String {
+/// Expands JS `String.prototype.replace` replacement syntax against the
+/// matched source text (`$&`, `$$`, ``$` ``, `$'`, `$1`..`$99`, `$<name>`).
+fn expand_js_replacement(
+    caps: &Captures<'_>,
+    rep: &str,
+    original: &str,
+    has_named: bool,
+) -> String {
     if !rep.contains('$') {
         return rep.to_string();
     }
@@ -148,19 +258,65 @@ fn expand_js_replacement(caps: &Captures<'_>, rep: &str) -> String {
                     i += 2;
                     continue;
                 }
-                b'0'..=b'9' => {
-                    let mut end = i + 2;
-                    if end < bytes.len() && bytes[end].is_ascii_digit() {
-                        end += 1;
+                b'`' => {
+                    if let Some(m) = caps.get(0) {
+                        out.push_str(&original[..m.start()]);
                     }
-                    if let Ok(idx) = rep[i + 1..end].parse::<usize>() {
-                        if idx < caps.len() {
-                            if let Some(m) = caps.get(idx) {
+                    i += 2;
+                    continue;
+                }
+                b'\'' => {
+                    if let Some(m) = caps.get(0) {
+                        out.push_str(&original[m.end()..]);
+                    }
+                    i += 2;
+                    continue;
+                }
+                b'<' if has_named => {
+                    if let Some(close_rel) = rep[i + 2..].find('>') {
+                        let name = &rep[i + 2..i + 2 + close_rel];
+                        if let Some(m) = caps.name(name) {
+                            out.push_str(m.as_str());
+                        }
+                        i = i + 2 + close_rel + 1;
+                        continue;
+                    }
+                }
+                b'0'..=b'9' => {
+                    let d1 = bytes[i + 1];
+                    let d2 = bytes.get(i + 2).copied().filter(|b| b.is_ascii_digit());
+                    let mut handled = false;
+                    if let Some(d2) = d2 {
+                        let two = (d1 - b'0') as usize * 10 + (d2 - b'0') as usize;
+                        if two >= 1 && two < caps.len() {
+                            if let Some(m) = caps.get(two) {
                                 out.push_str(m.as_str());
                             }
-                            i = end;
-                            continue;
+                            i += 3;
+                            handled = true;
+                        } else if (b'1'..=b'9').contains(&d1) {
+                            let first = (d1 - b'0') as usize;
+                            if first < caps.len() {
+                                if let Some(m) = caps.get(first) {
+                                    out.push_str(m.as_str());
+                                }
+                                out.push(d2 as char);
+                                i += 3;
+                                handled = true;
+                            }
                         }
+                    } else if (b'1'..=b'9').contains(&d1) {
+                        let first = (d1 - b'0') as usize;
+                        if first < caps.len() {
+                            if let Some(m) = caps.get(first) {
+                                out.push_str(m.as_str());
+                            }
+                            i += 2;
+                            handled = true;
+                        }
+                    }
+                    if handled {
+                        continue;
                     }
                 }
                 _ => {}
@@ -199,12 +355,15 @@ fn apply_preserve_case(matched: &str, replaced: &str) -> String {
 }
 
 fn replace_text(original: &str, regex: &Regex, rep: &str, is_regex: bool, preserve_case: bool) -> String {
+    let has_named = regex.capture_names().skip(1).any(|n| n.is_some());
     if !preserve_case {
         if !is_regex && !rep.contains('$') {
             return regex.replace_all(original, NoExpand(rep)).into_owned();
         }
         return regex
-            .replace_all(original, |caps: &Captures<'_>| expand_js_replacement(caps, rep))
+            .replace_all(original, |caps: &Captures<'_>| {
+                expand_js_replacement(caps, rep, original, has_named)
+            })
             .into_owned();
     }
 
@@ -212,7 +371,7 @@ fn replace_text(original: &str, regex: &Regex, rep: &str, is_regex: bool, preser
         .replace_all(original, |caps: &Captures<'_>| {
             let matched = caps.get(0).map(|m| m.as_str()).unwrap_or("");
             let mut replaced = if is_regex || rep.contains('$') {
-                expand_js_replacement(caps, rep)
+                expand_js_replacement(caps, rep, matched, has_named)
             } else {
                 rep.to_string()
             };
@@ -224,165 +383,234 @@ fn replace_text(original: &str, regex: &Regex, rep: &str, is_regex: bool, preser
         .into_owned()
 }
 
-impl ProofreadStoreInner {
-    fn search(&self, q: &ProofreadSearchQuery) -> Result<Vec<u64>, String> {
-        let compiled = if !q.query.is_empty() {
-            Some(compile_search_regex(&q.query, q.is_regex, q.is_case, q.is_exact)?)
-        } else {
-            None
-        };
+/// Pure proofread search over a line slice.
+pub fn search_lines(
+    lines: &[ProofreadLineInput],
+    disable_empty_validation: bool,
+    q: &ProofreadSearchQuery,
+) -> Result<Vec<u64>, String> {
+    let compiled = if !q.query.is_empty() {
+        Some(compile_search_regex(&q.query, q.is_regex, q.is_case, q.is_exact)?)
+    } else {
+        None
+    };
 
-        let search_orig_msg = !q.only_trans && (q.scope == "all" || q.scope == "message");
-        let search_trans_msg = q.only_trans && (q.scope == "all" || q.scope == "message");
-        let search_orig_name = !q.only_trans && (q.scope == "all" || q.scope == "name");
-        let search_trans_name = q.only_trans && (q.scope == "all" || q.scope == "name");
+    let search_orig_msg = !q.only_trans && (q.scope == "all" || q.scope == "message");
+    let search_trans_msg = q.only_trans && (q.scope == "all" || q.scope == "message");
+    let search_orig_name = !q.only_trans && (q.scope == "all" || q.scope == "name");
+    let search_trans_name = q.only_trans && (q.scope == "all" || q.scope == "name");
 
-        let mut matched_nums = Vec::new();
-        for line in &self.lines {
-            if line.hidden || line.is_ilustrasi() {
-                continue;
-            }
-            let is_trans = line.effective_translated(self.disable_empty_validation);
-            if q.only_trans && !is_trans {
-                continue;
-            }
+    let mut matched_nums = Vec::new();
+    for line in lines {
+        if line.hidden || line.is_ilustrasi() {
+            continue;
+        }
+        let is_trans = line.effective_translated(disable_empty_validation);
+        if q.only_trans && !is_trans {
+            continue;
+        }
 
-            if let Some(ref re) = compiled {
-                let d_name = line.name.as_deref().unwrap_or("");
-                let f_name = if is_trans {
-                    let trimmed = line.trans_name.as_deref().unwrap_or("").trim();
-                    if !trimmed.is_empty() {
-                        Some(trimmed)
-                    } else {
-                        line.name.as_deref()
-                    }
+        if let Some(ref re) = compiled {
+            let d_name = line.name.as_deref().unwrap_or("");
+            let f_name = if is_trans {
+                let trimmed = line.trans_name.as_deref().unwrap_or("").trim();
+                if !trimmed.is_empty() {
+                    Some(trimmed)
                 } else {
-                    None
-                };
+                    line.name.as_deref()
+                }
+            } else {
+                None
+            };
 
-                let mut hit = false;
-                if !hit && search_orig_msg && !line.message.is_empty() && re.is_match(&line.message)
-                {
-                    hit = true;
-                }
-                if !hit && search_trans_msg {
-                    if let Some(ref tm) = line.trans_message {
-                        if !tm.is_empty() && re.is_match(tm) {
-                            hit = true;
-                        }
-                    }
-                }
-                if !hit && search_orig_name {
-                    if q.is_jump {
-                        let s = format!("{}. {}", line.line_num, d_name);
-                        if re.is_match(&s) {
-                            hit = true;
-                        }
-                    } else if !d_name.is_empty() && re.is_match(d_name) {
+            let mut hit = false;
+            if !hit && search_orig_msg && !line.message.is_empty() && re.is_match(&line.message) {
+                hit = true;
+            }
+            if !hit && search_trans_msg {
+                if let Some(ref tm) = line.trans_message {
+                    if !tm.is_empty() && re.is_match(tm) {
                         hit = true;
                     }
                 }
-                if !hit && search_trans_name {
-                    if q.is_jump {
-                        let s = format!("{}. {}", line.line_num, f_name.unwrap_or(d_name));
-                        if re.is_match(&s) {
-                            hit = true;
-                        }
-                    } else if let Some(fn_str) = f_name {
-                        if !fn_str.is_empty() && re.is_match(fn_str) {
-                            hit = true;
-                        }
+            }
+            if !hit && search_orig_name {
+                if q.is_jump {
+                    let s = format!("{}. {}", line.line_num, d_name);
+                    if re.is_match(&s) {
+                        hit = true;
                     }
+                } else if !d_name.is_empty() && re.is_match(d_name) {
+                    hit = true;
                 }
-
-                if !hit {
-                    continue;
+            }
+            if !hit && search_trans_name {
+                if q.is_jump {
+                    let s = format!("{}. {}", line.line_num, f_name.unwrap_or(d_name));
+                    if re.is_match(&s) {
+                        hit = true;
+                    }
+                } else if let Some(fn_str) = f_name {
+                    if !fn_str.is_empty() && re.is_match(fn_str) {
+                        hit = true;
+                    }
                 }
             }
 
-            matched_nums.push(line.line_num);
-        }
-
-        Ok(matched_nums)
-    }
-
-    fn replace_all(&mut self, q: &ProofreadReplaceQuery) -> Result<Vec<ProofreadLinePatch>, String> {
-        let re = compile_search_regex(&q.query, q.is_regex, q.is_case, q.is_exact)?;
-        let excluded: HashSet<u64> = q.excluded_line_nums.iter().copied().collect();
-        let disable_empty = self.disable_empty_validation;
-
-        let mut patches = Vec::new();
-        for line in &mut self.lines {
-            if line.is_ilustrasi() || excluded.contains(&line.line_num) {
+            if !hit {
                 continue;
             }
-            if q.only_trans {
-                if !line.effective_translated(disable_empty) {
-                    continue;
-                }
-                let mut patch = ProofreadLinePatch {
-                    line_num: line.line_num,
-                    name: None,
-                    message: None,
-                    trans_name: None,
-                    trans_message: None,
-                };
-                let mut changed = false;
-                if q.scope == "all" || q.scope == "message" {
-                    if let Some(ref tm) = line.trans_message {
-                        if !tm.is_empty() && re.is_match(tm) {
-                            let next = replace_text(tm, &re, &q.replacement, q.is_regex, q.preserve_case);
-                            line.trans_message = Some(next.clone());
-                            patch.trans_message = Some(next);
-                            changed = true;
-                        }
-                    }
-                }
-                if q.scope == "all" || q.scope == "name" {
-                    if let Some(ref tn) = line.trans_name {
-                        if !tn.is_empty() && re.is_match(tn) {
-                            let next = replace_text(tn, &re, &q.replacement, q.is_regex, q.preserve_case);
-                            line.trans_name = Some(next.clone());
-                            patch.trans_name = Some(next);
-                            changed = true;
-                        }
-                    }
-                }
-                if changed {
-                    patches.push(patch);
-                }
-            } else {
-                let mut patch = ProofreadLinePatch {
-                    line_num: line.line_num,
-                    name: None,
-                    message: None,
-                    trans_name: None,
-                    trans_message: None,
-                };
-                let mut changed = false;
-                if (q.scope == "all" || q.scope == "message") && !line.message.is_empty() && re.is_match(&line.message) {
-                    let next = replace_text(&line.message, &re, &q.replacement, q.is_regex, q.preserve_case);
-                    line.message = next.clone();
-                    patch.message = Some(next);
-                    changed = true;
-                }
-                if q.scope == "all" || q.scope == "name" {
-                    if let Some(ref nm) = line.name {
-                        if !nm.is_empty() && re.is_match(nm) {
-                            let next = replace_text(nm, &re, &q.replacement, q.is_regex, q.preserve_case);
-                            line.name = Some(next.clone());
-                            patch.name = Some(next);
-                            changed = true;
-                        }
-                    }
-                }
-                if changed {
-                    patches.push(patch);
+        }
+
+        matched_nums.push(line.line_num);
+    }
+
+    Ok(matched_nums)
+}
+
+fn replace_query_matches(
+    line: &ProofreadLineInput,
+    re: &Regex,
+    disable_empty_validation: bool,
+    q: &ProofreadReplaceQuery,
+) -> bool {
+    let scope_msg = q.scope == "all" || q.scope == "message";
+    let scope_name = q.scope == "all" || q.scope == "name";
+
+    if q.only_trans {
+        if !line.effective_translated(disable_empty_validation) {
+            return false;
+        }
+        if scope_msg {
+            if let Some(tm) = line.trans_message.as_deref() {
+                if !tm.is_empty() && re.is_match(tm) {
+                    return true;
                 }
             }
         }
+        if scope_name {
+            if let Some(tn) = line.trans_name.as_deref() {
+                if !tn.is_empty() && re.is_match(tn) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
 
-        Ok(patches)
+    if scope_msg && !line.message.is_empty() && re.is_match(&line.message) {
+        return true;
+    }
+    if scope_name {
+        if let Some(nm) = line.name.as_deref() {
+            if !nm.is_empty() && re.is_match(nm) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Pure proofread replace-all over a mutable line slice.
+pub fn replace_lines(
+    lines: &mut [ProofreadLineInput],
+    disable_empty_validation: bool,
+    q: &ProofreadReplaceQuery,
+) -> Result<ProofreadReplaceResult, String> {
+    let re = compile_search_regex(&q.query, q.is_regex, q.is_case, q.is_exact)?;
+    let excluded: HashSet<u64> = q.excluded_line_nums.iter().copied().collect();
+
+    let mut patches = Vec::new();
+    let mut locked_skipped = 0usize;
+    for line in lines.iter_mut() {
+        if line.is_ilustrasi() || excluded.contains(&line.line_num) {
+            continue;
+        }
+        if line.human_locked {
+            if replace_query_matches(line, &re, disable_empty_validation, q) {
+                locked_skipped += 1;
+            }
+            continue;
+        }
+        if q.only_trans {
+            if !line.effective_translated(disable_empty_validation) {
+                continue;
+            }
+            let mut patch = ProofreadLinePatch {
+                line_num: line.line_num,
+                name: None,
+                message: None,
+                trans_name: None,
+                trans_message: None,
+            };
+            let mut changed = false;
+            if q.scope == "all" || q.scope == "message" {
+                if let Some(ref tm) = line.trans_message {
+                    if !tm.is_empty() && re.is_match(tm) {
+                        let next = replace_text(tm, &re, &q.replacement, q.is_regex, q.preserve_case);
+                        line.trans_message = Some(next.clone());
+                        patch.trans_message = Some(next);
+                        changed = true;
+                    }
+                }
+            }
+            if q.scope == "all" || q.scope == "name" {
+                if let Some(ref tn) = line.trans_name {
+                    if !tn.is_empty() && re.is_match(tn) {
+                        let next = replace_text(tn, &re, &q.replacement, q.is_regex, q.preserve_case);
+                        line.trans_name = Some(next.clone());
+                        patch.trans_name = Some(next);
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                patches.push(patch);
+            }
+        } else {
+            let mut patch = ProofreadLinePatch {
+                line_num: line.line_num,
+                name: None,
+                message: None,
+                trans_name: None,
+                trans_message: None,
+            };
+            let mut changed = false;
+            if (q.scope == "all" || q.scope == "message") && !line.message.is_empty() && re.is_match(&line.message) {
+                let next = replace_text(&line.message, &re, &q.replacement, q.is_regex, q.preserve_case);
+                line.message = next.clone();
+                patch.message = Some(next);
+                changed = true;
+            }
+            if q.scope == "all" || q.scope == "name" {
+                if let Some(ref nm) = line.name {
+                    if !nm.is_empty() && re.is_match(nm) {
+                        let next = replace_text(nm, &re, &q.replacement, q.is_regex, q.preserve_case);
+                        line.name = Some(next.clone());
+                        patch.name = Some(next);
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                patches.push(patch);
+            }
+        }
+    }
+
+    Ok(ProofreadReplaceResult {
+        patches,
+        locked_skipped,
+    })
+}
+
+impl ProofreadStoreInner {
+    fn search(&self, q: &ProofreadSearchQuery) -> Result<Vec<u64>, String> {
+        search_lines(&self.lines, self.disable_empty_validation, q)
+    }
+
+    fn replace_all(&mut self, q: &ProofreadReplaceQuery) -> Result<ProofreadReplaceResult, String> {
+        replace_lines(&mut self.lines, self.disable_empty_validation, q)
     }
 }
 
@@ -426,7 +654,7 @@ pub async fn native_proofread_replace_all(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, ProofreadState>,
     query: ProofreadReplaceQuery,
-) -> Result<Vec<ProofreadLinePatch>, String> {
+) -> Result<ProofreadReplaceResult, String> {
     ensure_main_window(&window)?;
     let inner = state.inner.clone();
     tokio::task::spawn_blocking(move || {
@@ -454,6 +682,7 @@ mod tests {
                     trans_message: Some("Halo dunia! HALO lagi, halo.".into()),
                     is_translated: true,
                     hidden: false,
+                    human_locked: false,
                     epub_img_src: None,
                 },
                 ProofreadLineInput {
@@ -464,6 +693,7 @@ mod tests {
                     trans_message: Some("Halo tersembunyi".into()),
                     is_translated: true,
                     hidden: true,
+                    human_locked: false,
                     epub_img_src: None,
                 },
             ],
@@ -495,10 +725,73 @@ mod tests {
                 excluded_line_nums: vec![2],
             })
             .unwrap();
-        assert_eq!(patches.len(), 1);
+        assert_eq!(patches.patches.len(), 1);
         assert_eq!(
-            patches[0].trans_message.as_deref(),
+            patches.patches[0].trans_message.as_deref(),
             Some("Hai dunia! HAI lagi, hai.")
         );
+    }
+
+    #[test]
+    fn replace_all_skips_human_locked_lines() {
+        let mut lines = vec![
+            ProofreadLineInput {
+                line_num: 1,
+                name: None,
+                message: "テスト".into(),
+                trans_name: None,
+                trans_message: Some("Halo terkunci".into()),
+                is_translated: true,
+                hidden: false,
+                human_locked: true,
+                epub_img_src: None,
+            },
+            ProofreadLineInput {
+                line_num: 2,
+                name: None,
+                message: "テスト".into(),
+                trans_name: None,
+                trans_message: Some("Halo normal".into()),
+                is_translated: true,
+                hidden: false,
+                human_locked: false,
+                epub_img_src: None,
+            },
+            ProofreadLineInput {
+                line_num: 3,
+                name: None,
+                message: "テスト".into(),
+                trans_name: None,
+                trans_message: Some("Tidak cocok".into()),
+                is_translated: true,
+                hidden: false,
+                human_locked: true,
+                epub_img_src: None,
+            },
+        ];
+
+        let result = replace_lines(
+            &mut lines,
+            false,
+            &ProofreadReplaceQuery {
+                query: "halo".into(),
+                replacement: "hai".into(),
+                is_regex: false,
+                is_case: false,
+                is_exact: false,
+                preserve_case: false,
+                only_trans: true,
+                scope: "message".into(),
+                excluded_line_nums: vec![],
+            },
+        )
+        .unwrap();
+
+        assert_eq!(result.locked_skipped, 1);
+        assert_eq!(result.patches.len(), 1);
+        assert_eq!(result.patches[0].line_num, 2);
+        assert_eq!(lines[0].trans_message.as_deref(), Some("Halo terkunci"));
+        assert_eq!(lines[1].trans_message.as_deref(), Some("hai normal"));
+        assert_eq!(lines[2].trans_message.as_deref(), Some("Tidak cocok"));
     }
 }

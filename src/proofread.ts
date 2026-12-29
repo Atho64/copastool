@@ -1,8 +1,15 @@
 // @module proofread.ts: find & replace / proofread modal.
 
 import { state, ui, getProofreadScroller, getMainScroller } from './state';
-import { isTranslated, isIlustrasiLine } from './state';
-import { escapeRegex, containsJapanese } from './string-utils';
+import { isTranslated } from './state';
+import { containsJapanese } from './string-utils';
+import {
+  buildSearchRegex,
+  searchLineNumsJs,
+  replaceAllLinesJs,
+} from './proofread-engine';
+
+export { buildSearchRegex };
 import { pushUndoSnapshot, openLineEditor, refreshAll, flashHint } from './render';
 import { queueAutoSave, openModal, closeModal } from './project';
 import { icon } from './icons';
@@ -67,13 +74,6 @@ export function onResetProofread(): void {
   ui.proofreadExactCheck.checked = false;
   ui.proofreadTranslatedOnlyCheck.checked = true;
   renderProofreadResults();
-}
-
-export function buildSearchRegex(query: string, isRegex: boolean, isCase: boolean, isExact: boolean, capture = false): RegExp {
-  let regexStr = isRegex ? query : escapeRegex(query);
-  if (isExact && !containsJapanese(query)) regexStr = `\\b(?:${regexStr})\\b`;
-  if (capture) regexStr = `(${regexStr})`;
-  return new RegExp(regexStr, isCase ? 'gu' : 'giu');
 }
 
 export function createHighlightedNodes(text: string, query: string, isRegex: boolean, isCase: boolean, isExact: boolean): Node {
@@ -242,30 +242,13 @@ export async function renderProofreadResults(preserveScroll = false): Promise<vo
         });
         if (seq !== proofreadSearchSeq) return;
         if (matchedNums !== null) {
-          state.proofreadMatches = [];
-          for (const num of matchedNums) {
-            const line = state.lineByNum.get(num);
-            if (!line) continue;
-            const dName = line.name || '';
-            const trans = isTranslated(line);
-            const fName = trans ? ((line.trans_name || '').trim() || line.name) : null;
-            state.proofreadMatches.push({
-              num: line.line_num,
-              file: line.file,
-              origName: dName,
-              origMsg: line.message,
-              transName: fName,
-              transMsg: line.trans_message,
-              isTrans: trans,
-              excluded: excludedLineNums.has(line.line_num),
-            });
-          }
+          state.proofreadMatches = enrichProofreadMatches(matchedNums);
           updateProofreadStatusUI();
           getProofreadScroller().setItems(state.proofreadMatches, preserveScroll);
           return;
         }
       }
-    } catch (err: any) {
+    } catch (err) {
       const msg = String(err || '');
       // Non-regex errors or JS-only regex features (e.g. lookahead) fall through to JS.
       if (!msg.includes('REGEX_COMPILE_ERROR')) {
@@ -276,55 +259,25 @@ export async function renderProofreadResults(preserveScroll = false): Promise<vo
 
   if (seq !== proofreadSearchSeq) return;
 
-  let regex: RegExp | null = null;
-  if (query) {
-    try {
-      regex = buildSearchRegex(query, isRegex, isCase, isExact);
-    } catch (e) {
-      state.proofreadMatches = [];
-      if (ui.proofreadStatus) ui.proofreadStatus.textContent = 'Pola Regex tidak valid.';
-      if (ui.proofreadExclusionActions) ui.proofreadExclusionActions.style.display = 'none';
-      getProofreadScroller().setItems([], preserveScroll);
-      return;
-    }
+  let matchedNums: number[];
+  try {
+    matchedNums = searchLineNumsJs(state.lines, {
+      query,
+      is_regex: isRegex,
+      is_case: isCase,
+      is_exact: isExact,
+      only_trans: onlyTrans,
+      is_jump: isJump,
+      scope,
+    }, Boolean(state.disableEmptyLineValidation));
+  } catch (e) {
+    state.proofreadMatches = [];
+    if (ui.proofreadStatus) ui.proofreadStatus.textContent = 'Pola Regex tidak valid.';
+    if (ui.proofreadExclusionActions) ui.proofreadExclusionActions.style.display = 'none';
+    getProofreadScroller().setItems([], preserveScroll);
+    return;
   }
-
-  state.proofreadMatches = [];
-  for (const line of state.lines) {
-    if (line._hidden) continue;
-    if (isIlustrasiLine(line)) continue; // image placeholders have no translatable text
-    if (onlyTrans && !isTranslated(line)) continue;
-    const dName = line.name || '';
-    let fName: string | null = null;
-    if (isTranslated(line)) fName = (line.trans_name || '').trim() || line.name;
-    if (query && regex) {
-      let isMatch = false;
-
-      // onlyTrans inverts the field set: true searches translated fields only,
-      // false searches originals only.
-      const searchOrigMsg   = !onlyTrans && (scope === 'all' || scope === 'message');
-      const searchTransMsg  =  onlyTrans && (scope === 'all' || scope === 'message');
-      const searchOrigName  = !onlyTrans && (scope === 'all' || scope === 'name');
-      const searchTransName =  onlyTrans && (scope === 'all' || scope === 'name');
-
-      const origNameForSearch = isJump ? `${line.line_num}. ${dName}` : dName;
-      const transNameForSearch = isJump ? `${line.line_num}. ${fName || dName}` : fName;
-
-      if (!isMatch && searchOrigMsg  && line.message)       { regex.lastIndex = 0; if (regex.test(line.message))       isMatch = true; }
-      if (!isMatch && searchTransMsg && line.trans_message) { regex.lastIndex = 0; if (regex.test(line.trans_message!)) isMatch = true; }
-      if (!isMatch && searchOrigName && origNameForSearch)  { regex.lastIndex = 0; if (regex.test(origNameForSearch))  isMatch = true; }
-      if (!isMatch && searchTransName && transNameForSearch){ regex.lastIndex = 0; if (regex.test(transNameForSearch)) isMatch = true; }
-
-      if (!isMatch) continue;
-    }
-
-    const isExcluded = excludedLineNums.has(line.line_num);
-    state.proofreadMatches.push({
-      num: line.line_num, file: line.file, origName: dName, origMsg: line.message,
-      transName: fName, transMsg: line.trans_message, isTrans: isTranslated(line),
-      excluded: isExcluded,
-    });
-  }
+  state.proofreadMatches = enrichProofreadMatches(matchedNums);
 
   updateProofreadStatusUI();
   getProofreadScroller().setItems(state.proofreadMatches, preserveScroll);
@@ -444,20 +397,26 @@ export function renderProofreadRow(r: ProofreadMatch): HTMLElement {
   return row;
 }
 
-function replaceWithPreserveCase(original: string, regex: RegExp, rep: string, preserveCase: boolean): string {
-  if (!preserveCase) return original.replace(regex, rep);
-  const singleRegex = new RegExp(regex.source, regex.flags.replace('g', ''));
-  return original.replace(regex, (match) => {
-    let replacedText = match.replace(singleRegex, rep);
-    if (replacedText === match && rep !== match) replacedText = rep;
-    if (match === match.toUpperCase() && match !== match.toLowerCase()) {
-      return replacedText.toUpperCase();
-    }
-    if (match.charAt(0) === match.charAt(0).toUpperCase() && match.charAt(0) !== match.charAt(0).toLowerCase()) {
-      return replacedText.charAt(0).toUpperCase() + replacedText.slice(1).toLowerCase();
-    }
-    return replacedText.toLowerCase();
-  });
+function enrichProofreadMatches(matchedNums: number[]): ProofreadMatch[] {
+  const matches: ProofreadMatch[] = [];
+  for (const num of matchedNums) {
+    const line = state.lineByNum.get(num);
+    if (!line) continue;
+    const dName = line.name || '';
+    const trans = isTranslated(line);
+    const fName = trans ? ((line.trans_name || '').trim() || line.name) : null;
+    matches.push({
+      num: line.line_num,
+      file: line.file,
+      origName: dName,
+      origMsg: line.message,
+      transName: fName,
+      transMsg: line.trans_message,
+      isTrans: trans,
+      excluded: excludedLineNums.has(line.line_num),
+    });
+  }
+  return matches;
 }
 
 export async function onProofreadReplaceAll(): Promise<void> {
@@ -478,13 +437,14 @@ export async function onProofreadReplaceAll(): Promise<void> {
   }
 
   let count = 0;
+  let lockedSkipped = 0;
   let ranNatively = false;
 
   if (isTauri()) {
     try {
       const ready = await ensureNativeProofreadIndex();
       if (ready) {
-        const patches = await nativeProofreadReplaceAll({
+        const result = await nativeProofreadReplaceAll({
           query,
           replacement: rep,
           is_regex: isRegex,
@@ -495,8 +455,10 @@ export async function onProofreadReplaceAll(): Promise<void> {
           scope,
           excluded_line_nums: Array.from(excludedLineNums),
         });
-        if (patches !== null) {
+        if (result !== null) {
           ranNatively = true;
+          lockedSkipped = result.lockedSkipped;
+          const patches = result.patches;
           if (patches.length > 0) {
             pushUndoSnapshot();
             for (const p of patches) {
@@ -511,7 +473,7 @@ export async function onProofreadReplaceAll(): Promise<void> {
           }
         }
       }
-    } catch (err: any) {
+    } catch (err) {
       const msg = String(err || '');
       if (!msg.includes('REGEX_COMPILE_ERROR')) {
         console.warn('[Proofread] Native Rust replace failed, falling back to JS:', err);
@@ -520,68 +482,42 @@ export async function onProofreadReplaceAll(): Promise<void> {
   }
 
   if (!ranNatively) {
-    let regex: RegExp;
     try {
-      regex = buildSearchRegex(query, isRegex, isCase, isExact);
+      buildSearchRegex(query, isRegex, isCase, isExact);
     } catch (e) { return alert('Format Regex tidak valid.'); }
 
     pushUndoSnapshot();
 
-    for (const line of state.lines) {
-      if (isIlustrasiLine(line)) continue;
-      if (excludedLineNums.has(line.line_num)) continue;
-
-      if (onlyTrans) {
-        if (!isTranslated(line)) continue;
-        let replaced = false;
-        if ((scope === 'all' || scope === 'message') && line.trans_message) {
-          regex.lastIndex = 0;
-          if (regex.test(line.trans_message)) {
-            line.trans_message = replaceWithPreserveCase(line.trans_message, regex, rep, preserveCase);
-            replaced = true;
-          }
-        }
-        if ((scope === 'all' || scope === 'name') && line.trans_name) {
-          regex.lastIndex = 0;
-          if (regex.test(line.trans_name)) {
-            line.trans_name = replaceWithPreserveCase(line.trans_name, regex, rep, preserveCase);
-            replaced = true;
-          }
-        }
-        if (replaced) count++;
-      } else {
-        let replaced = false;
-        if ((scope === 'all' || scope === 'message') && line.message) {
-          regex.lastIndex = 0;
-          if (regex.test(line.message)) {
-            line.message = replaceWithPreserveCase(line.message, regex, rep, preserveCase);
-            replaced = true;
-          }
-        }
-        if ((scope === 'all' || scope === 'name') && line.name) {
-          regex.lastIndex = 0;
-          if (regex.test(line.name)) {
-            line.name = replaceWithPreserveCase(line.name, regex, rep, preserveCase);
-            replaced = true;
-          }
-        }
-        if (replaced) count++;
-      }
-    }
+    const result = replaceAllLinesJs(state.lines, {
+      query,
+      replacement: rep,
+      is_regex: isRegex,
+      is_case: isCase,
+      is_exact: isExact,
+      preserve_case: preserveCase,
+      only_trans: onlyTrans,
+      scope,
+      excluded_line_nums: Array.from(excludedLineNums),
+    }, Boolean(state.disableEmptyLineValidation));
+    count = result.patches.length;
+    lockedSkipped = result.lockedSkipped;
     if (count > 0) proofreadDirty = true;
     else state.undoStack.pop();
   }
+
+  const excludedCount = excludedLineNums.size;
+  const skippedNotes: string[] = [];
+  if (excludedCount > 0) skippedNotes.push(`${excludedCount} baris dikecualikan/dilewati`);
+  if (lockedSkipped > 0) skippedNotes.push(`${lockedSkipped} baris human_locked dilewati`);
+  const skippedSuffix = skippedNotes.length > 0 ? ` (${skippedNotes.join(', ')})` : '';
 
   if (count > 0) {
     refreshAll();
     void renderProofreadResults(true);
     queueAutoSave();
-    const excludedCount = excludedLineNums.size;
-    if (excludedCount > 0) {
-      alert(`Replace All diterapkan pada ${count} baris teks (${excludedCount} baris dikecualikan/dilewati).`);
-    } else {
-      alert(`Replace All diterapkan pada ${count} baris teks.`);
-    }
+    alert(`Replace All diterapkan pada ${count} baris teks${skippedSuffix}.`);
+  } else if (lockedSkipped > 0) {
+    alert(`Tidak ada baris yang diubah${skippedSuffix}.`);
   } else {
     alert('Tidak ada kata yang cocok dengan pencarian.');
   }

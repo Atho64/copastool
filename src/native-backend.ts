@@ -212,6 +212,11 @@ export interface NativeProofreadLinePatch {
   trans_message?: string;
 }
 
+export interface NativeProofreadReplaceResult {
+  patches: NativeProofreadLinePatch[];
+  lockedSkipped: number;
+}
+
 export async function nativeProofreadSync(
   lines: Line[],
   disableEmptyValidation: boolean,
@@ -226,6 +231,7 @@ export async function nativeProofreadSync(
     trans_message: l.trans_message ?? null,
     is_translated: Boolean(l.is_translated),
     hidden: Boolean(l._hidden),
+    human_locked: Boolean(l.human_locked),
     epub_img_src: l.epub_img_src ?? null,
   }));
   return invoke<number>('native_proofread_sync', {
@@ -244,9 +250,9 @@ export async function nativeProofreadSearch(
 
 export async function nativeProofreadReplaceAll(
   query: NativeProofreadReplaceQuery,
-): Promise<NativeProofreadLinePatch[] | null> {
+): Promise<NativeProofreadReplaceResult | null> {
   const invoke = await getInvoke();
   if (!invoke) return null;
-  return invoke<NativeProofreadLinePatch[]>('native_proofread_replace_all', { query });
+  return invoke<NativeProofreadReplaceResult>('native_proofread_replace_all', { query });
 }
 
