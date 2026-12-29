@@ -25,6 +25,50 @@ let uiInitialized = false;
 let lastProgressAt = 0;
 let reviewLimit = 6;
 let reviewProject: string | null = null;
+let drawerReturnFocus: HTMLElement | null = null;
+const INSPECTOR_HIDDEN_KEY = 'cstl_chat_inspector_hidden';
+
+function isInspectorHidden(): boolean {
+  try {
+    return localStorage.getItem(INSPECTOR_HIDDEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setInspectorHidden(hidden: boolean): void {
+  try {
+    localStorage.setItem(INSPECTOR_HIDDEN_KEY, hidden ? '1' : '0');
+  } catch {
+    // Private mode can deny storage; the current session still reflects the choice.
+  }
+  applyInspectorPreference();
+}
+
+function applyInspectorPreference(): void {
+  const page = byId('chatPage');
+  if (!page) return;
+  page.classList.toggle('is-inspector-hidden', isInspectorHidden());
+  syncInspectorToggle();
+}
+
+function syncInspectorToggle(): void {
+  const page = byId('chatPage');
+  const btn = byId('btnChatInspector');
+  if (!page || !btn) return;
+  const drawerLayout = window.matchMedia('(max-width: 1120px)').matches;
+  const expanded = drawerLayout
+    ? page.classList.contains('inspector-open')
+    : !page.classList.contains('is-inspector-hidden');
+  btn.setAttribute('aria-expanded', String(expanded));
+  btn.setAttribute('aria-label', expanded ? 'Sembunyikan panel alat' : 'Tampilkan panel alat');
+  btn.title = expanded ? 'Sembunyikan panel alat' : 'Tampilkan panel alat';
+}
+
+function setChatBackdrop(visible: boolean): void {
+  const backdrop = byId('chatBackdrop');
+  if (backdrop) backdrop.hidden = !visible;
+}
 
 function hooks(): HarnessUiHooks {
   return globalThis as unknown as HarnessUiHooks;
@@ -55,6 +99,7 @@ export function showWorkspacePage(page: WorkspacePage): void {
     btnChat.setAttribute('aria-selected', String(page === 'chat'));
   }
   if (page === 'chat') {
+    applyInspectorPreference();
     const render = renderInitialChat;
     renderInitialChat = undefined;
     render?.();
@@ -86,6 +131,7 @@ function updateAttentionBadge(): void {
   const show = attention > 0 && currentPage !== 'chat';
   badge.style.display = show ? '' : 'none';
   badge.textContent = attention > 0 ? String(attention) : '';
+  badge.classList.toggle('is-zero', attention === 0);
 }
 
 export function renderHarnessPanel(): void {
@@ -274,23 +320,40 @@ function refreshHarnessUI(): void {
   scheduleDecisionLogRender();
 }
 
-function closeChatDrawers(): void {
+function closeChatDrawers(restoreFocus = false): void {
   const page = byId('chatPage');
   if (!page) return;
   page.classList.remove('rail-open', 'inspector-open');
+  setChatBackdrop(false);
   byId('btnChatRail')?.setAttribute('aria-expanded', 'false');
-  byId('btnChatInspector')?.setAttribute('aria-expanded', 'false');
+  syncInspectorToggle();
+  if (restoreFocus) {
+    const returnTo = drawerReturnFocus;
+    drawerReturnFocus = null;
+    returnTo?.focus();
+  }
 }
 
 function toggleDrawer(drawer: 'rail' | 'inspector'): void {
   const page = byId('chatPage');
   if (!page) return;
+  if (drawer === 'inspector' && !window.matchMedia('(max-width: 1120px)').matches) {
+    setInspectorHidden(!isInspectorHidden());
+    closeChatDrawers();
+    byId('btnChatInspector')?.focus();
+    return;
+  }
+  if (drawer === 'rail' && !window.matchMedia('(max-width: 760px)').matches) return;
   const cls = drawer === 'rail' ? 'rail-open' : 'inspector-open';
   const willOpen = !page.classList.contains(cls);
-  page.classList.remove('rail-open', 'inspector-open');
-  if (willOpen) page.classList.add(cls);
-  byId('btnChatRail')?.setAttribute('aria-expanded', String(willOpen && drawer === 'rail'));
-  byId('btnChatInspector')?.setAttribute('aria-expanded', String(willOpen && drawer === 'inspector'));
+  if (willOpen) drawerReturnFocus = byId(drawer === 'rail' ? 'btnChatRail' : 'btnChatInspector');
+  closeChatDrawers();
+  if (!willOpen) return;
+  page.classList.add(cls);
+  setChatBackdrop(true);
+  syncInspectorToggle();
+  const closeBtn = byId(drawer === 'rail' ? 'btnChatRailClose' : 'btnChatInspectorClose');
+  closeBtn?.focus();
 }
 
 export function initHarnessUI(): void {
@@ -310,8 +373,27 @@ export function initHarnessUI(): void {
   byId('btnChatDecisionsRefresh')?.addEventListener('click', renderHarnessDecisionLog);
   byId('btnChatRail')?.addEventListener('click', () => toggleDrawer('rail'));
   byId('btnChatInspector')?.addEventListener('click', () => toggleDrawer('inspector'));
+  byId('btnChatRailClose')?.addEventListener('click', () => closeChatDrawers(true));
+  byId('btnChatInspectorClose')?.addEventListener('click', () => {
+    if (!window.matchMedia('(max-width: 1120px)').matches) {
+      setInspectorHidden(true);
+      byId('btnChatInspector')?.focus();
+      return;
+    }
+    closeChatDrawers(true);
+  });
+  byId('chatBackdrop')?.addEventListener('click', () => closeChatDrawers(true));
+  document.addEventListener('cstl:inspector-preference', applyInspectorPreference);
+  window.matchMedia('(max-width: 1120px)').addEventListener('change', () => {
+    closeChatDrawers();
+    applyInspectorPreference();
+  });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && currentPage === 'chat') closeChatDrawers();
+    if (e.key !== 'Escape' || currentPage !== 'chat') return;
+    const page = byId('chatPage');
+    if (page?.classList.contains('rail-open') || page?.classList.contains('inspector-open')) {
+      closeChatDrawers(true);
+    }
   });
   byId('harnessDecisionLog')?.addEventListener('click', (e) => {
     const target = (e.target as HTMLElement | null)?.closest('.gate-line-link') as HTMLElement | null;
@@ -319,6 +401,7 @@ export function initHarnessUI(): void {
   });
 
   showWorkspacePage('editor');
+  applyInspectorPreference();
   renderHarnessPanel();
   renderDecisionLog();
   void initSkillsAndMcpSettings();

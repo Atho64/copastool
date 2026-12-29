@@ -201,11 +201,12 @@ export function renderSessionList(
     nameBtn.textContent = s.name === 'Sesi baru' ? t(s.name) : s.name;
     nameBtn.addEventListener('click', () => callbacks.onSwitch(s.id));
 
-    nameBtn.addEventListener('dblclick', () => {
+    const startRename = () => {
       const input = document.createElement('input');
       input.className = 'text-input agent-session-rename';
       input.value = s.name;
       input.maxLength = 60;
+      input.setAttribute('aria-label', t('Nama sesi'));
       nameBtn.replaceWith(input);
       input.focus();
       input.select();
@@ -218,6 +219,18 @@ export function renderSessionList(
         if ((e as KeyboardEvent).key === 'Enter') { e.preventDefault(); input.blur(); }
         if ((e as KeyboardEvent).key === 'Escape') input.value = s.name;
       });
+    };
+    nameBtn.addEventListener('dblclick', startRename);
+
+    const renameBtn = document.createElement('button');
+    renameBtn.type = 'button';
+    renameBtn.className = 'icon-btn agent-session-rename-btn';
+    renameBtn.title = t('Ganti nama sesi');
+    renameBtn.setAttribute('aria-label', t('Ganti nama sesi "{name}"', { name: s.name }));
+    renameBtn.innerHTML = '<svg class="lucide-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+    renameBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      startRename();
     });
 
     const delBtn = document.createElement('button');
@@ -259,7 +272,7 @@ export function renderSessionList(
     const copy = document.createElement('div');
     copy.className = 'agent-session-copy';
     copy.append(nameBtn, meta);
-    row.append(copy, delBtn);
+    row.append(copy, renameBtn, delBtn);
     container.appendChild(row);
   }
 }

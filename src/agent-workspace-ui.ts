@@ -274,7 +274,7 @@ function renderWorkspace(): void {
   if (history) history.hidden = !!focused;
   if (conversation) conversation.hidden = !focused;
   const gateArea = byId('agentGateArea');
-  if (gateArea) gateArea.hidden = !!focused;
+  if (gateArea) gateArea.hidden = !!focused && !gateArea.querySelector('.gate-card');
   const back = byId('btnAgentBack');
   if (back) back.hidden = !focused;
   const clearChat = byId('btnAgentClear');

@@ -113,6 +113,7 @@ export function requestApprovalCard(req: ApprovalCardRequest): Promise<SkillAppr
     actions.append(allow, deny);
     card.appendChild(actions);
 
+    area.hidden = false;
     area.style.display = 'flex';
     area.appendChild(card);
     const hook = globalThis as unknown as { __cstlOpenChatForGate?: () => void };

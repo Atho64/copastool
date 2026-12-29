@@ -162,6 +162,14 @@ export function onOpenSettings(tabName: SettingsTabName = 'general'): void {
   if (ui.settingsDisableEmptyLineValidation) (ui.settingsDisableEmptyLineValidation as HTMLInputElement).checked = !!state.disableEmptyLineValidation;
   if (ui.settingsShowFurigana) (ui.settingsShowFurigana as HTMLInputElement).checked = !!state.showFurigana;
   if (ui.settingsFuriganaType) (ui.settingsFuriganaType as HTMLSelectElement).value = state.furiganaType || 'hiragana';
+  const hideInspector = document.getElementById('settingsHideChatInspector') as HTMLInputElement | null;
+  if (hideInspector) {
+    try {
+      hideInspector.checked = localStorage.getItem('cstl_chat_inspector_hidden') === '1';
+    } catch {
+      hideInspector.checked = false;
+    }
+  }
   if (ui.settingsFontSize) (ui.settingsFontSize as HTMLInputElement).value = String(state.fontSize || 14);
   if (ui.settingsCheckKanaResidue) (ui.settingsCheckKanaResidue as HTMLInputElement).checked = !!state.checkKanaResidue;
   if (ui.settingsCheckSimilarity) {
@@ -349,6 +357,16 @@ export function onSavePromptSettings(): void {
 
   if (ui.settingsGlossaryInput) {
     state.glossaryText = (ui.settingsGlossaryInput as HTMLTextAreaElement).value.trim();
+  }
+
+  const hideInspector = document.getElementById('settingsHideChatInspector') as HTMLInputElement | null;
+  if (hideInspector) {
+    try {
+      localStorage.setItem('cstl_chat_inspector_hidden', hideInspector.checked ? '1' : '0');
+    } catch {
+      // The event still applies the choice for this session.
+    }
+    document.dispatchEvent(new CustomEvent('cstl:inspector-preference', { detail: hideInspector.checked }));
   }
 
   import('./ai-check').then(m => m.renderAiCheckSettingsUI()).catch(() => {});

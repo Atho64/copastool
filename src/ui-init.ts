@@ -1468,7 +1468,6 @@ if (ui.settingsCheckSimilarity) {
     // steering message instead.
     const sendBtn = ui.btnAgentSend as HTMLButtonElement | null;
     const stopBtn = ui.btnAgentStop as HTMLButtonElement | null;
-    if (sendBtn) sendBtn.disabled = true;
     if (stopBtn) stopBtn.style.display = '';
     import('./harness-ui').then(m => m.renderHarnessPanel()).catch(() => {});
 
@@ -1577,6 +1576,7 @@ if (ui.settingsCheckSimilarity) {
   });
   ui.agentInput?.addEventListener('keydown', (e: Event) => {
     const ke = e as KeyboardEvent;
+    if (ke.isComposing || ke.keyCode === 229) return;
     if (ke.key === 'Enter' && !ke.shiftKey) {
       ke.preventDefault();
       doAgentSend();
