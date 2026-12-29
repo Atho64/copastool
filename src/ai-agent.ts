@@ -2203,7 +2203,7 @@ export async function updateTokenMeter(): Promise<void> {
     const pct = Math.min(100, Math.round((used / window) * 100));
     const fmt = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : String(n);
     el.textContent = `${fmt(used)} / ${fmt(window)} (${pct}%)`;
-    el.style.color = pct > 90 ? 'var(--danger)' : pct > 70 ? 'var(--warning, #c98a12)' : 'var(--muted)';
+    el.style.color = pct > 90 ? 'var(--danger-text)' : pct > 70 ? 'var(--warning-text)' : 'var(--muted)';
   } catch { el.textContent = '-'; }
 }
 

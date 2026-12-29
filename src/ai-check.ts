@@ -709,7 +709,7 @@ function renderDiff(oldText: string, newText: string): HTMLElement {
       s.style.color = 'var(--muted)';
     } else if (part.type === 'add') {
       s.style.textDecoration = 'underline';
-      s.style.color = 'var(--primary)';
+      s.style.color = 'var(--primary-text)';
       s.style.fontWeight = '600';
     }
     span.appendChild(s);

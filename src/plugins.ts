@@ -2947,7 +2947,7 @@ export const PluginUI = {
       groupHead.className = 'section-label mt-2 mb-2';
       groupHead.style.fontWeight = '700';
       groupHead.style.fontSize = '11.5px';
-      groupHead.style.color = 'var(--primary)';
+      groupHead.style.color = 'var(--primary-text)';
       groupHead.textContent = 'Setelan bersama (global & semua project)';
       form.append(groupHead);
       for (const s of sharedFields) form.appendChild(buildFieldRow(s, sharedMerged));

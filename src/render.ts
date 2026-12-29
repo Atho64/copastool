@@ -369,7 +369,7 @@ export function renderMainRow(rowData: DisplayRow, recycledRow?: HTMLElement): H
     const label = document.createElement('div');
     label.className = 'mono grow';
     label.style.fontWeight = '700';
-    label.style.color = 'var(--primary)';
+    label.style.color = 'var(--primary-text)';
     label.textContent = `File: ${rowData.file}`;
     row.append(cb, label);
   } else {

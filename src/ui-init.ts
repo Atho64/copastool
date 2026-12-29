@@ -1541,7 +1541,7 @@ if (ui.settingsCheckSimilarity) {
       const aborted = e?.name === 'AiAbortError' || /dibatalkan/i.test(String(e?.message || ''));
       respDiv.className = 'agent-msg system';
       respDiv.classList.remove('streaming');
-      respDiv.style.color = aborted ? '' : 'var(--danger)';
+      respDiv.style.color = aborted ? '' : 'var(--danger-text)';
       respDiv.textContent = aborted
         ? 'Dibatalkan.'
         : `Error: ${e.message}`;

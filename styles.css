@@ -6720,3 +6720,54 @@ input[type="search"]:focus-visible {
   .panel-header .current-file-bar .cfb-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
   .status-bar { white-space: normal; overflow: visible; line-height: 1.45; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
 }
+
+/* Status text variants keep at least 4.5:1 against dark surfaces. */
+:root {
+  --primary-text: color-mix(in srgb, var(--primary) 55%, var(--text));
+  --success-text: color-mix(in srgb, var(--success) 55%, var(--text));
+  --danger-text: color-mix(in srgb, var(--danger) 55%, var(--text));
+  --warning-text: color-mix(in srgb, var(--warning) 72%, var(--text));
+}
+.hero-badge,
+.text-content .file-meta,
+.text-content .original rt,
+.agent-line-link,
+.agent-session-name:hover,
+.agent-diff-add,
+.ai-check-title,
+.bookmark-line-badge,
+.gate-line-link,
+.gate-badge,
+.agent-question-answered,
+.agent-plan-title,
+.agent-report > summary::marker,
+.agent-expand,
+.agent-collapse,
+.agent-markdown a,
+.skill-badge.is-primary,
+.skill-badge.is-builtin,
+.harness-status-badge.is-running,
+.workflow-state.is-busy,
+.tutorial-kicker,
+.file-list-item .btn-file-jump:hover:not(:disabled) {
+  color: var(--primary-text) !important;
+}
+.status-toast,
+.skill-badge.is-custom,
+.inspector-skill-status.is-on,
+.workflow-state.is-ready,
+.harness-status-badge.is-completed {
+  color: var(--success-text) !important;
+}
+.text-danger,
+.app-context-menu-item.danger,
+.gate-issue-badge.is-error,
+.harness-status-badge.is-error,
+.btn-danger-outline,
+.dashboard-empty.is-error .dashboard-empty-title,
+.workspace-ai-tabs .btn.text-danger,
+.workspace-ai-tabs .btn.btn-danger {
+  color: var(--danger-text) !important;
+}
+.settings-section-title,
+.settings-section-title .lucide-icon { color: var(--text); }
