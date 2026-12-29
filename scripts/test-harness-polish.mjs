@@ -847,6 +847,39 @@ async function main() {
     check(stopLogs.length >= 5 && stopLogs.every(d => d.data?.reason), 'abnormal stops recorded in harness decisionLog with reason code');
   }
 
+  section('Stop actions and native tool pairing');
+  {
+    const env = createRuntime(makeDocument());
+    const agent = env.load('ai-agent');
+    const api = env.load('ai-client');
+    const requests = [];
+    const updates = () => {};
+    api.chatCompletionStructured = async messages => {
+      requests.push(JSON.parse(JSON.stringify(messages)));
+      if (requests.length === 1) {
+        return { text: '', toolCalls: [
+          { name: 'getGlossary', id: 'known', arguments: {} },
+          { name: 'getProjectStats', arguments: {} },
+        ] };
+      }
+      if (requests.length === 2) throw new api.ApiHttpError(503, 'Unavailable');
+      return { text: 'Lanjut tanpa mengulang tool.', toolCalls: [], finishReason: 'stop' };
+    };
+    const stop = await agent.sendAgentMessage('Periksa glosarium', updates);
+    check(stop.action === 'retry' && requests[1].some(m => m.content.includes('Tool "getGlossary" result:'))
+      && requests[1].every(m => !m._nativeToolCalls && !m._toolCallId),
+      'one missing ID falls back for the whole native batch and retains every tool result');
+    const retried = await agent.sendAgentMessage('', updates, { retry: true });
+    check(retried.reason === 'completed' && JSON.stringify(requests[1]) === JSON.stringify(requests[2])
+      && agent.chatHistory.filter(m => m.role === 'user' && !m._internal).length === 1,
+      'transient retry resumes from the failed provider request without replaying tools or duplicating the prompt');
+    for (const status of [401, 403, 400]) {
+      api.chatCompletionStructured = async () => { throw new api.ApiHttpError(status, 'Rejected'); };
+      const result = await agent.sendAgentMessage('Periksa API', updates);
+      check(result.action === (status === 400 ? undefined : 'api_settings'), `HTTP ${status} exposes the appropriate stop action`);
+    }
+  }
+
   section('Compaction failure resilience');
   {
     state.aiContextWindow = 150; // tiny window forces >75% threshold

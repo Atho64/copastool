@@ -3373,8 +3373,10 @@ h3 .lucide-icon { width: 18px; height: 18px; vertical-align: -3px; margin-right:
 }
 .agent-history .agent-branch-action:is(:hover, :focus-visible) { background: var(--surface-2); color: var(--text); }
 .agent-history .agent-branch-action:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+#agentChatHistory .agent-stop-warning { color: var(--warning-text); }
+.agent-stop-action { display: flex; margin-top: 8px; }
 @media (pointer: coarse) {
-  #btnClearAiCache { min-height: 44px; }
+  #btnClearAiCache, .agent-stop-action { min-height: 44px; }
   .agent-history .agent-msg:has(> .agent-branch-action) { min-height: 48px; padding-inline-end: 48px; }
   .agent-history .agent-branch-action { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
 }

@@ -23,7 +23,9 @@ import { resolveRoleTargets } from './model-roles';
 
 import {
   chatCompletion,
+  canPairNativeToolCalls,
   describeModelFallback,
+  isTransientError,
   captureAbortScope,
   isAbortScopeCancelled,
   stripThinkingTagsForStream,
@@ -38,6 +40,7 @@ import {
   isContentBlockReason,
   isTokenLimitFinish,
   type AgentRunSummary,
+  type AgentStopAction,
   type AgentStopReason,
 } from './agent-stop';
 import { computeCacheHitRatePct } from './ai-cache';
@@ -542,8 +545,8 @@ function attachBranchAction(el: HTMLElement, message: ChatMessage): void {
   el.appendChild(action);
 }
 
-export function attachLatestBranchActions(user: HTMLElement, reply: HTMLElement, text: string): void {
-  for (let i = chatHistory.length - 1; i >= 0; i--) {
+export function attachLatestBranchActions(user: HTMLElement | null, reply: HTMLElement, text: string): void {
+  if (user) for (let i = chatHistory.length - 1; i >= 0; i--) {
     const m = chatHistory[i];
     if (m.role === 'user' && !m._internal && !m._displayOnly && m.content === text) {
       attachBranchAction(user, m);
@@ -588,8 +591,7 @@ export function renderChatHistory(): void {
   }
   if (lastAgentRunSummary?.reason && lastAgentRunSummary.reason !== 'completed') {
     const stop = document.createElement('div');
-    stop.className = 'agent-msg system';
-    stop.textContent = lastAgentRunSummary.message;
+    renderAgentStopNotice(stop, lastAgentRunSummary);
     historyEl.appendChild(stop);
     hasContent = true;
   }
@@ -2522,11 +2524,35 @@ export function getLastAgentRunSummary(): AgentRunSummary | null {
   return lastAgentRunSummary;
 }
 
-function summarizeErrorForStop(err: unknown): { reason: AgentStopReason; detail: string } {
+export function renderAgentStopNotice(node: HTMLElement, summary: AgentRunSummary): void {
+  node.className = 'agent-msg system agent-stop-notice';
+  node.dataset.stopReason = summary.reason;
+  node.textContent = summary.message;
+  if (summary.reason !== 'user_cancelled') node.classList.add('agent-stop-warning');
+  if (!summary.action) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn btn-outline btn-sm agent-stop-action';
+  if (summary.action === 'api_settings') {
+    button.textContent = t('Buka Pengaturan API');
+    button.addEventListener('click', async () => (await import('./auto-translate')).onOpenApiSettings());
+  } else {
+    button.classList.add('agent-stop-retry');
+    button.textContent = t('Coba lagi');
+    button.addEventListener('click', () => {
+      if (lastAgentRunSummary !== summary || isAgentRunning()) return;
+      button.disabled = true;
+      node.dispatchEvent(new Event('cstl:retry-agent', { bubbles: true }));
+    });
+  }
+  node.appendChild(button);
+}
+
+function summarizeErrorForStop(err: unknown): { reason: AgentStopReason; detail: string; action?: AgentStopAction } {
   const obj = err !== null && typeof err === 'object' ? err as Record<string, unknown> : {};
   const detail = String(obj.message || err || 'Kesalahan tidak dikenal.');
   if (obj.name === 'AiAbortError') {
-    if (obj.reason === 'timeout') return { reason: 'idle_timeout', detail };
+    if (obj.reason === 'timeout') return { reason: 'idle_timeout', detail, action: 'retry' };
     return { reason: 'user_cancelled', detail: 'Dibatalkan oleh pengguna.' };
   }
   if (obj.emptyResponse) {
@@ -2536,14 +2562,25 @@ function summarizeErrorForStop(err: unknown): { reason: AgentStopReason; detail:
     return { reason: 'empty_response', detail: emptyResponseGuidance({ finishReason: obj.finishReason }) };
   }
   if (/preview mutasi|permintaan persetujuan.*batal/i.test(detail)) return { reason: 'gate_cancelled', detail };
-  return { reason: 'provider_error', detail };
+  const auth = obj.status === 401 || obj.status === 403;
+  return { reason: 'provider_error', detail, action: auth ? 'api_settings' : isTransientError(err) ? 'retry' : undefined };
 }
 
 export async function sendAgentMessage(
   userMessage: string,
   onUpdate: (msg: string, role: 'assistant' | 'system', meta?: { streaming?: boolean; thinking?: boolean; artifact?: AgentArtifactMeta; comment?: boolean; toolActivity?: boolean; stopReason?: AgentStopReason }) => void,
+  options: { retry?: boolean } = {},
 ): Promise<AgentRunSummary> {
   if (isAgentRunning()) throw new Error('Agent masih berjalan.');
+  if (options.retry) {
+    if (lastAgentRunSummary?.action !== 'retry') throw new Error('Tidak ada permintaan sementara yang bisa dicoba ulang.');
+    for (let i = chatHistory.length - 1; i >= 0; i--) {
+      const message = chatHistory[i];
+      if (message.role !== 'user' || message._internal || message._displayOnly) continue;
+      userMessage = message.content;
+      break;
+    }
+  }
   if (projectIsClosing()) throw new Error('Proyek sedang ditutup.');
   if (activeArchive(state.currentProjectId)) ensureActiveSession();
   setAgentRunning(true);
@@ -2552,13 +2589,13 @@ export async function sendAgentMessage(
   let loopCount = 0;
   let summary: AgentRunSummary | null = null;
   let lastDetail = '';
-  const finishRun = (reason: AgentStopReason, detail = '', overrides?: { silent?: boolean }): AgentRunSummary => {
+  const finishRun = (reason: AgentStopReason, detail = '', overrides?: { silent?: boolean; action?: AgentStopAction }): AgentRunSummary => {
     const message = describeStopReason(reason, {
       detail: detail || lastDetail,
       maxTurns: reason === 'iteration_limit' ? maxLoops : undefined,
       malformedCount: reason === 'malformed_limit' ? malformedCount : undefined,
     });
-    const item: AgentRunSummary = { reason, detail, message, loopCount };
+    const item: AgentRunSummary = { reason, detail, message, loopCount, ...(overrides?.action ? { action: overrides.action } : {}) };
     summary = item;
     lastAgentRunSummary = item;
     if (reason !== 'completed') failActivePlanStep(message);
@@ -2583,8 +2620,10 @@ export async function sendAgentMessage(
       return finishRun('compaction_error', err instanceof Error ? err.message : String(err));
     }
 
-    chatHistory.push({ role: 'user', content: userMessage });
-    saveChatHistory();
+    if (!options.retry) {
+      chatHistory.push({ role: 'user', content: userMessage });
+      saveChatHistory();
+    }
 
     const configuredTurns = Math.floor(Number(state.agentMaxTurns));
     maxLoops = configuredTurns === 0 || !Number.isFinite(configuredTurns)
@@ -2694,22 +2733,19 @@ export async function sendAgentMessage(
         }
         const classified = summarizeErrorForStop(e);
         lastDetail = classified.detail;
-        return finishRun(classified.reason, classified.detail);
+        return finishRun(classified.reason, classified.detail, classified);
       }
 
       const hasInvalidNativeArgs = nativeToolCalls.some(call => call.argumentsInvalid === true);
       const finishIsLength = isTokenLimitFinish(finishReason);
       const finishIsBlock = isContentBlockReason(finishReason);
-      const validNativeCalls = hasInvalidNativeArgs ? [] : nativeToolCalls.map(call => ({
-        ...call,
-        id: call.id || `call_${loopCount}_${Math.random().toString(36).slice(2, 10)}`,
-      }));
+      const validNativeCalls = hasInvalidNativeArgs ? [] : nativeToolCalls;
 
       if (finishIsBlock && !hasInvalidNativeArgs) {
         return finishRun('content_block', `finish_reason: ${finishReason}`);
       }
 
-      const { parsed, malformed, comment } = splitAgentTurn(responseText, hasInvalidNativeArgs ? [] : validNativeCalls, nativeToolsActive);
+      const { parsed, malformed, comment } = splitAgentTurn(responseText, validNativeCalls, nativeToolsActive);
       if (comment) {
         chatHistory.push({ role: 'assistant', content: comment, _displayOnly: true });
         onUpdate(comment, 'assistant', { comment: true });
@@ -2744,7 +2780,7 @@ export async function sendAgentMessage(
       }
 
       malformedCount = 0;
-      const useNativeProtocol = validNativeCalls.length > 0 && validNativeCalls.length === parsed?.calls.length;
+      const useNativeProtocol = canPairNativeToolCalls(validNativeCalls, parsed?.calls.length ?? 0);
       const assistantTurn: ChatMessage = {
         role: 'assistant',
         content: responseText || (validNativeCalls.length
@@ -2847,10 +2883,10 @@ export async function sendAgentMessage(
     if (cancelled()) return finishRun('user_cancelled');
     const classified = summarizeErrorForStop(err);
     lastDetail = classified.detail;
-    return finishRun(classified.reason, classified.detail);
+    return finishRun(classified.reason, classified.detail, classified);
   } finally {
-    const finalSummary = lastAgentRunSummary;
-    if (finalSummary && finalSummary.reason !== 'completed' && finalSummary.loopCount === loopCount) {
+    const finalSummary = summary as AgentRunSummary | null;
+    if (finalSummary && finalSummary.reason !== 'completed') {
       try {
         logDecision({
           actor: 'system',
@@ -2861,7 +2897,6 @@ export async function sendAgentMessage(
         });
       } catch { /* decision log must never break chat cleanup */ }
     }
-    void summary;
     const pending = drainSteerMessages();
     if (pending) {
       // Do not silently swallow a mid-run steering message typed right before

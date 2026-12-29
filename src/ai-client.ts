@@ -42,6 +42,16 @@ interface ModelTarget extends ApiConfig {
   params: RequestParameters;
 }
 
+export function canPairNativeToolCalls(calls: readonly ToolCallRequest[], expectedCount: number): boolean {
+  if (!calls.length || calls.length !== expectedCount) return false;
+  const ids = new Set<string>();
+  for (const call of calls) {
+    if (!call.id?.trim() || ids.has(call.id)) return false;
+    ids.add(call.id);
+  }
+  return true;
+}
+
 export type StreamDeltaCallback = (delta: string, fullText: string) => void;
 export type ReasoningDeltaCallback = (delta: string, fullReasoning: string) => void;
 

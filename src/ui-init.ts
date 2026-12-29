@@ -1382,14 +1382,15 @@ if (ui.settingsCheckSimilarity) {
     renderAgentMemoryList();
   });
 
-  const doAgentSend = async () => {
+  const doAgentSend = async (retry = false) => {
     const input = ui.agentInput as HTMLTextAreaElement;
-    const text = input.value.trim();
-    if (!text) return;
+    const text = retry ? '' : input.value.trim();
+    if (!retry && !text) return;
 
     const subagentMod = await import('./agent-subagent');
     const focusedRunId = getFocusedSubagentRunId();
     if (focusedRunId) {
+      if (retry) return;
       const run = subagentMod.listSubagentRuns().find(item => item.id === focusedRunId);
       const question = run?.entries.find(entry => entry.questionId && !entry.answer);
       if (question?.questionId) {
@@ -1403,7 +1404,7 @@ if (ui.settingsCheckSimilarity) {
 
     // A main-agent question is waiting: forward the typed text as the answer to
     // that exact question id, ahead of steering.
-    if (subagentMod.hasPendingSubagentQuestion()) {
+    if (!retry && subagentMod.hasPendingSubagentQuestion()) {
       const gateArea = document.getElementById('agentGateArea');
       const mainCard = gateArea?.querySelector('.gate-question-card:not([data-answered])')
         || ui.agentChatHistory?.querySelector('.agent-question-card:not([data-answered])')
@@ -1423,6 +1424,7 @@ if (ui.settingsCheckSimilarity) {
     // Agent working: this is a STEERING message, not a new turn.
     const steerMod = await import('./agent-plan');
     if (steerMod.isAgentRunning()) {
+      if (retry) return;
       input.value = '';
       if (steerMod.queueSteerMessage(text)) {
         (await import('./ai-agent')).recordSteering(text);
@@ -1436,26 +1438,28 @@ if (ui.settingsCheckSimilarity) {
       return;
     }
 
-    input.value = '';
+    const agentMod = await import('./ai-agent');
+    if (retry && agentMod.getLastAgentRunSummary()?.action !== 'retry') return;
 
     const historyEl = ui.agentChatHistory as HTMLElement;
     historyEl.querySelector('.agent-welcome')?.remove();
-    const userDiv = document.createElement('div');
-    userDiv.className = 'agent-msg user';
-    userDiv.textContent = text;
-    historyEl.appendChild(userDiv);
-    historyEl.scrollTop = historyEl.scrollHeight;
+    historyEl.querySelectorAll('.agent-stop-retry').forEach(button => button.remove());
+    const userDiv = retry ? null : document.createElement('div');
+    if (userDiv) {
+      input.value = '';
+      userDiv.className = 'agent-msg user';
+      userDiv.textContent = text;
+      historyEl.appendChild(userDiv);
+    }
 
     let respDiv = document.createElement('div');
     respDiv.className = 'agent-msg system';
-    respDiv.textContent = 'Agent is thinking...';
+    respDiv.textContent = retry ? 'Mencoba lagi…' : 'Memproses…';
     historyEl.appendChild(respDiv);
     historyEl.scrollTop = historyEl.scrollHeight;
 
-    const agentMod = await import('./ai-agent');
     agentMod.ensureActiveSession();
-    const sendAgentMessage = agentMod.sendAgentMessage;
-    const { setAgentMessageHtml, createStreamThrottle } = await import('./ai-agent');
+    const { sendAgentMessage, setAgentMessageHtml, createStreamThrottle, renderAgentStopNotice } = agentMod;
 
     // The input stays ENABLED while the agent runs: typing mid-run queues a
     // steering message instead.
@@ -1476,7 +1480,7 @@ if (ui.settingsCheckSimilarity) {
     };
 
     try {
-      await sendAgentMessage(text, (msg, role, meta) => {
+      const summary = await sendAgentMessage(text, (msg, role, meta) => {
         // A tool may have appended a plan or question after the status placeholder.
         if (respDiv.parentNode === historyEl && respDiv.nextElementSibling && respDiv.classList.contains('system')) {
           historyEl.appendChild(respDiv);
@@ -1517,15 +1521,6 @@ if (ui.settingsCheckSimilarity) {
         if (!meta?.streaming) {
           paint.cancel();
           setAgentMessageHtml(respDiv, msg, false);
-          if (meta?.stopReason && meta.stopReason !== 'completed') {
-            respDiv.dataset.stopReason = meta.stopReason;
-            respDiv.classList.add('agent-stop-notice');
-            if (meta.stopReason !== 'user_cancelled') respDiv.style.color = 'var(--warning-text, var(--danger-text))';
-          } else {
-            delete respDiv.dataset.stopReason;
-            respDiv.classList.remove('agent-stop-notice');
-            respDiv.style.color = '';
-          }
           historyEl.scrollTop = historyEl.scrollHeight;
           return;
         }
@@ -1533,8 +1528,9 @@ if (ui.settingsCheckSimilarity) {
           setAgentMessageHtml(respDiv, msg, true);
           historyEl.scrollTop = historyEl.scrollHeight;
         });
-      });
+      }, { retry });
       respDiv.classList.remove('streaming');
+      if (summary.reason !== 'completed') renderAgentStopNotice(respDiv, summary);
     } catch (e: unknown) {
       const errObj = e && typeof e === 'object' ? e as { name?: unknown; reason?: unknown; message?: unknown } : {};
       const isUserCancel = (errObj.name === 'AiAbortError' && errObj.reason !== 'timeout') || /dibatalkan/i.test(String(errObj.message || ''));
@@ -1553,7 +1549,7 @@ if (ui.settingsCheckSimilarity) {
       if (stopBtn) stopBtn.style.display = 'none';
       input.focus();
       import('./ai-agent').then(m => {
-        if (userDiv.isConnected) m.attachLatestBranchActions(userDiv, respDiv, text);
+        if (respDiv.isConnected) m.attachLatestBranchActions(userDiv, respDiv, text);
         void m.updateTokenMeter();
       }).catch(() => {});
       import('./harness-ui').then(m => m.renderHarnessPanel()).catch(() => {});
@@ -1602,7 +1598,8 @@ if (ui.settingsCheckSimilarity) {
       send.disabled = input.disabled = false;
     }
   });
-  ui.btnAgentSend?.addEventListener('click', doAgentSend);
+  ui.btnAgentSend?.addEventListener('click', () => { void doAgentSend(); });
+  ui.agentChatHistory?.addEventListener('cstl:retry-agent', () => { void doAgentSend(true); });
   // Stop is scoped to the Chat run and its subagents. Auto Translate / Auto
   // Glossary running in their own scopes are never cancelled by this button.
   ui.btnAgentStop?.addEventListener('click', () => {

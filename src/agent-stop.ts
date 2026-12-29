@@ -16,11 +16,14 @@ export type AgentStopReason =
   | 'gate_cancelled'
   | 'loop_guard';
 
+export type AgentStopAction = 'api_settings' | 'retry';
+
 export interface AgentRunSummary {
   reason: AgentStopReason;
   detail: string;
   message: string;
   loopCount: number;
+  action?: AgentStopAction;
 }
 
 interface StopContext {

@@ -660,6 +660,7 @@ export async function runSubagent(
     currentAbortEpoch,
     stripThinkingTagsForStream,
     chatCompletionStructured,
+    canPairNativeToolCalls,
     getModelTargets,
     describeModelFallback,
   } = await import('./ai-client');
@@ -856,7 +857,7 @@ export async function runSubagent(
     }
 
     const hasFinalMarker = !parsed?.calls.length && SUBAGENT_FINAL_RE.test(cleanResponse);
-    const useNativeProtocol = nativeToolCalls.length > 0 && nativeToolCalls.every(call => !!call.id);
+    const useNativeProtocol = canPairNativeToolCalls(nativeToolCalls, parsed?.calls.length ?? 0);
     let duplicateToolBatch = false;
     if (parsed?.calls.length) {
       const fingerprint = JSON.stringify(parsed.calls.map(call => ({ name: call.name, arguments: call.arguments || {} })));
