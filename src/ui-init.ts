@@ -1614,6 +1614,7 @@ if (ui.settingsCheckSimilarity) {
     });
     void import('./agent-review').then(m => m.cancelPendingMutations());
     void import('./skill-approval').then(m => m.cancelPendingApprovals());
+    void import('./advisor-review').then(m => m.cancelPendingAdvisorReviews());
   });
   ui.agentInput?.addEventListener('keydown', (e: Event) => {
     const ke = e as KeyboardEvent;

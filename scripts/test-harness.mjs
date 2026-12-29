@@ -329,6 +329,7 @@ const glossaryMock = {
 modules['./glossary'] = glossaryMock;
 
 loadTs('skill-work-queue');
+loadTs('model-roles');
 const copasRuntime = loadTs('copas-skill-runtime', {
   './state': stateModule,
   './string-utils': nativeStrings,
@@ -382,7 +383,6 @@ const historyStore = loadTs('agent-history-store');
 loadTs('agent-memory');
 const subagentStore = loadTs('agent-subagent-store');
 modules['./agent-subagent-store'] = subagentStore;
-loadTs('model-roles');
 const aiCache = loadTs('ai-cache');
 modules['./ai-cache'] = aiCache;
 const aiClient = loadTs('ai-client', {
@@ -427,6 +427,8 @@ modules['dompurify'] = dompurifyPackage;
 const agentToolsSchema = loadTs('agent-tools-schema');
 modules['./agent-tools-schema'] = agentToolsSchema;
 modules['./agent-stop'] = loadTs('agent-stop');
+loadTs('advisor-review');
+loadTs('agent-advisor');
 const aiAgent = loadTs('ai-agent', {
   './ai-format': modules['./ai-format'],
   './glossary': glossaryMock,
@@ -699,6 +701,35 @@ section('Copas CLI runtime and project sync');
     { line_num: 1, trans_name: 'Spica', trans_message: 'Partial good' },
     { line_num: 999999, trans_message: 'Unknown' },
   ].map(x => JSON.stringify(x)).join('\n'));
+  const roles = modules['./model-roles'];
+  const originalAdvisorCompletion = aiClient.chatCompletionText;
+  roles.setAdvisorEnabled(true);
+  let reviewRequest;
+  try {
+    await copasRuntime.writeSkillWorkFile('decisions.json', JSON.stringify({ conventions: { mode: 'A', status: 'approved' } }));
+    await copasRuntime.writeSkillWorkFile('STYLE_GUIDE.md', 'Gunakan kalimat ringkas.');
+    await copasRuntime.writeSkillWorkFile('advisor-wave.jsonl', JSON.stringify({ line_num: 3, trans_message: 'Tunggulah sebentar.' }));
+    const finding = { id: 'f1', line_num: 3, category: 'B', severity: 2, offending: 'Tunggulah', proposed: 'Tunggu', reason: 'Akhiran tidak diperlukan.' };
+    aiClient.chatCompletionText = async (prompt, opts) => {
+      reviewRequest = { prompt, role: opts.role };
+      return [finding, { ...finding, id: 'locked', line_num: 2, offending: 'Lama' }].map(row => JSON.stringify(row)).join('\n');
+    };
+    const wave = await batch('advisor-wave.jsonl');
+    check(reviewRequest?.role === 'review' && reviewRequest.prompt.includes('Gunakan kalimat ringkas.')
+      && reviewRequest.prompt.includes('Tunggulah sebentar.') && !reviewRequest.prompt.includes('Lama sekali'), 'Copas wave passes only changed lines and style guide to the review role');
+    check(wave.includes('Temuan masuk Perlu ditinjau') && state.harness.needsReview.some(item => item.kind === 'advisor' && item.line_num === 3)
+      && lines[2].trans_message === 'Tunggulah sebentar.' && lines[1].trans_message === 'Lama sekali', 'mode A records findings after native preflight without applying or blocking');
+    check(state.harness.decisionLog.some(item => item.type === 'advisor_review' && item.data?.gateMode === 'python-review-pre'),
+      'advisor wave uses the real Python review pre gate');
+    const applied = await copasRuntime.applyAdvisorBatch(state.currentProjectId, [
+      { num: 3, oldText: 'Tunggulah sebentar.', newText: 'Tunggu sebentar.' },
+      { num: 2, oldText: 'Lama sekali', newText: 'Jangan timpa' },
+    ], () => false);
+    check(applied === 1 && lines[2].trans_message === 'Tunggu sebentar.' && lines[1].trans_message === 'Lama sekali', 'selected advisor fixes use native batch apply without replacing locked rows');
+  } finally {
+    roles.setAdvisorEnabled();
+    aiClient.chatCompletionText = originalAdvisorCompletion;
+  }
   const mixed = await batch('partial.jsonl');
   check(mixed.includes('exit_code: 3') && mixed.includes('rejected #999999') && lines[0].trans_message === 'Partial good',
     'mixed Python apply syncs only successful rows and reports rejected IDs');

@@ -123,6 +123,9 @@ export const AGENT_TOOL_SCHEMAS: ToolSchema[] = [
       max_turns: num('Timpa Agent Max Turns untuk run ini; 0 = unlimited'),
     }, ['task'])),
   }, ['tasks'])),
+  S('runAdvisorReview', 'Minta model kedua meninjau baris terjemahan yang baru berubah.', obj({
+    line_nums: arr('Nomor baris terjemahan yang berubah', { type: 'integer' }),
+  }, ['line_nums'])),
   S('copas_translate', 'Jalankan helper Python Copas-Translate-Skill pada proyek aktif. Proyek sudah tersedia di project.copas pada folder kerja; argumen path relatif terhadap folder kerja.', obj({
     module: str('Modul Python: cstl_translate.explore, cstl_translate.batch, cstl_translate.state, cstl_translate.glossary, cstl_translate.verify, cstl_translate.scan, cstl_translate.audit, cstl_translate.copilot, cstl_translate.review, cstl_translate.export, dll.'),
     args: arr('Argumen CLI setelah modul, mis. ["scan","project.copas"]', { type: 'string' }),

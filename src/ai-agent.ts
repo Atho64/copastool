@@ -1729,7 +1729,7 @@ const TOOL_NAMES = [
   'deleteMemory', 'webSearch', 'delegateTranslate', 'delegateAnalyze',
   'delegateParallelTranslate', 'delegateGlossaryExtract', 'delegateAgent', 'delegateAgents',
   'askUser', 'setPlan', 'updatePlanStep', 'completePlan', 'searchVn', 'extractGlossary',
-  'copas_translate', 'runSkillTool', 'readSkillFile', 'readSkillWorkFile', 'writeSkillWorkFile', 'editSkillWorkFile',
+  'copas_translate', 'runSkillTool', 'readSkillFile', 'readSkillWorkFile', 'writeSkillWorkFile', 'editSkillWorkFile', 'runAdvisorReview',
 ];
 
 /** Closest known tool name by case-insensitive/plural/substring match. */
@@ -1874,7 +1874,17 @@ async function executeToolDispatch(
     case 'copas_translate':
       return safe(async () => {
         const rt = await import('./copas-skill-runtime');
-        return rt.runCopasCliTool(name, { module: a.module ?? a.module_name, args: a.args ?? a.arguments }, onArtifact);
+        return rt.runCopasCliTool(name, { module: a.module ?? a.module_name, args: a.args ?? a.arguments }, onArtifact, {
+          isCancelled: () => isAbortScopeCancelled(scope),
+          onProgress,
+          scope: scope.scope,
+        });
+      });
+    case 'runAdvisorReview':
+      return safe(async () => {
+        const { reviewProjectWave } = await import('./agent-advisor');
+        const nums = Array.isArray(a.line_nums) ? a.line_nums.map(Number).filter(Number.isSafeInteger) : [];
+        return reviewProjectWave(nums, { isCancelled: () => isAbortScopeCancelled(scope), onProgress, scope: scope.scope });
       });
     case 'readSkillFile':
       return safe(async () => {
@@ -2399,6 +2409,7 @@ function buildSystemPrompt(): string {
 | delegateGlossaryExtract(queries, source?) | Ekstrak glosarium paralel dari beberapa VN/anime |
 | delegateAgents(tasks) | Spawn maks 6 subagent untuk tugas INDEPENDEN. Setiap task wajib berisi scope dan deliverable konkret, bukan hanya "Tugas 1/2/3". Semua laporan FINAL/BLOCKED dibaca kembali |
 | copas_translate(module, args?) | Jalankan helper Copas-Translate-Skill di folder kerja proyek (project.copas tersinkron otomatis) |
+| runAdvisorReview(line_nums) | Minta model kedua meninjau terjemahan yang baru berubah; batch Copas sudah ditinjau otomatis bila fitur aktif |
 | readSkillFile(skill, path) | Baca SKILL.md atau referensi skill aktif (mis. references/copastool_workflows.md) |
 | readSkillWorkFile(path, max_chars?, offset?) | Baca file kerja. Lanjutkan dari next_offset untuk bagian berikutnya |
 | editSkillWorkFile(path, old_text, new_text, replace_all?) | Revisi catatan atau file yang sudah ada. Baca dulu, lalu kutip bagian unik persis termasuk spasi. Jika teks berubah, baca ulang. Gunakan replace_all=true hanya untuk mengganti semua kemunculan |

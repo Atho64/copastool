@@ -1337,6 +1337,13 @@
 
         <div id="settingsTabSkills" class="settings-tab-pane" style="display: none;">
           <div class="settings-section">
+            <label class="checkbox-line">
+              <input id="settingsAdvisorEnabled" type="checkbox" />
+              <span>Review otomatis setelah batch Copas</span>
+            </label>
+            <p class="hint-sm">Model kedua memakai profil Review dari Pengaturan API. Aktif secara bawaan bila profil Review dipilih.</p>
+          </div>
+          <div class="settings-section">
             <div class="settings-section-title">
               <svg class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
               Skill Terpasang
@@ -1780,7 +1787,7 @@
           </div>
         </div>
 
-        <section id="apiModelRoles" class="settings-section"></section>
+        <section id="apiModelRoles" class="settings-section" data-advisor-available="true"></section>
 
         <div class="settings-section">
           <div class="settings-section-title">

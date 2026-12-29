@@ -4,6 +4,7 @@
 import { onLangChange, t } from './i18n';
 import { initRemoteMcp, renderRemoteMcp } from './mcp-remote';
 import { state } from './state';
+import { isAdvisorEnabled, setAdvisorEnabled } from './model-roles';
 import {
   enableSkillForCurrentProject,
   ensureBuiltinSkillsInstalled,
@@ -196,6 +197,8 @@ function renderSkillCard(skill: InstalledSkill): HTMLElement {
 }
 
 export async function renderSkillsSettings(): Promise<void> {
+  const advisor = document.getElementById('settingsAdvisorEnabled') as HTMLInputElement | null;
+  if (advisor) advisor.checked = isAdvisorEnabled();
   const listEl = document.getElementById('skillList');
   const noteEl = document.getElementById('skillsPlatformNote');
   if (noteEl) {
@@ -251,6 +254,8 @@ export async function initSkillsAndMcpSettings(): Promise<void> {
   if (initialized) return;
   initialized = true;
   onLangChange(() => { void renderSkillsSettings(); });
+  const advisor = document.getElementById('settingsAdvisorEnabled') as HTMLInputElement | null;
+  advisor?.addEventListener('change', () => setAdvisorEnabled(advisor.checked));
   const folderBtn = document.getElementById('btnInstallSkillFolder');
   const folderInput = document.getElementById('skillFolderInput') as HTMLInputElement | null;
   folderBtn?.addEventListener('click', async () => {

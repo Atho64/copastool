@@ -25,6 +25,7 @@ import {
 } from './skills';
 import {
   nativeReadStorageText,
+  nativeDeleteStorageEntry,
   nativeRunSkillTool,
   nativeWriteStorageText,
   type NativeSkillMarkdownFile,
@@ -32,6 +33,8 @@ import {
 import { buildProjectPersistenceSnapshot, queueAutoSave } from './project';
 import { flashHint, pushUndoSnapshot, refreshWorkspaceFast } from './render';
 import { logDecision, reviewChangedLines } from './harness-state';
+import { isAdvisorEnabled } from './model-roles';
+import type { AdvisorFinding, AdvisorReviewPreResult } from './advisor-review';
 
 const WORK_ROOT = '_skill_work';
 const PROJECT_WORK_FILE = 'project.copas';
@@ -236,7 +239,7 @@ async function exportProjectToWorkdir(): Promise<CopasProjectBefore> {
   return before;
 }
 
-async function importProjectFromWorkdir(projectId: string, before: CopasProjectBefore, moduleName: string): Promise<string> {
+async function importProjectFromWorkdir(projectId: string, before: CopasProjectBefore, moduleName: string, isCancelled: () => boolean): Promise<{ note: string; changed: number[] }> {
   const text = await nativeReadStorageText(workPath(PROJECT_WORK_FILE));
   if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
   if (!text) throw new Error('project.copas tidak ditemukan setelah helper selesai.');
@@ -244,10 +247,10 @@ async function importProjectFromWorkdir(projectId: string, before: CopasProjectB
   try {
     after = JSON.parse(text);
   } catch (err) {
-    return `project.copas tidak bisa diparse setelah ${moduleName}: ${err instanceof Error ? err.message : String(err)}`;
+    throw new Error(`project.copas tidak bisa diparse setelah ${moduleName}: ${err instanceof Error ? err.message : String(err)}`);
   }
   const { checkJapaneseResidue, validateTranslation } = await import('./stream-rules');
-  if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
+  if (isCancelled() || projectId !== state.currentProjectId) throw new Error('Sinkronisasi dibatalkan.');
   const result = computeCopasProjectSync(before, after, state.lines, state.glossaryText);
   const changedText = result.updates.filter(update => {
     const prior = before.lines.get(update.num)!;
@@ -265,7 +268,7 @@ async function importProjectFromWorkdir(projectId: string, before: CopasProjectB
     });
     if (!validation.ok) throw new Error(validation.correctiveInstruction);
   }
-  return applyCopasSync(result, moduleName);
+  return { note: applyCopasSync(result, moduleName), changed: changedText.map(update => update.num) };
 }
 
 function resolveCopasTool(toolName: string): { skillId: string; skill: InstalledSkill; tool: InstalledSkill['tools'][number]; prefix: string } {
@@ -353,6 +356,7 @@ export async function runCopasCliTool(
   toolName: string,
   input: unknown,
   onArtifact?: HarnessArtifactHandler,
+  options: { isCancelled?: () => boolean; onProgress?: (message: string) => void; scope?: string } = {},
 ): Promise<string> {
   if (!skillCodeToolsAvailable()) {
     return `Error: ${skillCodeToolsUnavailableReason()}`;
@@ -380,14 +384,23 @@ export async function runCopasCliTool(
     if (denied) return `Error: ${denied.error || 'Pemanggilan tool ditolak pengguna.'}`;
   }
 
+  const isCancelled = () => projectId !== state.currentProjectId || !!options.isCancelled?.();
   const finishTodo = beginPlanActivity(`${parsed.module.replace(/^cstl_translate\./, '')} ${parsed.args[0] || ''}`.trim());
   try {
-    return await withSkillWork(projectId, async () => {
-      if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
+    const { text, changed } = await withSkillWork(projectId, async () => {
+      if (isCancelled()) throw new Error('Copas dibatalkan.');
       await ensureBuiltinSkillsInstalled();
-      if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
-      return executeCopasCommand(projectId, skill, tool, parsed, onArtifact, finishTodo);
+      if (isCancelled()) throw new Error('Copas dibatalkan.');
+      return executeCopasCommand(projectId, skill, tool, parsed, onArtifact, finishTodo, isCancelled);
     });
+    if (!changed.length || isCancelled() || !isAdvisorEnabled()) return text;
+    try {
+      const { reviewProjectWave } = await import('./agent-advisor');
+      const review = await reviewProjectWave(changed, { isCancelled, onProgress: options.onProgress, scope: options.scope });
+      return `${text}\n\n${review}`;
+    } catch (error) {
+      return `${text}\n\nReview model kedua gagal: ${error instanceof Error ? error.message : String(error)}`;
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     finishTodo('failed', message);
@@ -402,21 +415,20 @@ async function executeCopasCommand(
   parsed: { module: string; args: string[] },
   onArtifact: HarnessArtifactHandler | undefined,
   finishTodo: ReturnType<typeof beginPlanActivity>,
-): Promise<string> {
+  isCancelled: () => boolean,
+): Promise<{ text: string; changed: number[] }> {
   const before = await exportProjectToWorkdir();
-  if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
+  if (isCancelled()) throw new Error('Copas dibatalkan.');
   const run = (args: string[]) => runPythonCli(projectId, skill, parsed.module, args, tool.timeoutMs, tool.maxOutputBytes);
   let args = parsed.args;
   if (parsed.module === 'cstl_translate.copilot' && args[0] === 'resolve'
       && !args.includes('--dry-run') && !args.includes('--preview-json')) {
     // A project's general Python permission never authorizes human decisions.
     // The queue holds the worksheet stable while the user reviews the exact text.
-    const { currentAbortEpoch } = await import('./ai-client');
-    const epoch = currentAbortEpoch();
     const preview = await run([...args, '--preview-json']);
     if (preview.exitCode !== 0 || preview.timedOut || preview.truncated) {
       finishTodo('failed', 'Pratinjau tidak tersedia');
-      return 'Error: ' + clipOutput(preview.stdout || preview.stderr || 'Copilot preview unavailable');
+      return { text: 'Error: ' + clipOutput(preview.stdout || preview.stderr || 'Copilot preview unavailable'), changed: [] };
     }
     const plan = JSON.parse(preview.stdout) as {
       preview_id: string;
@@ -425,9 +437,9 @@ async function executeCopasCommand(
     };
     if (!plan.preview.length) {
       finishTodo('done', 'Tidak ada perubahan');
-      return `Copilot: applied=0, locked=0, skipped=${plan.skipped}`;
+      return { text: `Copilot: applied=0, locked=0, skipped=${plan.skipped}`, changed: [] };
     }
-    const stale = () => projectId !== state.currentProjectId || epoch !== currentAbortEpoch()
+    const stale = () => isCancelled()
       || plan.preview.some(row => {
         const line = state.lineByNum.get(row.line_num);
         const original = before.lines.get(row.line_num);
@@ -437,7 +449,7 @@ async function executeCopasCommand(
       });
     if (stale()) {
       finishTodo('failed', 'Pratinjau kedaluwarsa');
-      return 'Error: Copilot preview expired.';
+      return { text: 'Error: Copilot preview expired.', changed: [] };
     }
     const answer = await requestApprovalCard({
       requireReview: true,
@@ -452,12 +464,12 @@ async function executeCopasCommand(
     });
     if (!answer.approved || stale()) {
       finishTodo('failed', 'Perubahan tidak diterapkan');
-      return 'Copilot cancelled. No changes or locks applied.';
+      return { text: 'Copilot cancelled. No changes or locks applied.', changed: [] };
     }
     args = [...args, '--expected-preview', plan.preview_id];
   }
   const result = await run(args);
-  if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
+  if (isCancelled()) throw new Error('Copas dibatalkan.');
 
   for (const file of result.markdownFiles) {
     onArtifact?.({ kind: 'markdown', name: file.path, content: file.content });
@@ -473,18 +485,106 @@ async function executeCopasCommand(
   parts.push(`exit_code: ${result.exitCode === null ? '-' : result.exitCode}`);
 
   // The bundled batch helper reserves exit 3 for a committed mixed batch.
-  const partial = parsed.module === 'cstl_translate.batch' && ['apply', 'write'].includes(parsed.args[0])
-    && result.exitCode === 3 && /^applied [1-9]\d* of \d+; rejected [1-9]\d*\s*$/m.test(result.stdout);
+  const wave = parsed.module === 'cstl_translate.batch' && ['apply', 'write'].includes(parsed.args[0]);
+  const partial = wave && result.exitCode === 3 && /^applied [1-9]\d* of \d+; rejected [1-9]\d*\s*$/m.test(result.stdout);
+  let changed: number[] = [];
   if (!result.timedOut && (result.exitCode === 0 || partial)) {
     if (partial) parts.push('Sebagian baris ditolak. Hanya baris yang diterima disinkronkan.');
-    const syncNote = await importProjectFromWorkdir(projectId, before, parsed.module);
-    if (syncNote) parts.push(`sinkronisasi proyek: ${syncNote}`);
+    const synced = await importProjectFromWorkdir(projectId, before, parsed.module, isCancelled);
+    if (wave) changed = synced.changed;
+    if (synced.note) parts.push(`sinkronisasi proyek: ${synced.note}`);
     else parts.push('sinkronisasi proyek: tidak ada perubahan pada project.copas');
   }
   if (partial) finishTodo('failed', 'Sebagian baris ditolak');
   else if (result.timedOut || result.exitCode !== 0) finishTodo('failed', result.timedOut ? 'Waktu habis' : `Kode keluar ${result.exitCode ?? 'tidak diketahui'}`);
   else finishTodo('done');
-  return parts.join('\n\n');
+  return { text: parts.join('\n\n'), changed };
+}
+
+export async function readAdvisorContext(projectId: string): Promise<{ mode: string; styleGuide: string }> {
+  return withSkillWork(projectId, async () => {
+    if (state.currentProjectId !== projectId || !skillCodeToolsAvailable()) return { mode: '', styleGuide: '' };
+    const [decisions, styleGuide] = await Promise.all([
+      nativeReadStorageText(workPath(`${PROJECT_WORK_FILE}.decisions.json`)).then(text => text || nativeReadStorageText(workPath('decisions.json'))),
+      nativeReadStorageText(workPath('STYLE_GUIDE.md')).then(text => text || nativeReadStorageText(workPath('work/STYLE_GUIDE.md'))),
+    ]);
+    let mode = '';
+    if (decisions) {
+      const conventions = JSON.parse(decisions.replace(/^\uFEFF/, '')).conventions;
+      mode = String(conventions?.mode ?? '').toUpperCase();
+    }
+    return { mode, styleGuide: (styleGuide || '').slice(0, 12000) };
+  });
+}
+
+export async function runAdvisorPreflight(
+  projectId: string,
+  findings: AdvisorFinding[],
+  isCancelled: () => boolean,
+): Promise<AdvisorReviewPreResult | null> {
+  if (!skillCodeToolsAvailable()) return null;
+  return withSkillWork(projectId, async () => {
+    if (isCancelled()) return null;
+    const { skill, tool } = resolveCopasTool(COPAS_TRANSLATE_TOOL);
+    const dir = '_advisor';
+    const input = `${dir}/findings_wave.jsonl`;
+    await exportProjectToWorkdir();
+    if (isCancelled()) return null;
+    if (!await nativeWriteStorageText(workPath(input), findings.map(f => JSON.stringify(f)).join('\n'))) {
+      throw new Error('Gagal menyiapkan temuan advisor untuk review pre.');
+    }
+    try {
+      const run = await runPythonCli(projectId, skill, 'cstl_translate.review', ['pre', PROJECT_WORK_FILE, input, '--dir', dir], tool.timeoutMs, tool.maxOutputBytes);
+      if (isCancelled() || run.exitCode !== 0 || run.timedOut) return { acceptedIds: [] };
+      const accepted = await nativeReadStorageText(workPath(`${dir}/findings_wave.pre.jsonl`));
+      const rejected = await nativeReadStorageText(workPath(`${dir}/rejected_wave.jsonl`));
+      return {
+        acceptedIds: (accepted || '').split(/\r?\n/).filter(Boolean).map(row => JSON.parse(row).id),
+        rejected: (rejected || '').split(/\r?\n/).filter(Boolean).map(row => {
+          const parsed = JSON.parse(row);
+          return { id: parsed.id, line_num: parsed.line_num, reason: parsed._reject };
+        }),
+      };
+    } finally {
+      if (state.currentProjectId === projectId) {
+        await Promise.all([input, `${dir}/findings_wave.pre.jsonl`, `${dir}/rejected_wave.jsonl`].map(file => nativeDeleteStorageEntry(workPath(file))));
+      }
+    }
+  });
+}
+
+export async function applyAdvisorBatch(
+  projectId: string,
+  updates: Array<{ num: number; oldText: string; newText: string }>,
+  isCancelled: () => boolean,
+): Promise<number> {
+  return withSkillWork(projectId, async () => {
+    if (isCancelled()) return 0;
+    const { skill, tool } = resolveCopasTool(COPAS_TRANSLATE_TOOL);
+    const before = await exportProjectToWorkdir();
+    if (isCancelled()) return 0;
+    const rows = updates.flatMap(update => {
+      const live = state.lineByNum.get(update.num);
+      if (!live || live.human_locked || live._hidden || live.trans_message !== update.oldText
+        || before.lines.get(update.num)?.trans_message !== escapeStoredNewlines(update.oldText)) return [];
+      return [{ line_num: update.num, trans_message: update.newText }];
+    });
+    if (!rows.length) return 0;
+    const file = '_advisor/patches.jsonl';
+    if (!await nativeWriteStorageText(workPath(file), rows.map(row => JSON.stringify(row)).join('\n'))) {
+      throw new Error('Gagal menyiapkan patch advisor.');
+    }
+    try {
+      if (isCancelled()) return 0;
+      const result = await runPythonCli(projectId, skill, 'cstl_translate.batch', ['apply', PROJECT_WORK_FILE, file, '--source', 'adversarial'], tool.timeoutMs, tool.maxOutputBytes);
+      if (isCancelled()) return 0;
+      const partial = result.exitCode === 3 && /^applied [1-9]\d* of \d+; rejected [1-9]\d*\s*$/m.test(result.stdout);
+      if (result.timedOut || (result.exitCode !== 0 && !partial)) throw new Error(clipOutput(result.stderr || result.stdout));
+      return (await importProjectFromWorkdir(projectId, before, 'advisor', isCancelled)).changed.length;
+    } finally {
+      if (state.currentProjectId === projectId) await nativeDeleteStorageEntry(workPath(file));
+    }
+  });
 }
 
 export async function readSkillFileForAgent(skillRef: string, relPath: string): Promise<string> {
