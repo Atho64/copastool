@@ -179,7 +179,7 @@ jobs:
       - name: Setup Rust with Android Targets
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
       - name: Install dependencies
         run: npm ci
@@ -215,8 +215,8 @@ jobs:
       - name: Regenerate Android launcher icons
         run: npx tauri icon ./icons-src/icon.png
 
-      - name: Build Android APK
-        run: npm run tauri android build -- --apk --ci --target aarch64 --target armv7 --target x86_64
+      - name: Build Android APKs per ABI
+        run: npm run tauri android build -- --apk --ci --split-per-abi
 
       - name: Sign & Align Android APK
         env:
