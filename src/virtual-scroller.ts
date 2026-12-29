@@ -26,6 +26,7 @@ export class VirtualScroller<T = any> {
   private resizeObserver: ResizeObserver | null;
   private measureRAF: number | null;
   private disposed: boolean;
+  private buffer: number;
 
   constructor(
     viewport: HTMLElement,
@@ -59,6 +60,9 @@ export class VirtualScroller<T = any> {
     this.resizeObserver = null;
     this.measureRAF = null;
     this.disposed = false;
+    const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+    const lowMemory = Number((navigator as any).deviceMemory || 8) <= 4;
+    this.buffer = coarsePointer ? (lowMemory ? 4 : 6) : 16;
 
     this.onScroll = this.onScroll.bind(this);
     this.viewport.addEventListener('scroll', this.onScroll, { passive: true });
@@ -276,12 +280,6 @@ export class VirtualScroller<T = any> {
   }
 
   private positionRow(el: HTMLElement, index: number): void {
-    el.style.position = 'absolute';
-    el.style.top = '0';
-    el.style.left = '8px';
-    el.style.right = '8px';
-    el.style.width = 'auto';
-    el.style.margin = '0';
     el.style.setProperty('--virtual-y', `${Math.round(this.positionAt(index))}px`);
   }
 
@@ -328,11 +326,7 @@ export class VirtualScroller<T = any> {
       return;
     }
 
-    // Touch devices get a smaller overscan (fewer live row subtrees for
-    // low/mid-range Android GPUs); desktop keeps a larger wheel-scroll cushion.
-    const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
-    const lowMemory = Number((navigator as any).deviceMemory || 8) <= 4;
-    const buffer = coarsePointer ? (lowMemory ? 4 : 6) : 16;
+    const buffer = this.buffer;
     let targetStart = this.findStartIndex() - Math.floor(buffer / 2);
     targetStart = Math.max(0, targetStart);
     const minRenderedItems = Math.min(total - targetStart, buffer);
@@ -368,7 +362,10 @@ export class VirtualScroller<T = any> {
     this.lastEnd = end;
 
     if (this.positioned) {
-      this.container.style.height = `${this.totalHeight}px`;
+      const nextHeight = `${this.totalHeight}px`;
+      if (this.container.style.height !== nextHeight) {
+        this.container.style.height = nextHeight;
+      }
     } else {
       if (!this.topSpacer || !this.topSpacer.parentNode) {
         this.topSpacer = document.createElement('div');
@@ -452,7 +449,6 @@ export class VirtualScroller<T = any> {
       const fragment = document.createDocumentFragment();
       for (const { element } of newElements) fragment.appendChild(element);
       this.container.appendChild(fragment);
-      this.positionVisibleRows();
     }
 
     for (const unused of recyclePool) {

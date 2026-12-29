@@ -1430,6 +1430,12 @@ input.dashboard-search-input,
   cursor: pointer;
 }
 .preview-container.virtualized-absolute > .preview-row {
+  position: absolute;
+  top: 0;
+  left: 8px;
+  right: 8px;
+  width: auto;
+  margin: 0;
   transform: translateY(var(--virtual-y, 0px));
 }
 .preview-container.virtualized-absolute > .preview-row:active {

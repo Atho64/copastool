@@ -370,12 +370,10 @@ export function renderMainRow(rowData: DisplayRow, recycledRow?: HTMLElement): H
   } else {
     const line = rowData.line!;
     row.dataset.lineNum = line.line_num.toString();
-    if (isTranslated(line)) row.classList.add('row-translated');
+    const translated = isTranslated(line);
+    if (translated) row.classList.add('row-translated');
     if (line._ai_checked) {
       row.classList.add('row-ai-checked');
-      row.style.borderLeft = '3px solid #f59e0b';
-    } else if (isTranslated(line)) {
-      row.style.borderLeft = '3px solid #10b981';
     }
     const isChecked = state.selectedLines.has(line.line_num);
     if (isChecked) row.classList.add('row-selected');
@@ -424,7 +422,7 @@ export function renderMainRow(rowData: DisplayRow, recycledRow?: HTMLElement): H
     const transDiv = document.createElement('div');
     transDiv.className = 'translated';
     let tTxt = '-';
-    if (isTranslated(line)) {
+    if (translated) {
       tTxt = formatLineLabel(line, { translated: true });
     } else {
       transDiv.classList.add('cell-muted');
