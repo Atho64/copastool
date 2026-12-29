@@ -28,6 +28,7 @@ export interface AgentRunSummary {
 
 interface StopContext {
   detail?: string;
+  action?: AgentStopAction;
   idleMs?: number;
   maxTurns?: number;
   malformedCount?: number;
@@ -82,7 +83,9 @@ export function describeStopReason(reason: AgentStopReason, ctx: StopContext = {
       return `Berhenti karena timeout provider${secs}. Naikkan Timeout Diam di Pengaturan API atau periksa koneksi lalu kirim "lanjutkan".${detail ? ` Detail: ${detail}` : ''}`;
     }
     case 'provider_error':
-      return `Berhenti karena error provider: ${detail || 'permintaan ditolak'}. Periksa API key, model, atau fallback di Pengaturan API.`;
+      if (ctx.action === 'api_settings') return 'Provider menolak akses. Periksa API key dan izin akun di Pengaturan API.';
+      if (ctx.action === 'retry') return 'Provider belum merespons setelah beberapa percobaan. Coba lagi untuk melanjutkan dari langkah terakhir.';
+      return `Provider menolak permintaan: ${detail || 'alasan tidak tersedia'}. Periksa model dan pengaturan API.`;
     case 'token_limit':
       return `Berhenti karena batas token output model tercapai (finish_reason length/max_tokens). Naikkan Max Output Tokens di Pengaturan API lalu ketik "lanjutkan".${detail ? ` Detail: ${detail}` : ''}`;
     case 'iteration_limit':

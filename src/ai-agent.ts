@@ -2592,6 +2592,7 @@ export async function sendAgentMessage(
   const finishRun = (reason: AgentStopReason, detail = '', overrides?: { silent?: boolean; action?: AgentStopAction }): AgentRunSummary => {
     const message = describeStopReason(reason, {
       detail: detail || lastDetail,
+      action: overrides?.action,
       maxTurns: reason === 'iteration_limit' ? maxLoops : undefined,
       malformedCount: reason === 'malformed_limit' ? malformedCount : undefined,
     });
