@@ -262,6 +262,34 @@ export function onFileDragOver(e: DragEvent, index: number, item: HTMLElement): 
   }
 }
 
+function commitFileOrder(newOrder: string[]): void {
+  const oldOrder = getFileDisplayOrder();
+  if (JSON.stringify(oldOrder) === JSON.stringify(newOrder)) return;
+  state.fileOrder = newOrder;
+
+  const snapshot: FileActionSnapshot = {
+    type: 'reorder',
+    files: newOrder,
+    prevOrder: oldOrder,
+    newOrder: newOrder,
+    prevImportedFiles: [...state.importedFiles],
+    newImportedFiles: [...state.importedFiles],
+    prevFileOrder: oldOrder,
+    newFileOrder: newOrder,
+  };
+  state.undoStack.push({
+    lines: [],
+    fileAction: snapshot,
+  });
+  state.redoStack = [];
+  if (ui.btnRedo) (ui.btnRedo as HTMLButtonElement).disabled = true;
+  if (ui.btnUndo) (ui.btnUndo as HTMLButtonElement).disabled = false;
+  if (state.undoStack.length > 100) state.undoStack.shift();
+
+  applyFileOrder();
+  queueAutoSave();
+}
+
 export function onFileDragEnd(e: DragEvent): void {
   for (const it of _draggingItems) it.classList.remove('dragging');
   _draggingItems = [];
@@ -269,33 +297,18 @@ export function onFileDragEnd(e: DragEvent): void {
   const container = ui.fileListContainer as HTMLElement;
   const items = container.querySelectorAll<HTMLElement>('.file-list-item');
   const newOrder = Array.from(items).map(item => item.dataset.file as string);
+  commitFileOrder(newOrder);
+}
 
-  const oldOrder = getFileDisplayOrder();
-  if (JSON.stringify(oldOrder) !== JSON.stringify(newOrder)) {
-    state.fileOrder = newOrder;
-
-    const snapshot: FileActionSnapshot = {
-      type: 'reorder',
-      files: newOrder,
-      prevOrder: oldOrder,
-      newOrder: newOrder,
-      prevImportedFiles: [...state.importedFiles],
-      newImportedFiles: [...state.importedFiles],
-      prevFileOrder: oldOrder,
-      newFileOrder: newOrder,
-    };
-    state.undoStack.push({
-      lines: [],
-      fileAction: snapshot,
-    });
-    state.redoStack = [];
-    if (ui.btnRedo) (ui.btnRedo as HTMLButtonElement).disabled = true;
-    if (ui.btnUndo) (ui.btnUndo as HTMLButtonElement).disabled = false;
-    if (state.undoStack.length > 100) state.undoStack.shift();
-
-    applyFileOrder();
-    queueAutoSave();
-  }
+function moveFileBy(fileName: string, delta: -1 | 1): void {
+  const order = getFileDisplayOrder();
+  const index = order.indexOf(fileName);
+  const target = index + delta;
+  if (index < 0 || target < 0 || target >= order.length) return;
+  const next = [...order];
+  [next[index], next[target]] = [next[target], next[index]];
+  commitFileOrder(next);
+  renderFileList();
 }
 
 function createFileListItem(fileName: string, stats: FileLineStats, index: number): HTMLElement {
@@ -356,13 +369,32 @@ function createFileListItem(fileName: string, stats: FileLineStats, index: numbe
   jumpBtn.className = 'btn btn-xs btn-outline btn-file-jump';
   jumpBtn.title = `Lompat ke file ${fileName}`;
   jumpBtn.setAttribute('draggable', 'false');
-  jumpBtn.innerHTML = `<svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg><span>Jump</span>`;
+  jumpBtn.innerHTML = `<svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg><span>Lompat</span>`;
   jumpBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     jumpToFile(fileName);
   });
 
-  actions.append(metaWrap, jumpBtn);
+  const moveWrap = document.createElement('div');
+  moveWrap.className = 'file-order-actions';
+  const total = getFileDisplayOrder().length;
+  const makeMoveBtn = (delta: -1 | 1, label: string) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'icon-btn btn-file-move';
+    btn.title = label;
+    btn.setAttribute('aria-label', `${label} ${fileName}`);
+    btn.disabled = delta < 0 ? index === 0 : index >= total - 1;
+    btn.innerHTML = `<svg class="lucide-icon" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${delta < 0 ? 'm18 15-6-6-6 6' : 'm6 9 6 6 6-6'}"/></svg>`;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      moveFileBy(fileName, delta);
+    });
+    return btn;
+  };
+  moveWrap.append(makeMoveBtn(-1, 'Pindah ke atas'), makeMoveBtn(1, 'Pindah ke bawah'));
+
+  actions.append(metaWrap, moveWrap, jumpBtn);
 
   item.addEventListener('dragstart', (e) => {
     if ((e.target as HTMLElement)?.closest('button, input')) {

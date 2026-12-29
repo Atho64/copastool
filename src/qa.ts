@@ -169,16 +169,7 @@ export function renderQaRow(r: QaMatch): HTMLElement {
 
   for (const err of r.errors) {
     const badge = document.createElement('span');
-    badge.className = 'badge';
-    if (err.startsWith('Kana')) badge.style.background = 'var(--danger)';
-    else if (err.startsWith('Sim')) badge.style.background = '#f59e0b';
-    else if (err.startsWith('Linebreak')) badge.style.background = '#8b5cf6';
-    else if (err.startsWith('Length')) badge.style.background = '#ec4899';
-    else if (err.startsWith('Wrong')) badge.style.background = '#ef4444';
-    else if (err.startsWith('JP')) badge.style.background = '#f97316';
-    else if (err.startsWith('Uncertain')) badge.style.background = '#b9975b';
-    else if (err.startsWith('Name')) badge.style.background = '#2d7d5f';
-    else badge.style.background = 'var(--primary)';
+    badge.className = 'badge qa-issue-badge';
     badge.textContent = err;
     titleEl.appendChild(badge);
   }

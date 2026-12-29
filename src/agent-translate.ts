@@ -379,6 +379,6 @@ export async function onAgentTranslate(): Promise<void> {
     isAgentTranslating = false;
     btn.classList.remove('btn-danger');
     btn.classList.add('btn-success');
-    btn.textContent = 'Jalankan Auto Translate';
+    btn.textContent = 'Jalankan Terjemahan';
   }
 }

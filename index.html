@@ -75,19 +75,19 @@
           <div id="dropdownDashboardSettingsMenu" class="dropdown-content dropdown-right" role="menu">
             <button id="btnDashboardSettings" class="dropdown-item" role="menuitem">
               <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-              <span>Project Defaults</span>
+              <span>Default Proyek</span>
             </button>
             <button id="btnDashboardPrompts" class="dropdown-item" role="menuitem">
               <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-              <span>Prompt Defaults</span>
+              <span>Default Prompt</span>
             </button>
             <button id="btnPluginManagerOpen" class="dropdown-item" role="menuitem">
               <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h4.5a2.5 2.5 0 1 1 5 0H19v4.5a2.5 2.5 0 1 1 0 5V19h-4.5a2.5 2.5 0 1 0-5 0H5v-4.5a2.5 2.5 0 1 0 0-5z"/></svg>
-              <span>Plugin & Parser Manager</span>
+              <span>Manajer Plugin & Parser</span>
             </button>
             <button id="btnShortcutsOpen" class="dropdown-item" role="menuitem">
               <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01"/><path d="M10 8h.01"/><path d="M14 8h.01"/><path d="M18 8h.01"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/><path d="M7 16h10"/></svg>
-              <span>Shortcut Keyboard</span>
+              <span>Pintasan Keyboard</span>
             </button>
             <button id="btnDashboardApiSettings" class="dropdown-item" role="menuitem">
               <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
@@ -136,14 +136,14 @@
     <main class="dashboard-content">
       <div class="dashboard-section-header">
         <div class="dashboard-section-title">
-          <span>Project Tersimpan</span>
+          <span>Proyek Tersimpan</span>
           <span id="projectCountBadge" class="project-count-badge">0</span>
         </div>
       </div>
       <div class="dashboard-filter-bar">
         <div class="search-input-wrap">
           <svg class="search-icon lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input id="projectFilterInput" class="text-input dashboard-search-input" type="search" placeholder="Cari project..." />
+          <input id="projectFilterInput" class="text-input dashboard-search-input" type="search" placeholder="Cari proyek..." />
         </div>
         <div class="sort-select-wrap">
           <select id="projectSortSelect" class="text-input dashboard-sort-select">
@@ -205,8 +205,8 @@
           <button id="btnDropdownTools" class="btn dropdown-toggle" aria-expanded="false" aria-haspopup="menu" title="Tools Tambahan"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span class="btn-text"> Tools</span> ▾</button>
           <div id="dropdownToolsMenu" class="dropdown-content">
             <button id="btnFileList" class="dropdown-item" disabled><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13h4"/><path d="M10 17h4"/></svg><span>Daftar File</span></button>
-            <button id="btnQaCheck" class="dropdown-item" disabled><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg><span>Validasi QC</span></button>
-            <button id="btnTextReplacer" class="dropdown-item"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg><span>Text Replacer</span></button>
+            <button id="btnQaCheck" class="dropdown-item" disabled><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg><span>Validasi QA</span></button>
+            <button id="btnTextReplacer" class="dropdown-item"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg><span>Pengganti Teks</span></button>
             <hr class="dropdown-divider">
           </div>
         </div>
@@ -221,7 +221,7 @@
         </button>
         <button id="btnSettingsGeneral" class="btn" title="Pengaturan Proyek">
           <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></svg>
-          <span class="btn-text"> Setting</span>
+          <span class="btn-text"> Pengaturan</span>
         </button>
         <button id="btnBackupProject" class="btn btn-outline" title="Backup proyek (Ctrl+S)"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg><span class="btn-text"> Backup</span></button>
       </div>
@@ -258,12 +258,20 @@
             </div>
             <span id="progressText" class="mono">0/0</span>
           </div>
+          <button id="btnEditorToolsToggle" type="button" class="btn btn-outline editor-tools-toggle" aria-controls="editorToolsPanel" aria-expanded="true" title="Sembunyikan panel alat" aria-label="Sembunyikan panel alat">
+            <svg class="lucide-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+            <span class="btn-text editor-tools-label">Sembunyikan alat</span>
+          </button>
         </div>
         <div id="previewViewport" class="preview-viewport" data-i18n-skip-text>
           <div id="previewContainer" class="preview-container"></div>
+          <div id="previewEmpty" class="editor-empty" hidden>
+            <strong>Belum ada baris</strong>
+            <span>Impor file terjemahan dari menu Impor untuk mulai bekerja.</span>
+          </div>
         </div>
       </section>
-      <section class="panel panel-right">
+      <section id="editorToolsPanel" class="panel panel-right">
         <h2 class="panel-title">Area Kerja</h2>
 
         <div class="card-box mb-2">
@@ -284,15 +292,15 @@
           <button id="tabTranslate" class="btn btn-primary grow" role="tab" aria-selected="true">Translate</button>
           <button id="tabGlossary" class="btn btn-outline grow workspace-ai-tab" role="tab" aria-selected="false">Glossary</button>
           <button id="tabAiCheck" class="btn btn-outline grow workspace-ai-tab" role="tab" aria-selected="false">AI Check</button>
-          <button id="tabDelete" class="btn btn-outline grow text-danger" style="border-color: rgba(239, 68, 68, 0.3);" role="tab" aria-selected="false">Hapus</button>
+          <button id="tabDelete" class="btn btn-outline grow text-danger" role="tab" aria-selected="false">Hapus</button>
         </div>
 
         <div id="copyStatus" class="status-toast empty"></div>
 
         <div id="viewTranslate">
           <div class="card-box is-primary mb-2">
-            <button id="btnCopyForAi" class="btn btn-primary w-full mb-1" disabled>Copy (<span id="copyCount">0</span>)</button>
-            <div class="flex gap-2"><select id="aiTranslateModeSelect" class="text-input" style="width: auto;"><option value="auto">Auto</option><option value="agent">Agent</option></select><button id="btnAutoTranslate" class="btn btn-success grow" disabled>Auto Translate</button></div>
+          <button id="btnCopyForAi" class="btn btn-primary w-full mb-1" disabled>Salin (<span id="copyCount">0</span>)</button>
+          <div class="flex gap-2"><select id="aiTranslateModeSelect" class="text-input" style="width: auto;"><option value="auto">Otomatis</option><option value="agent">Agent</option></select><button id="btnAutoTranslate" class="btn btn-success grow" disabled>Terjemahkan Otomatis</button></div>
             <label class="checkbox-line mt-1" title="Jika gagal, ulangi batch yang sama terus sampai dihentikan (jeda pakai RPM)"><input id="checkAutoRepeatOnFailure" type="checkbox" /> Ulangi jika gagal</label>
           </div>
           <div id="glossaryPreviewWrap" class="glossary-preview" hidden>
@@ -314,7 +322,7 @@
             </summary>
             <div class="collapsible-body">
               <div class="card-box mb-2">
-                <button id="btnCopyNamesForAi" class="btn btn-primary w-full" disabled>Copy Nama (<span id="copyNameCount">0</span>)</button>
+                <button id="btnCopyNamesForAi" class="btn btn-primary w-full" disabled>Salin Nama (<span id="copyNameCount">0</span>)</button>
               </div>
               <label class="section-label" for="pasteNameArea">Paste Terjemahan Nama</label>
               <textarea id="pasteNameArea" class="mono input-area small" placeholder="[character] 速川麦 = Hayakawa Mugi {male name}&#10;[character] 辻倉朱比華 = Tsujikura Spica {female name}" disabled></textarea>
@@ -338,7 +346,7 @@
         </div>
 
         <div id="viewDelete" style="display: none;">
-          <div class="card-box" style="border-color: rgba(239, 68, 68, 0.3);">
+          <div class="card-box is-danger">
             <label class="section-label mt-0 text-danger">Hapus Terjemahan</label>
             <button id="btnDeleteTranslation" class="btn btn-danger w-full mt-2" disabled>Hapus (<span id="deleteTranslationCount">0</span>)</button>
           </div>
@@ -347,15 +355,15 @@
         <div id="viewGlossary" style="display: none;">
           <div class="card-box mb-2">
             <label class="section-label mt-0">Ekstrak Glossary</label>
-            <button id="btnCopyForGlossaryAi" class="btn btn-primary w-full mb-1" disabled>Copy (<span id="copyGlossaryCount">0</span>)</button>
-            <button id="btnAutoGlossaryAi" class="btn btn-success w-full mb-1" disabled>Auto Ekstrak</button>
+            <button id="btnCopyForGlossaryAi" class="btn btn-primary w-full mb-1" disabled>Salin (<span id="copyGlossaryCount">0</span>)</button>
+            <button id="btnAutoGlossaryAi" class="btn btn-success w-full mb-1" disabled>Ekstrak Otomatis</button>
           </div>
           <label class="section-label" for="pasteGlossaryArea">Paste Glossary AI</label>
           <textarea id="pasteGlossaryArea" class="mono input-area" placeholder="[character] 速川麦 = Hayakawa Mugi {male name}&#10;[place] 渋谷 = Shibuya {place name}" disabled></textarea>
           <div class="inline-actions mt-2">
             <button id="btnSaveGlossary" class="btn btn-success grow" disabled>Simpan ke Glossary</button>
-            <button id="btnImportGlossaryFile" class="btn btn-outline" disabled>Import</button>
-            <button id="btnExportGlossaryFile" class="btn btn-outline" disabled>Export</button>
+            <button id="btnImportGlossaryFile" class="btn btn-outline" disabled>Impor</button>
+            <button id="btnExportGlossaryFile" class="btn btn-outline" disabled>Ekspor</button>
           </div>
           <details class="collapsible-section mt-3">
             <summary class="collapsible-summary">
@@ -375,8 +383,8 @@
                 <p id="vndbStatus" class="hint mt-2 m-0"></p>
               </div>
               <div class="card-box mb-2">
-                <label class="section-label mt-0">Extract Ruby EPUB</label>
-                <button id="btnExtractEpubRubyNames" class="btn btn-outline w-full" disabled>Extract Ruby</button>
+                <label class="section-label mt-0">Ekstrak Ruby EPUB</label>
+                <button id="btnExtractEpubRubyNames" class="btn btn-outline w-full" disabled>Ekstrak Ruby</button>
                 <p id="epubRubyStatus" class="hint mt-2 m-0"></p>
               </div>
               <div class="card-box">
@@ -394,21 +402,21 @@
         <div id="viewAiCheck" style="display: none;">
           <div class="card-box mb-2">
             <label class="section-label mt-0">AI Double Check</label>
-            <button id="btnCopyForAiCheck" class="btn btn-primary w-full mb-1" disabled>Copy (<span id="copyAiCheckCount">0</span>)</button>
-            <button id="btnAutoAiCheck" class="btn btn-success w-full mb-1" disabled>Auto Check</button>
+            <button id="btnCopyForAiCheck" class="btn btn-primary w-full mb-1" disabled>Salin (<span id="copyAiCheckCount">0</span>)</button>
+            <button id="btnAutoAiCheck" class="btn btn-success w-full mb-1" disabled>Periksa Otomatis</button>
           </div>
 
           <div id="aiCheckStatus" class="status-toast empty"></div>
           <label class="section-label" for="pasteAiCheckArea">Paste Hasil AI Check</label>
           <textarea id="pasteAiCheckArea" class="mono input-area" placeholder="[line 12]&#10;category: Grammar&#10;reason: alasan koreksi&#10;correction: Nama: Teks terjemahan yang sudah dikoreksi" disabled></textarea>
           <div class="inline-actions">
-            <button id="btnParseAiCheck" class="btn btn-outline grow" disabled>Parse</button>
+            <button id="btnParseAiCheck" class="btn btn-outline grow" disabled>Uraikan</button>
             <button id="btnApplyAiCheck" class="btn btn-success grow" disabled>Terapkan</button>
             <button id="btnClearAiCheck" class="btn btn-danger" disabled>Hapus</button>
           </div>
           <div class="inline-actions mt-1" id="aiCheckReviewActions" style="display:none;">
-            <button id="btnReviewApply" class="btn btn-success grow">Apply & Lanjut</button>
-            <button id="btnReviewSkip" class="btn btn-outline grow">Skip</button>
+            <button id="btnReviewApply" class="btn btn-success grow">Terapkan & Lanjut</button>
+            <button id="btnReviewSkip" class="btn btn-outline grow">Lewati</button>
           </div>
           <div id="aiCheckResults" class="ai-check-results mt-2" data-i18n-skip-text></div>
         </div>
@@ -550,7 +558,7 @@
           </div>
           <div class="flex-center gap-4 wrap">
             <div class="flex-col grow">
-              <label class="form-label" for="dsSourceLang">Bahasa Sumber (Source)</label>
+              <label class="form-label" for="dsSourceLang">Bahasa Sumber</label>
               <select id="dsSourceLang" class="text-input w-full">
                 <option value="Japanese">Japanese</option>
                 <option value="English">English</option>
@@ -559,7 +567,7 @@
               </select>
             </div>
             <div class="flex-col grow">
-              <label class="form-label" for="dsTargetLang">Bahasa Tujuan (Target)</label>
+              <label class="form-label" for="dsTargetLang">Bahasa Tujuan</label>
               <select id="dsTargetLang" class="text-input w-full">
                 <option value="Indonesian">Indonesian</option>
                 <option value="English">English</option>
@@ -569,10 +577,10 @@
           </div>
           <div class="mt-2">
             <div style="display: flex; justify-content: space-between; align-items: center;">
-              <label class="form-label" for="dsRegexFilter">Regex Filter (Opsional)</label>
+              <label class="form-label" for="dsRegexFilter">Filter Regex (Opsional)</label>
               <label style="cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); white-space: nowrap;">
                 <input id="dsRegexFilterCase" type="checkbox" style="cursor: pointer;" />
-                <span>Case-sensitive</span>
+                <span>Bedakan Huruf Besar/Kecil</span>
               </label>
             </div>
             <input id="dsRegexFilter" type="text" class="text-input w-full" placeholder="Contoh: ^[A-Za-z0-9_]+$ atau /pola/flags" />
@@ -597,7 +605,7 @@
               </select>
             </div>
             <div>
-              <label class="form-label mb-1" for="dsFontSize">Ukuran Font Utama</label>
+              <label class="form-label mb-1" for="dsFontSize">Ukuran Teks Utama</label>
               <div class="flex-center gap-2">
                 <input type="number" id="dsFontSize" class="text-input grow w-full" min="10" max="48" value="14" />
                 <span class="hint" style="font-size: 13px; font-weight: 500;">px</span>
@@ -610,7 +618,7 @@
         <div class="settings-section">
           <div class="settings-section-title">
             <svg class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
-            Validasi & QC Terjemahan
+            Validasi Paste Manual
           </div>
           <div class="checkbox-grid">
             <label class="checkbox-line">
@@ -620,22 +628,6 @@
             <label class="checkbox-line">
               <input id="dsCheckSimilarity" type="checkbox" />
               <span>Saring terjemahan terlalu mirip teks asli</span>
-            </label>
-            <label class="checkbox-line">
-              <input id="dsCheckLengthRatio" type="checkbox" />
-              <span>Saring terjemahan terlalu panjang (overflow)</span>
-            </label>
-            <label class="checkbox-line">
-              <input id="dsCheckLinebreak" type="checkbox" checked />
-              <span>Saring ketidaksesuaian jumlah baris</span>
-            </label>
-            <label class="checkbox-line">
-              <input id="dsCheckLanguage" type="checkbox" checked />
-              <span>Saring teks terdeteksi bahasa Inggris</span>
-            </label>
-            <label class="checkbox-line">
-              <input id="dsCheckPunctuation" type="checkbox" checked />
-              <span>Saring tanda baca Jepang bocor</span>
             </label>
             <label class="checkbox-line">
               <input id="dsCheckUntransName" type="checkbox" />
@@ -667,7 +659,7 @@
             <label class="form-label m-0" for="dsSimilarityThreshold">Ambang Kemiripan (%):</label>
             <input id="dsSimilarityThreshold" type="number" class="text-input" min="1" max="99" value="70" style="width: 72px;" />
           </div>
-          <div id="dsLengthRatioWrap" class="flex-center gap-2 mt-2" style="display: none;">
+          <div id="dsLengthRatioWrap" class="flex-center gap-2 mt-2">
             <label class="form-label m-0" for="dsLengthRatioThreshold">Rasio Panjang Maksimal:</label>
             <input id="dsLengthRatioThreshold" type="number" class="text-input" min="1" max="10" step="0.1" value="2.5" style="width: 72px;" />
             <span class="hint">x</span>
@@ -895,10 +887,10 @@
       </div>
       <div id="settingsTabsWrap" class="tabs-wrap" role="tablist" aria-label="Tab Pengaturan Proyek">
         <button id="btnTabSettingsGeneral" type="button" class="btn btn-primary btn-sm is-active" role="tab" aria-selected="true">Umum</button>
-        <button id="btnTabSettingsPrompts" type="button" class="btn btn-outline btn-sm" role="tab" aria-selected="false">Prompt</button>
+        <button id="btnTabSettingsPrompts" type="button" class="btn btn-outline btn-sm" role="tab" aria-selected="false">Prompt AI</button>
         <button id="btnTabSettingsGlossary" type="button" class="btn btn-outline btn-sm" role="tab" aria-selected="false">Glosarium</button>
-        <button id="btnTabSettingsShortcuts" type="button" class="btn btn-outline btn-sm" role="tab" aria-selected="false">Shortcut</button>
-        <button id="btnTabSettingsPlugins" type="button" class="btn btn-outline btn-sm" role="tab" aria-selected="false">Plugin</button>
+        <button id="btnTabSettingsShortcuts" type="button" class="btn btn-outline btn-sm" role="tab" aria-selected="false">Pintasan</button>
+        <button id="btnTabSettingsPlugins" type="button" class="btn btn-outline btn-sm" role="tab" aria-selected="false">Plugin &amp; Parser</button>
         <button id="btnTabSettingsSkills" type="button" class="btn btn-outline btn-sm" role="tab" aria-selected="false">Skill &amp; MCP</button>
       </div>
       <div class="modal-body">
@@ -927,7 +919,7 @@
             </div>
             <div class="flex-center gap-2 wrap">
               <div class="flex-col grow" style="flex: 1 1 calc(50% - 4px); min-width: 130px;">
-                <label class="form-label" for="settingsSourceLangSelect">Bahasa Sumber (Source)</label>
+                <label class="form-label" for="settingsSourceLangSelect">Bahasa Sumber</label>
                 <select id="settingsSourceLangSelect" class="text-input w-full">
                   <option value="Japanese">Japanese</option>
                   <option value="English">English</option>
@@ -936,7 +928,7 @@
                 </select>
               </div>
               <div class="flex-col grow" style="flex: 1 1 calc(50% - 4px); min-width: 130px;">
-                <label class="form-label" for="settingsTargetLangSelect">Bahasa Tujuan (Target)</label>
+                <label class="form-label" for="settingsTargetLangSelect">Bahasa Tujuan</label>
                 <select id="settingsTargetLangSelect" class="text-input w-full">
                   <option value="Indonesian">Indonesian</option>
                   <option value="English">English</option>
@@ -945,10 +937,10 @@
             </div>
             <div class="mt-2">
               <div style="display: flex; justify-content: space-between; align-items: center;">
-                <label class="form-label" for="settingsRegexFilterInput">Regex Filter (Opsional)</label>
+                <label class="form-label" for="settingsRegexFilterInput">Filter Regex (Opsional)</label>
                 <label style="cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); white-space: nowrap;">
                   <input id="settingsRegexFilterCaseCheck" type="checkbox" style="cursor: pointer;" />
-                  <span>Case-sensitive</span>
+                  <span>Bedakan Huruf Besar/Kecil</span>
                 </label>
               </div>
               <input id="settingsRegexFilterInput" class="text-input w-full" type="text" placeholder="Contoh: ^[A-Za-z0-9_]+$ atau /pola/flags" />
@@ -979,7 +971,7 @@
                 </select>
               </div>
               <div class="flex-col grow" style="flex: 1 1 calc(50% - 4px); min-width: 130px;">
-                <label class="form-label mb-1" for="settingsFontSize">Ukuran Font Utama</label>
+                <label class="form-label mb-1" for="settingsFontSize">Ukuran Teks Utama</label>
                 <div class="flex-center gap-2">
                   <input type="number" id="settingsFontSize" class="text-input grow w-full" min="10" max="48" value="14" />
                   <span class="hint" style="font-size: 12px; font-weight: 500;">px</span>
@@ -1002,22 +994,6 @@
               <label class="checkbox-line">
                 <input id="settingsCheckSimilarity" type="checkbox" />
                 <span>Saring terjemahan terlalu mirip teks asli</span>
-              </label>
-              <label class="checkbox-line">
-                <input id="settingsCheckLengthRatio" type="checkbox" />
-                <span>Saring terjemahan terlalu panjang (overflow)</span>
-              </label>
-              <label class="checkbox-line">
-                <input id="settingsCheckLinebreak" type="checkbox" checked />
-                <span>Saring ketidaksesuaian jumlah baris</span>
-              </label>
-              <label class="checkbox-line">
-                <input id="settingsCheckLanguage" type="checkbox" checked />
-                <span>Saring teks terdeteksi bahasa Inggris</span>
-              </label>
-              <label class="checkbox-line">
-                <input id="settingsCheckPunctuation" type="checkbox" checked />
-                <span>Saring tanda baca Jepang bocor</span>
               </label>
               <label class="checkbox-line">
                 <input id="settingsCheckUntransName" type="checkbox" />
@@ -1045,11 +1021,12 @@
               <label class="form-label m-0" for="settingsSimilarityThreshold">Ambang Kemiripan (%):</label>
               <input id="settingsSimilarityThreshold" type="number" class="text-input" min="1" max="99" value="70" style="width: 72px;" />
             </div>
-            <div id="settingsLengthRatioWrap" class="flex-center gap-2 mt-2" style="display: none;">
-              <label class="form-label m-0" for="settingsLengthRatioThreshold">Rasio Panjang Maksimal:</label>
+            <div id="settingsLengthRatioWrap" class="flex-center gap-2 mt-2">
+              <label class="form-label m-0" for="settingsLengthRatioThreshold">Panjang Maksimal (selalu aktif):</label>
               <input id="settingsLengthRatioThreshold" type="number" class="text-input" min="1" max="10" step="0.1" value="2.5" style="width: 72px;" />
               <span class="hint">x</span>
             </div>
+            <p class="hint-sm m-0 mt-2">Pemeriksaan dipakai saat menerapkan hasil paste manual. Validasi QA memiliki pilihan filter sendiri.</p>
           </div>
 
           <div class="settings-section">
@@ -1261,7 +1238,7 @@
 
           <div class="settings-section">
             <div class="flex-between mb-1">
-              <label class="form-label m-0">Prompt Glossary Extractor</label>
+              <label class="form-label m-0">Prompt Ekstraksi Glosarium</label>
               <button id="btnSettingsGlossaryReset" class="btn btn-outline btn-xs" type="button">Reset Default</button>
             </div>
             <textarea id="settingsGlossaryPromptInput" class="prompt-input mt-1 w-full" rows="3"></textarea>
@@ -1269,11 +1246,13 @@
 
           <div class="settings-section">
             <div class="flex-between mb-1">
-              <label class="form-label m-0">Prompt Agent Mode</label>
+              <label class="form-label m-0">Prompt Mode Agent</label>
               <button id="btnSettingsAgentPromptReset" class="btn btn-outline btn-xs" type="button">Reset Default</button>
             </div>
             <textarea id="settingsAgentPromptInput" class="prompt-input mt-1 w-full" rows="3"></textarea>
           </div>
+
+          <div id="pluginSummarySettingsSections"></div>
 
           <div class="settings-section">
             <div class="flex-between mb-1">
@@ -1292,6 +1271,7 @@
             <label class="form-label m-0">Daftar Istilah &amp; Glosarium Proyek</label>
             <p class="hint m-0 mt-1 mb-2">Masukkan istilah per baris dalam format <code>[kategori] istilah_asli = terjemahan {catatan}</code> atau <code>istilah = terjemahan</code>.</p>
             <textarea id="settingsGlossaryInput" class="mono input-area mt-1" style="height: 320px;" placeholder="[character] 速川麦 = Hayakawa Mugi {male name}&#10;[place] 渋谷 = Shibuya {place name}&#10;魔王 = Demon Lord"></textarea>
+            <div id="pluginGlossarySettingsSections"></div>
           </div>
         </div>
 
@@ -1299,12 +1279,12 @@
           <div class="settings-section">
             <div class="settings-section-title">
               <svg class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01"/><path d="M10 8h.01"/><path d="M14 8h.01"/><path d="M18 8h.01"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/><path d="M7 16h10"/></svg>
-              Shortcut Keyboard
+              Pintasan Keyboard
             </div>
             <p class="hint-sm m-0 mb-2">Atur pintasan keyboard untuk Dashboard dan Workspace.</p>
             <button id="btnOpenShortcutsFromSettings" type="button" class="btn btn-outline w-full flex-center gap-2">
               <svg class="lucide-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01"/><path d="M10 8h.01"/><path d="M14 8h.01"/><path d="M18 8h.01"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/><path d="M7 16h10"/></svg>
-              <span>Buka Konfigurasi Shortcut Keyboard</span>
+              <span>Buka Konfigurasi Pintasan Keyboard</span>
             </button>
           </div>
         </div>
@@ -1385,16 +1365,6 @@
     </div>
   </div>
 
-  <!-- Fallback/alias containers for backward compatibility -->
-  <div id="settingsPromptsModal" style="display:none;" hidden>
-    <button id="btnSettingsPromptsCancel" type="button" style="display:none;"></button>
-    <button id="btnSettingsPromptsSave" type="button" style="display:none;"></button>
-  </div>
-  <div id="settingsGlossaryModal" style="display:none;" hidden>
-    <button id="btnSettingsGlossaryCancel" type="button" style="display:none;"></button>
-    <button id="btnSettingsGlossarySave" type="button" style="display:none;"></button>
-  </div>
-
   <div id="agentMemoryModal" class="modal-backdrop">
     <div class="modal modal-wide">
       <div class="modal-head">
@@ -1468,7 +1438,7 @@
   <div id="proofreadModal" class="modal-backdrop">
     <div class="modal modal-xl">
       <div class="modal-head">
-        <h3>Cari & Replace</h3>
+        <h3>Cari & Ganti</h3>
       </div>
       <div class="modal-body">
         <div class="card-box mb-2">
@@ -1478,18 +1448,18 @@
               <div class="flex gap-12 wrap">
                 <input id="proofreadSearchInput" class="mono text-input grow min-w-200" type="text" placeholder="Ketik kata atau pola regex..." />
                 <select id="proofreadScope" class="text-input select-sm" style="flex-shrink: 0;">
-                  <option value="all">All Text</option>
-                  <option value="name">Name Only</option>
-                  <option value="message">Message Only</option>
+                  <option value="all">Semua Teks</option>
+                  <option value="name">Nama Saja</option>
+                  <option value="message">Pesan Saja</option>
                 </select>
               </div>
               <div class="proofread-filters flex-center gap-12 wrap">
                 <label class="checkbox-line"><input id="proofreadRegexCheck" type="checkbox" />Regex</label>
-                <label class="checkbox-line"><input id="proofreadCaseCheck" type="checkbox" />Case Sensitive</label>
-                <label class="checkbox-line"><input id="proofreadPreserveCaseCheck" type="checkbox" checked />Preserve Case</label>
-                <label class="checkbox-line"><input id="proofreadExactCheck" type="checkbox" />Exact Match</label>
-                <label class="checkbox-line"><input id="proofreadTranslatedOnlyCheck" type="checkbox" checked />Translated Only</label>
-                <label class="checkbox-line"><input id="proofreadJumpCheck" type="checkbox" />Jump</label>
+                <label class="checkbox-line"><input id="proofreadCaseCheck" type="checkbox" />Bedakan Huruf Besar/Kecil</label>
+                <label class="checkbox-line"><input id="proofreadPreserveCaseCheck" type="checkbox" checked />Pertahankan Kapitalisasi</label>
+                <label class="checkbox-line"><input id="proofreadExactCheck" type="checkbox" />Cocok Persis</label>
+                <label class="checkbox-line"><input id="proofreadTranslatedOnlyCheck" type="checkbox" checked />Hanya Terjemahan</label>
+                <label class="checkbox-line"><input id="proofreadJumpCheck" type="checkbox" />Lompat</label>
               </div>
               <button id="btnProofreadReset" class="btn">Reset</button>
             </div>
@@ -1498,9 +1468,9 @@
         <div class="card-box mb-2">
           <div class="flex-col gap-14">
             <label for="proofreadReplaceInput" class="label-bold">Ganti dengan:</label>
-            <input id="proofreadReplaceInput" class="mono text-input w-full" type="text" placeholder="Teks pengganti untuk Replace All..." />
+            <input id="proofreadReplaceInput" class="mono text-input w-full" type="text" placeholder="Teks pengganti untuk Ganti Semua..." />
             <div class="flex-center">
-              <button id="btnProofreadReplaceAll" class="btn btn-success btn-px-lg">Replace All</button>
+              <button id="btnProofreadReplaceAll" class="btn btn-success btn-px-lg">Ganti Semua</button>
             </div>
           </div>
         </div>
@@ -1525,29 +1495,29 @@
   <div id="qaModal" class="modal-backdrop">
     <div class="modal modal-xl">
       <div class="modal-head">
-        <h3><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg> Validasi QC</h3>
+        <h3><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg> Validasi QA</h3>
       </div>
       <div class="modal-body">
         <div class="settings-section">
           <div class="settings-section-title">
             <svg class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></svg>
-            Filter Pengecekan
+            Filter Pemeriksaan
           </div>
           <div class="checkbox-grid">
-            <label class="checkbox-line"><input id="qaCheckGlossary" type="checkbox" checked /><span>Glossary Not Applied</span></label>
-            <label class="checkbox-line"><input id="qaCheckKana" type="checkbox" checked /><span>Kana/Kanji Residue</span></label>
-            <label class="checkbox-line"><input id="qaCheckSimilarity" type="checkbox" checked /><span>Similarity</span></label>
-            <label class="checkbox-line"><input id="qaCheckLinebreak" type="checkbox" checked /><span>Linebreak Mismatch</span></label>
-            <label class="checkbox-line"><input id="qaCheckLength" type="checkbox" checked /><span>Length Ratio</span></label>
-            <label class="checkbox-line"><input id="qaCheckLanguage" type="checkbox" checked /><span>Wrong Language</span></label>
-            <label class="checkbox-line"><input id="qaCheckPunctuation" type="checkbox" checked /><span>JP Punctuation Leak</span></label>
-            <label class="checkbox-line"><input id="qaCheckUncertain" type="checkbox" checked /><span>Uncertain [?]</span></label>
-            <label class="checkbox-line"><input id="qaCheckUntransName" type="checkbox" checked /><span>Untranslated Name</span></label>
+            <label class="checkbox-line"><input id="qaCheckGlossary" type="checkbox" checked /><span>Glosarium belum diterapkan</span></label>
+            <label class="checkbox-line"><input id="qaCheckKana" type="checkbox" checked /><span>Sisa Kana/Kanji</span></label>
+            <label class="checkbox-line"><input id="qaCheckSimilarity" type="checkbox" checked /><span>Kemiripan</span></label>
+            <label class="checkbox-line"><input id="qaCheckLinebreak" type="checkbox" checked /><span>Jumlah baris berbeda</span></label>
+            <label class="checkbox-line"><input id="qaCheckLength" type="checkbox" checked /><span>Rasio panjang</span></label>
+            <label class="checkbox-line"><input id="qaCheckLanguage" type="checkbox" checked /><span>Bahasa keliru</span></label>
+            <label class="checkbox-line"><input id="qaCheckPunctuation" type="checkbox" checked /><span>Tanda baca Jepang bocor</span></label>
+            <label class="checkbox-line"><input id="qaCheckUncertain" type="checkbox" checked /><span>Ragu [?]</span></label>
+            <label class="checkbox-line"><input id="qaCheckUntransName" type="checkbox" checked /><span>Nama belum diterjemahkan</span></label>
           </div>
           <div class="flex gap-2 wrap mt-3">
             <button id="btnRunQa" class="btn btn-primary">Jalankan Validasi</button>
             <button id="btnQaReset" class="btn btn-outline">Reset</button>
-            <button id="btnRetranslateFlagged" class="btn btn-danger" style="display:none;">Retranslate Flagged</button>
+            <button id="btnRetranslateFlagged" class="btn btn-danger" style="display:none;">Terjemahkan Ulang yang Ditandai</button>
           </div>
         </div>
 
@@ -1790,7 +1760,7 @@
   <div id="textReplacerModal" class="modal-backdrop">
     <div class="modal modal-wide">
       <div class="modal-head">
-        <h3><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg> Text Replacer</h3>
+        <h3><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg> Pengganti Teks</h3>
       </div>
       <div class="modal-body">
         <div class="replacer-grid">

@@ -312,6 +312,20 @@ export function bindEvents(): void {
   });
 
   document.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const tab = (e.target as HTMLElement | null)?.closest<HTMLElement>('[role="tab"]');
+    const list = tab?.closest<HTMLElement>('[role="tablist"]');
+    if (!tab || !list || list.classList.contains('agent-workspace-tabs')) return;
+    const tabs = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]')).filter((item) => !item.hasAttribute('disabled') && item.getClientRects().length > 0);
+    const index = tabs.indexOf(tab);
+    if (index < 0 || tabs.length < 2) return;
+    e.preventDefault();
+    const nextIndex = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[nextIndex].focus();
+    tabs[nextIndex].click();
+  });
+
+  document.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key !== 'Tab') return;
     const modals = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop.open'))
       .filter((el) => !el.classList.contains('closing'))
@@ -566,11 +580,6 @@ export function bindEvents(): void {
   ui.dsCheckSimilarity?.addEventListener('change', () => {
     if (ui.dsSimilarityThresholdWrap) {
       (ui.dsSimilarityThresholdWrap as HTMLElement).style.display = (ui.dsCheckSimilarity as HTMLInputElement).checked ? 'flex' : 'none';
-    }
-  });
-  ui.dsCheckLengthRatio?.addEventListener('change', () => {
-    if (ui.dsLengthRatioWrap) {
-      (ui.dsLengthRatioWrap as HTMLElement).style.display = (ui.dsCheckLengthRatio as HTMLInputElement).checked ? 'flex' : 'none';
     }
   });
   ui.btnDashboardSettingsSave?.addEventListener('click', saveDashboardSettings);
@@ -889,11 +898,6 @@ export function bindEvents(): void {
     Shortcuts.resetBindings();
   });
 
-  if (ui.settingsCheckLengthRatio) {
-    ui.settingsCheckLengthRatio.addEventListener('change', () => {
-      (document.getElementById('settingsLengthRatioWrap') as HTMLElement).style.display = (ui.settingsCheckLengthRatio as HTMLInputElement).checked ? 'flex' : 'none';
-    });
-  }
 if (ui.settingsCheckSimilarity) {
     ui.settingsCheckSimilarity.addEventListener('change', () => {
       (ui.settingsSimilarityThresholdWrap as HTMLElement).style.display = (ui.settingsCheckSimilarity as HTMLInputElement).checked ? 'flex' : 'none';
@@ -1753,10 +1757,47 @@ export async function init(): Promise<void> {
 export function initMobileViewSwitcher(): void {
   const switcher = document.getElementById('mobileViewSwitcher');
   const splitLayout = document.querySelector('.split-layout');
-  if (!switcher || !splitLayout) return;
+  const editorPage = document.getElementById('editorPage');
+  const toolsToggle = document.getElementById('btnEditorToolsToggle') as HTMLButtonElement | null;
+  if (!switcher || !splitLayout || !editorPage) return;
 
+  const toolsKey = 'cstl_editor_tools_hidden';
+  const viewKey = 'cstl_mobile_view_mode';
   const buttons = switcher.querySelectorAll<HTMLButtonElement>('.mobile-view-btn');
+  let currentMode: 'split' | 'text' | 'tools' = 'split';
+  let lastVisibleMode: 'split' | 'tools' = 'split';
+  let toolsHidden = false;
+  try {
+    toolsHidden = localStorage.getItem(toolsKey) === '1';
+  } catch {
+    toolsHidden = false;
+  }
+
+  const updateToolsToggle = () => {
+    if (!toolsToggle) return;
+    const label = toolsToggle.querySelector<HTMLElement>('.editor-tools-label');
+    const hidden = editorPage.classList.contains('is-tools-hidden') || (window.matchMedia('(max-width: 768px)').matches && currentMode === 'text');
+    toolsToggle.setAttribute('aria-expanded', String(!hidden));
+    toolsToggle.setAttribute('aria-label', hidden ? 'Tampilkan panel alat' : 'Sembunyikan panel alat');
+    toolsToggle.title = hidden ? 'Tampilkan panel alat' : 'Sembunyikan panel alat';
+    if (label) label.textContent = hidden ? 'Tampilkan alat' : 'Sembunyikan alat';
+  };
+  const persistTools = () => {
+    try {
+      localStorage.setItem(toolsKey, toolsHidden ? '1' : '0');
+    } catch {
+      // The class still applies for this session when storage is unavailable.
+    }
+  };
+  const applyToolsHidden = (hidden: boolean) => {
+    toolsHidden = hidden;
+    editorPage.classList.toggle('is-tools-hidden', hidden);
+    persistTools();
+  };
+
   const setViewMode = (mode: 'split' | 'text' | 'tools') => {
+    currentMode = mode;
+    if (mode !== 'text') lastVisibleMode = mode;
     splitLayout.classList.remove('mobile-view-split', 'mobile-view-text', 'mobile-view-tools');
     splitLayout.classList.add(`mobile-view-${mode}`);
     buttons.forEach(btn => {
@@ -1765,26 +1806,49 @@ export function initMobileViewSwitcher(): void {
       btn.setAttribute('aria-selected', isMatch ? 'true' : 'false');
     });
     try {
-      localStorage.setItem('cstl_mobile_view_mode', mode);
-    } catch (_) {}
+      localStorage.setItem(viewKey, mode);
+    } catch {}
+    updateToolsToggle();
     window.dispatchEvent(new Event('resize'));
   };
 
   buttons.forEach(btn => {
     btn.addEventListener('click', () => {
       const mode = (btn.dataset.view as 'split' | 'text' | 'tools') || 'split';
+      if (mode !== 'text' && toolsHidden) applyToolsHidden(false);
       setViewMode(mode);
     });
   });
 
+  toolsToggle?.addEventListener('click', () => {
+    if (toolsHidden) {
+      applyToolsHidden(false);
+      setViewMode(lastVisibleMode);
+      return;
+    }
+    if (window.matchMedia('(max-width: 768px)').matches && currentMode === 'text') {
+      setViewMode(lastVisibleMode);
+      return;
+    }
+    applyToolsHidden(true);
+    setViewMode('text');
+  });
+  window.matchMedia('(max-width: 768px)').addEventListener('change', updateToolsToggle);
+
   let initialMode: 'split' | 'text' | 'tools' = 'split';
   try {
-    const saved = localStorage.getItem('cstl_mobile_view_mode') as 'split' | 'text' | 'tools' | null;
+    const saved = localStorage.getItem(viewKey) as 'split' | 'text' | 'tools' | null;
     if (saved && (saved === 'split' || saved === 'text' || saved === 'tools')) {
       initialMode = saved;
     }
   } catch (_) {}
-  setViewMode(initialMode);
+  editorPage.classList.toggle('is-tools-hidden', toolsHidden);
+  if (toolsHidden) {
+    lastVisibleMode = initialMode === 'tools' ? 'tools' : 'split';
+    setViewMode('text');
+  } else {
+    setViewMode(initialMode);
+  }
 }
 
 

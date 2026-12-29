@@ -551,7 +551,7 @@ export async function onAutoTranslate(): Promise<void> {
   isAutoTranslating = true;
   btn.classList.remove('btn-success');
   btn.classList.add('btn-danger');
-  btn.textContent = 'Hentikan Auto Translate';
+  btn.textContent = 'Hentikan Terjemahan';
 
   const orderedLines = getDisplayOrderedLines();
   let targetLines = Array.from(state.selectedLines)
@@ -768,7 +768,7 @@ export async function onAutoTranslate(): Promise<void> {
     isAutoTranslating = false;
     btn.classList.remove('btn-danger');
     btn.classList.add('btn-success');
-    btn.textContent = 'Jalankan Auto Translate';
+    btn.textContent = 'Jalankan Terjemahan';
   }
 }
 
@@ -869,7 +869,7 @@ export async function onAutoGlossary(): Promise<void> {
     isAutoGlossary = false;
     btn.classList.remove('btn-danger');
     btn.classList.add('btn-success');
-    btn.textContent = 'Jalankan Auto Ekstrak';
+    btn.textContent = 'Jalankan Ekstraksi';
   }
 }
 
@@ -1104,7 +1104,7 @@ export async function onAutoAiCheck(): Promise<void> {
     isAutoAiCheck = false;
     btn.classList.remove('btn-danger');
     btn.classList.add('btn-success');
-    btn.textContent = 'Jalankan Auto Cek';
+    btn.textContent = 'Jalankan Pemeriksaan';
   } catch (err: any) {
     if (isAutoAiCheck) {
       flashHint(`Auto AI Check berhenti: ${String(err?.message || err)}`);
@@ -1114,7 +1114,7 @@ export async function onAutoAiCheck(): Promise<void> {
     isAutoAiCheck = false;
     btn.classList.remove('btn-danger');
     btn.classList.add('btn-success');
-    btn.textContent = 'Jalankan Auto Cek';
+    btn.textContent = 'Jalankan Pemeriksaan';
   }
 }
 

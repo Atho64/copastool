@@ -434,6 +434,14 @@ export function renderMainRow(rowData: DisplayRow, recycledRow?: HTMLElement): H
     }
     transDiv.textContent = tTxt;
     contentWrap.append(origDiv, transDiv);
+    if (line.human_locked) {
+      row.classList.add('row-human-locked');
+      const lock = document.createElement('span');
+      lock.className = 'line-lock-badge';
+      lock.title = 'Diedit manual. Otomasi tidak akan menimpa baris ini.';
+      lock.innerHTML = '<svg class="lucide-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Terkunci manual</span>';
+      contentWrap.appendChild(lock);
+    }
 
     if (state.projectType === 'epub' && state.showEpubImages === true) {
       const targetSrc = line.epub_img_src || (line.message === EPUB_ILUSTRASI_MARKER ? getEpubImagesForFile(line.file)?.[0] : null);
@@ -623,6 +631,8 @@ export function updateStatusBar(): void {
   (ui.statusBar as HTMLElement).textContent = `${APP_VERSION} | Mode: ${modeText} | File: ${state.importedFiles.length > 1 ? state.importedFiles.length + ' file' : (state.importedFiles[0] || '-')} | ${lineCountLabel} | TL: ${trans}/${total} (${perc}%)`;
   (ui.progressFill as HTMLElement).style.width = `${perc}%`;
   (ui.progressText as HTMLElement).textContent = `${trans}/${total}`;
+  const empty = document.getElementById('previewEmpty');
+  if (empty) empty.hidden = total > 0;
 }
 
 export function refreshAll(): void {

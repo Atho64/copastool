@@ -1384,15 +1384,15 @@ export const Sandbox = {
         el?.remove();
       },
       addSettingsSection: (target: string, title: string, hooks: any) => {
-        const targetEl = document.getElementById(target)
+        const targetEl = (target === 'glossary' ? document.getElementById('pluginGlossarySettingsSections') : null)
+          || (target === 'summary' ? document.getElementById('pluginSummarySettingsSections') : null)
+          || document.getElementById(target)
           || (target === 'settings' || target === 'plugins' || target === 'plugin'
               ? (document.getElementById('pluginSettingsSectionsContainer')
                  || document.getElementById('settingsTabPlugins')
                  || document.querySelector('#settingsModal .modal-body')
                  || document.getElementById('settingsModal'))
               : null)
-          || (target === 'glossary' ? (document.querySelector('#settingsGlossaryModal .modal-body') || document.getElementById('settingsGlossaryModal')) : null)
-          || (target === 'summary' ? (document.querySelector('#settingsPromptsModal .modal-body') || document.getElementById('settingsPromptsModal')) : null)
           || document.querySelector(target);
         if (!targetEl) return null;
         const wrap = document.createElement('div');

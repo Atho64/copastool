@@ -263,7 +263,7 @@ export function openDashboardSettings(): void {
     (ui.dsSimilarityThresholdWrap as HTMLElement).style.display = (ui.dsCheckSimilarity as HTMLInputElement)?.checked ? 'flex' : 'none';
   }
   if (ui.dsLengthRatioWrap) {
-    (ui.dsLengthRatioWrap as HTMLElement).style.display = (ui.dsCheckLengthRatio as HTMLInputElement)?.checked ? 'flex' : 'none';
+    (ui.dsLengthRatioWrap as HTMLElement).style.display = 'flex';
   }
 
   (ui.dashboardSettingsModal as HTMLElement).classList.add('open');
@@ -602,15 +602,28 @@ export async function loadDashboardProjects(): Promise<void> {
   }
 }
 
-export function renderDashboardMessage(message: string, isError = false): void {
-  (ui.projectList as HTMLElement).textContent = '';
-  const p = document.createElement('p');
-  p.className = 'hint';
-  p.style.gridColumn = '1/-1';
-  p.style.padding = '24px 0';
-  if (isError) p.style.color = 'var(--danger)';
-  p.textContent = message;
-  (ui.projectList as HTMLElement).appendChild(p);
+interface DashboardMessageAction {
+  label: string;
+  run: () => void;
+}
+
+export function renderDashboardMessage(message: string, isError = false, action?: DashboardMessageAction): void {
+  const list = ui.projectList as HTMLElement;
+  list.textContent = '';
+  const box = document.createElement('div');
+  box.className = `dashboard-empty${isError ? ' is-error' : ''}`;
+  const title = document.createElement('h3');
+  title.className = 'dashboard-empty-title';
+  title.textContent = isError ? 'Daftar proyek tidak dapat dimuat' : message.startsWith('Memuat') ? 'Memuat proyek' : message.startsWith('Tidak ada') ? 'Tidak ada proyek yang cocok' : 'Belum ada proyek';
+  const text = document.createElement('p');
+  text.className = 'dashboard-empty-text';
+  text.textContent = message;
+  box.append(title, text);
+  if (action) {
+    const btn = createProjectButton(action.label, 'btn btn-primary', action.run);
+    box.appendChild(btn);
+  }
+  list.appendChild(box);
 }
 
 export function createProjectButton(label: string, className: string, onClick: () => void): HTMLButtonElement {
@@ -660,11 +673,25 @@ export function renderDashboardProjects(): void {
 
   (ui.projectList as HTMLElement).textContent = '';
   if (state.dashboardProjects.length === 0) {
-    renderDashboardMessage('Belum ada proyek tersimpan. Klik "+ Buat Project" atau "Pulihkan Project" untuk memulai.');
+    renderDashboardMessage(
+      'Buat proyek baru atau pulihkan backup untuk mulai menerjemahkan.',
+      false,
+      { label: 'Buat Project', run: () => { void createNewProject(); } },
+    );
     return;
   }
   if (projects.length === 0) {
-    renderDashboardMessage('Tidak ada proyek yang cocok dengan filter pencarian.');
+    renderDashboardMessage(
+      'Ubah kata kunci atau urutan untuk melihat proyek lain.',
+      false,
+      {
+        label: 'Reset Filter',
+        run: () => {
+          if (ui.projectFilterInput) (ui.projectFilterInput as HTMLInputElement).value = '';
+          renderDashboardProjects();
+        },
+      },
+    );
     return;
   }
 
