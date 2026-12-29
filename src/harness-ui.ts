@@ -20,6 +20,7 @@ interface HarnessUiHooks {
 }
 
 let currentPage: WorkspacePage = 'editor';
+let renderInitialChat: (() => void) | undefined;
 let uiInitialized = false;
 let lastProgressAt = 0;
 let reviewLimit = 6;
@@ -54,6 +55,9 @@ export function showWorkspacePage(page: WorkspacePage): void {
     btnChat.setAttribute('aria-selected', String(page === 'chat'));
   }
   if (page === 'chat') {
+    const render = renderInitialChat;
+    renderInitialChat = undefined;
+    render?.();
     renderHarnessPanel();
     renderDecisionLog();
   } else {
@@ -263,8 +267,10 @@ function scheduleDecisionLogRender(): void {
 }
 
 function refreshHarnessUI(): void {
-  renderHarnessPanel();
   updateAttentionBadge();
+  // showWorkspacePage refreshes both panels when Chat becomes visible.
+  if (currentPage !== 'chat') return;
+  renderHarnessPanel();
   scheduleDecisionLogRender();
 }
 
@@ -318,14 +324,16 @@ export function initHarnessUI(): void {
   void initSkillsAndMcpSettings();
 }
 
-export function onHarnessProjectOpened(): void {
+export function onHarnessProjectOpened(renderChat: () => void): void {
+  // History is already loaded. Leave Markdown and session list DOM work
+  // until the first time Chat is shown, including via an agent approval.
+  renderInitialChat = renderChat;
   showWorkspacePage('editor');
-  renderHarnessPanel();
-  renderDecisionLog();
   void refreshSkillsAfterProjectChange();
 }
 
 export function onHarnessProjectClosed(): void {
+  renderInitialChat = undefined;
   closeChatDrawers();
   renderHarnessPanel();
   renderDecisionLog();

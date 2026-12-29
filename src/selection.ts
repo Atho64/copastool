@@ -89,6 +89,7 @@ function getOrderRankMap(): Map<number, number> {
 }
 
 export function getSelectionHistorySnapshot(): number[] {
+  if (!state.selectedLines.size) return [];
   // Sort by display order (fileOrder) so history matches what the user sees;
   // lines missing from the ordered list fall back to line_num.
   const orderRank = getOrderRankMap();
@@ -109,6 +110,10 @@ export function selectionSnapshotsEqual(a: number[], b: number[]): boolean {
 }
 
 export function resetSelectionHistory(): void {
+  // Do not retain a closed project's lines while the dashboard is visible.
+  orderedCacheSrc = orderRankCacheSrc = null;
+  orderedCacheOut = [];
+  orderRankCache = null;
   state.selectionHistory = [];
   state.selectionHistoryIndex = -1;
   recordSelectionHistory();
@@ -266,7 +271,7 @@ export function onSelectionHistoryKeydown(event: KeyboardEvent): void {
   if (restoreSelectionHistory(direction)) event.preventDefault();
 }
 
-export function switchWorkspaceTab(tabName: WorkspaceTab): void {
+export function switchWorkspaceTab(tabName: WorkspaceTab, renderPreview = true): void {
   state.activeWorkspaceTab = tabName;
   pruneSelectionForActiveTab();
   const tabs: { name: WorkspaceTab; tab: string; view: string }[] = [
@@ -292,8 +297,7 @@ export function switchWorkspaceTab(tabName: WorkspaceTab): void {
     if (viewEl) viewEl.style.display = active ? 'block' : 'none';
   }
   Promise.resolve(RenderModule).then(m => {
-    m.renderPreviewRows();
-    m.updateButtonStates();
+    if (renderPreview) m.renderPreviewRows();
     if (state.selectedLines.size > 0) {
       const config = getActiveBatchConfig();
       m.flashHint(`Dipilih ${state.selectedLines.size} baris untuk ${config.tabLabel}.`);

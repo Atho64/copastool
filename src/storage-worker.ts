@@ -2,10 +2,15 @@
 // JSON.stringify / JSON.parse of whole projects off the UI thread so autosave,
 // project open, and back-to-dashboard do not jank the interface.
 
+import { projectSummary } from './project-summary';
+import type { TauriFileHandle } from './native-storage';
+import type { Line } from './types';
+
 let worker: Worker | null = null;
 let seq = 0;
 let disabled = false;
-const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; lines?: Line[] }>();
+class WorkerDataError extends Error {}
 
 function getWorker(): Worker | null {
   if (disabled) return null;
@@ -13,14 +18,27 @@ function getWorker(): Worker | null {
   try {
     worker = new Worker(new URL('./storage-worker.worker.ts', import.meta.url), { type: 'module' });
     worker.addEventListener('message', (e: MessageEvent<any>) => {
-      const { id, ok, text, data, error } = e.data || {};
+      const { id, ok, text, data, error, batch, batchedLineCount } = e.data || {};
       const p = pending.get(id);
       if (!p) return;
+      if (batch) {
+        (p.lines ??= []).push(...batch);
+        return;
+      }
       pending.delete(id);
-      if (ok) p.resolve({ text, data });
-      else p.reject(new Error(error || 'Worker error'));
+      if (ok) {
+        if (batchedLineCount !== undefined) {
+          // Never expose a partial project to the editor or to autosave.
+          if (p.lines?.length !== batchedLineCount) {
+            p.reject(new Error('Incomplete project from storage worker'));
+            return;
+          }
+          data.lines = p.lines;
+        }
+        p.resolve({ text, data });
+      } else p.reject(new WorkerDataError(error || 'Worker error'));
     });
-    worker.addEventListener('error', (e) => {
+    const disableWorker = (e: Event) => {
       console.warn('[StorageWorker] worker error, falling back to main thread:', e);
       disabled = true;
       const failedWorker = worker;
@@ -28,7 +46,9 @@ function getWorker(): Worker | null {
       failedWorker?.terminate();
       for (const [, p] of pending) p.reject(new Error('worker-disabled'));
       pending.clear();
-    });
+    };
+    worker.addEventListener('error', disableWorker);
+    worker.addEventListener('messageerror', disableWorker);
     return worker;
   } catch (err) {
     console.warn('[StorageWorker] unavailable, falling back to main thread:', err);
@@ -40,6 +60,8 @@ function getWorker(): Worker | null {
 function run(op: 'stringify' | 'parse' | 'parse-json-entries' | 'export-json-lines', payload: {
   payload?: unknown;
   text?: string;
+  bytes?: ArrayBuffer;
+  summary?: boolean;
   normalize?: boolean;
   fileName?: string;
   startLineNum?: number;
@@ -51,13 +73,35 @@ function run(op: 'stringify' | 'parse' | 'parse-json-entries' | 'export-json-lin
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
     try {
-      w.postMessage({ id, op, ...payload });
+      w.postMessage({ id, op, ...payload }, payload.bytes ? [payload.bytes] : []);
     } catch (err: any) {
       // e.g. DataCloneError; the caller falls back to the synchronous path.
       pending.delete(id);
       reject(new Error(String(err?.message || err)));
     }
   });
+}
+
+/** Transfer file bytes into the worker. A native string response would first
+ * escape the entire JSON document and decode it again on the WebView thread. */
+export async function parseStoredProject(file: File | TauriFileHandle, mode: 'open' | 'summary' | 'raw'): Promise<any> {
+  const normalize = mode === 'open';
+  const summary = mode === 'summary';
+  if (getWorker()) {
+    try {
+      const bytes = 'readBytes' in file ? await file.readBytes() : await file.arrayBuffer();
+      return (await run('parse', { bytes, normalize, summary })).data;
+    } catch (err) {
+      // Bad JSON is a data error. Retrying a damaged project on the UI thread
+      // just doubles the work. Only retry a failed bridge or worker transport.
+      if (err instanceof WorkerDataError) throw err;
+    }
+  }
+  // A transferred buffer may be detached after a worker failure.
+  const text = 'readText' in file ? await file.readText() : await file.text();
+  const data = await parseAsync(text, normalize);
+  if (summary) return data && typeof data === 'object' ? projectSummary(data) : null;
+  return data;
 }
 
 /** JSON.stringify off the main thread; sync fallback if the worker is unavailable. */

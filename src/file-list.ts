@@ -81,7 +81,8 @@ export function getFileDisplayOrder(): string[] {
     if (missing.length > 0) {
       state.fileOrder = [...state.fileOrder, ...missing];
     }
-    state.fileOrder = state.fileOrder.filter(f => state.importedFiles.includes(f));
+    const imported = new Set(state.importedFiles);
+    state.fileOrder = state.fileOrder.filter(f => imported.has(f));
     return [...state.fileOrder];
   }
   return [...state.importedFiles].sort(windowsFileOrderCompare);

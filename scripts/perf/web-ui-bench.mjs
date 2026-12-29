@@ -3,7 +3,7 @@
 // proofread per-keystroke search, replace-all (including human_locked report),
 // autosave (worker stringify + OPFS write), full QA, and chat tab switch.
 //
-// Usage: node scripts/perf/web-ui-bench.mjs [--fixture <dir>] [--url http://127.0.0.1:5199] [--out <json>]
+// Usage: node scripts/perf/web-ui-bench.mjs [--fixture <dir>] [--url http://127.0.0.1:5199] [--out <json>] [--focus dashboard]
 
 import fs from 'node:fs';
 import http from 'node:http';
@@ -173,7 +173,7 @@ const INJECT_SCRIPT = (expectedCards) => `
         };
         this.addEventListener('message', (ev) => {
           const d = ev.data;
-          if (!d || !jobs.has(d.id)) return;
+          if (!d || d.batch || !jobs.has(d.id)) return;
           const j = jobs.get(d.id);
           jobs.delete(d.id);
           window.__perf.workerOps.push({
@@ -193,13 +193,20 @@ const INJECT_SCRIPT = (expectedCards) => `
     proto.text = async function () {
       const t = performance.now();
       const s = await own.call(this);
-      window.__perf.blobTexts.push({ name: this.name || '', chars: s.length, ms: performance.now() - t });
+      window.__perf.blobTexts.push({ name: this.name || '', bytes: this.size, ms: performance.now() - t });
       return s;
     };
     Object.defineProperty(proto, '__perfWrapped', { value: true });
   };
   wrapText(window.Blob && Blob.prototype);
   wrapText(window.File && File.prototype);
+  const readBuffer = Blob.prototype.arrayBuffer;
+  Blob.prototype.arrayBuffer = async function () {
+    const t = performance.now();
+    const bytes = await readBuffer.call(this);
+    window.__perf.blobTexts.push({ name: this.name || '', bytes: bytes.byteLength, ms: performance.now() - t });
+    return bytes;
+  };
 
   const handleProto = window.FileSystemFileHandle && FileSystemFileHandle.prototype;
   if (handleProto && handleProto.createWritable) {
@@ -333,7 +340,6 @@ async function runBench({ fixtureDir, baseUrl, chromePath }) {
       cards: document.querySelectorAll('#projectList .project-card').length,
       workerOps: window.__perf.workerOps,
       blobTexts: window.__perf.blobTexts,
-      bodyText: document.getElementById('projectList')?.innerText.slice(0, 200),
     })`);
     const parseOps = bootDetail.workerOps.filter((o) => o.op === 'parse');
     result.scenarios.dashboardScanJs = {
@@ -341,7 +347,7 @@ async function runBench({ fixtureDir, baseUrl, chromePath }) {
       parseWorkerTotalMs: round(parseOps.reduce((s, o) => s + o.ms, 0)),
       parseWorkerMaxMs: round(Math.max(0, ...parseOps.map((o) => o.ms))),
       blobReadTotalMs: round(bootDetail.blobTexts.reduce((s, o) => s + o.ms, 0)),
-      blobReadBytes: bootDetail.blobTexts.reduce((s, o) => s + o.chars, 0),
+      blobReadBytes: bootDetail.blobTexts.reduce((s, o) => s + o.bytes, 0),
       parsedFiles: parseOps.length,
       cards: bootDetail.cards,
     };
@@ -384,6 +390,54 @@ async function runBench({ fixtureDir, baseUrl, chromePath }) {
       parseWorkerMs: round(openParses.reduce((s, o) => s + o.ms, 0)),
       blobReadMs: round(openReads.reduce((s, o) => s + o.ms, 0)),
     };
+    if (!openResult.workspaceVisible || !openResult.renderedRows) throw new Error('Project failed to open');
+
+    // Use a fresh dashboard so touch-triggered reads cannot warm the open test.
+    if (args.focus === 'dashboard') {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 393, height: 851, deviceScaleFactor: 2, mobile: true });
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+      await cdp.evaluate('window.__perfBoot = null');
+      await cdp.send('Page.reload', { ignoreCache: true });
+      for (let i = 0; i < 300; i++) {
+        if (await cdp.evaluate('!!window.__perfBoot?.readyMs')) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      result.scenarios.dashboardTouchScroll = await cdp.evaluate(`(async () => {
+        const view = document.getElementById('dashboardView');
+        const cards = Array.from(document.querySelectorAll('#projectList .project-card:not(.project-card-corrupt)'));
+        const max = view.scrollHeight - view.clientHeight;
+        if (!cards.length || max <= 0) throw new Error('Need a scrollable dashboard');
+        const frames = [];
+        let last = performance.now();
+        for (let i = 0; i < 120; i++) {
+          if (i % 12 === 0) {
+            const card = cards[Math.floor(i * cards.length / 120)];
+            for (const el of [card, card.querySelector('.btn-open')]) {
+              el.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'touch' }));
+            }
+          }
+          view.scrollTop = Math.round(max * i / 119);
+          await new Promise(requestAnimationFrame);
+          const now = performance.now();
+          frames.push(now - last);
+          last = now;
+        }
+        await new Promise(r => setTimeout(r, 250));
+        frames.sort((a, b) => a - b);
+        return {
+          cards: cards.length,
+          scrollTop: view.scrollTop,
+          frameP95Ms: +frames[Math.floor(frames.length * .95)].toFixed(1),
+          frameMaxMs: +frames.at(-1).toFixed(1),
+          projectReads: window.__perf.blobTexts.filter(r => /[.](copas|cstl)$/.test(r.name)).length,
+          parses: window.__perf.workerOps.filter(o => o.op === 'parse').length,
+        };
+      })()`);
+      const { projectReads, parses, scrollTop } = result.scenarios.dashboardTouchScroll;
+      if (scrollTop <= 0) throw new Error('Dashboard did not scroll');
+      if (projectReads || parses) throw new Error(`Dashboard scroll caused ${projectReads} project reads and ${parses} parses`);
+      return result;
+    }
 
     // Scroll benchmark using CDP main-thread task metrics.
     const metricNames = ['TaskDuration', 'ScriptDuration', 'LayoutDuration', 'RecalcStyleDuration'];

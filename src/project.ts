@@ -2,7 +2,7 @@
 
 import * as RenderModule from './render';
 import { stopRemoteMcp } from './mcp-remote';
-import { state, ui, setSaveTimeout, getSaveTimeout, getOpfsRoot } from './state';
+import { state, ui, setSaveTimeout, getSaveTimeout, getOpfsRoot, getMainScroller } from './state';
 import {
   APP_VERSION, PROJECT_EXT, LEGACY_PROJECT_EXT,
   DEFAULT_PROMPT_HEADER, DEFAULT_GLOSSARY_PROMPT, DEFAULT_AI_CHECK_PROMPT,
@@ -13,7 +13,6 @@ import {
   DEFAULT_SELECTION_BATCH_SIZE, DEFAULT_GLOSSARY_BATCH_SIZE, DEFAULT_AI_CHECK_BATCH_SIZE,
   LEGACY_PROMPT_MIGRATIONS,
 } from './constants';
-import type { Line } from './types';
 import { normalizeAiTranslationFormat, getDefaultPromptHeaderForFormat, getStandardPromptHeaderForFormat } from './ai-format';
 import { readEpubSourceForBackup, writeEpubSourceFromBackup, cloneExistingEpubSource, bytesToBase64, base64ToBytes, decodeArrayBuffer } from './binary-utils';
 import { resetSelectionHistory, switchWorkspaceTab, normalizeSelectionBatchSize } from './selection';
@@ -24,11 +23,12 @@ import { salvageJsonObject } from './json-repair';
 import { icon } from './icons';
 import { preloadEpubImages, clearEpubImageCache } from './epub-images';
 import { prefillIncrement } from './increment';
-import { stringifyAsync, parseAsync } from './storage-worker';
+import { stringifyAsync, parseAsync, parseStoredProject } from './storage-worker';
+import { projectSummary } from './project-summary';
 import { saveOrDownloadBlob } from './download-helper';
 import { isSaveAskEveryTime, setSaveAskEveryTime } from './native-save-folder';
 import { captureCheckpoint, hasWorkData, restoreWorkData } from './skill-work-backup';
-import { isTauri } from './native-storage';
+import { isTauri, TauriFileHandle } from './native-storage';
 import {
   nativeScanProjectsMeta,
   nativeRepairProject,
@@ -73,7 +73,6 @@ export function getProjectSidecarId(id: string, suffix: string): string {
 
 // Defer calls into the eagerly loaded render module until initialization ends.
 async function refreshAll() { return (await Promise.resolve(RenderModule)).refreshAll(); }
-async function refreshAllStaged() { return (await Promise.resolve(RenderModule)).refreshAllStaged(); }
 async function flashHintAsync(msg: string, keepAlive?: boolean) { return (await Promise.resolve(RenderModule)).flashHint(msg, keepAlive); }
 function flashHint(msg: string, keepAlive?: boolean) { Promise.resolve(RenderModule).then(m => m.flashHint(msg, keepAlive)); }
 async function updateButtonStates() { return (await Promise.resolve(RenderModule)).updateButtonStates(); }
@@ -486,34 +485,19 @@ export function removeProjectMetaFromCache(id: string): void {
 }
 
 export function syncProjectMetaCache(id: string, dataObj: any): void {
-  const lines = Array.isArray(dataObj.lines) ? dataObj.lines.filter((line: any) => !isIlustrasiLine(line)) : [];
-  let translatedLines = 0;
-  for (const l of lines) {
-    if (l && !isIlustrasiLine(l) && l.is_translated && (dataObj.disable_empty_line_validation || !!String(l.trans_message || '').trim())) {
-      translatedLines++;
-    }
-  }
-  const fileCount = Array.isArray(dataObj.imported_files) && dataObj.imported_files.length > 0
-    ? dataObj.imported_files.length
-    : (Array.isArray(dataObj.file_order) ? dataObj.file_order.length : 0);
-
+  const summary = projectSummary(dataObj);
   updateProjectMetaInCache(id, {
+    ...summary,
     id,
-    name: dataObj.projectName || stripProjectExt(id),
-    updatedAt: dataObj.updatedAt || Date.now(),
-    fileCount,
-    lineCount: lines.length,
-    totalLines: lines.length,
-    translatedLines,
-    projectType: dataObj.projectType,
-    customParserId: dataObj.custom_parser_id || null,
+    name: summary.name || stripProjectExt(id),
+    updatedAt: summary.updatedAt || Date.now(),
   });
 }
 
 export async function loadDashboardProjects(): Promise<void> {
   // Every caller reaches this after something changed on disk (close, delete,
   // rename, repair), so any prefetched copy may be stale.
-  prefetchCache.clear();
+  clearProjectPrefetch();
   try {
     const root = await getOpfsRoot();
     const cache = await loadProjectsMetaCache(root);
@@ -573,16 +557,8 @@ export async function loadDashboardProjects(): Promise<void> {
         if (!cache[name]) {
           try {
             const file = await (handle as any).getFile();
-            const text = await file.text();
-            let data: any = null;
-            // Parsing a multi-MB project on the UI thread froze the dashboard for
-            // seconds, so it runs in the worker.
-            try {
-              data = await parseAsync(text);
-            } catch (_) {
-              try { data = JSON.parse(text); } catch (_) { data = null; }
-            }
-            if (!data || typeof data !== 'object') data = null;
+            // Index in the worker and return only the fields shown on a card.
+            const data = await parseStoredProject(file, 'summary').catch(() => null);
 
             if (!data) {
               cache[name] = {
@@ -597,35 +573,11 @@ export async function loadDashboardProjects(): Promise<void> {
                 corrupt: true,
               };
             } else {
-              const lines = Array.isArray(data.lines) ? data.lines : [];
-              let totalLines = 0;
-              let translatedLines = 0;
-              for (let i = 0; i < lines.length; i++) {
-                const line = lines[i];
-                if (!isIlustrasiLine(line)) totalLines++;
-                if (line && !isIlustrasiLine(line) && line.is_translated && (data.disable_empty_line_validation || !!String(line.trans_message || '').trim())) {
-                  translatedLines++;
-                }
-                // First-time indexing can touch hundreds of thousands of lines.
-                // Yield regularly so dashboard animations and input keep frames.
-                if ((i + 1) % 2048 === 0) {
-                  await new Promise<void>(resolve => setTimeout(resolve, 0));
-                }
-              }
-              const fileCount = Array.isArray(data.imported_files) && data.imported_files.length > 0
-                ? data.imported_files.length
-                : (Array.isArray(data.file_order) ? data.file_order.length : 0);
-
               cache[name] = {
+                ...data,
                 id: name,
-                name: data.projectName || stripProjectExt(name),
+                name: data.name || stripProjectExt(name),
                 updatedAt: data.updatedAt || file.lastModified,
-                fileCount,
-                lineCount: totalLines,
-                totalLines,
-                translatedLines,
-                projectType: data.projectType,
-                customParserId: data.custom_parser_id || null,
               };
             }
             cacheChanged = true;
@@ -720,13 +672,6 @@ export function renderDashboardProjects(): void {
   for (const p of projects) {
     const card = document.createElement('div');
     card.className = 'project-card';
-
-    if (!p.corrupt) {
-      // Reading and parsing is the slow half of "Buka Project", and hovering the
-      // card already reveals the likely target.
-      card.addEventListener('pointerenter', () => prefetchProjectData(p.id), { once: true });
-      card.addEventListener('focusin', () => prefetchProjectData(p.id), { once: true });
-    }
 
     if (p.corrupt) {
       card.classList.add('project-card-corrupt');
@@ -869,10 +814,24 @@ export function renderDashboardProjects(): void {
       </div>
     `;
 
-    card.querySelector('.btn-open')?.addEventListener('click', async function(this: HTMLButtonElement) {
+    const openButton = card.querySelector<HTMLButtonElement>('.btn-open')!;
+    // Touch scroll starts with pointerenter. Only speculate on a deliberate
+    // mouse hover over Open, or when tabbing to it with the keyboard.
+    let hoverTimer: number | undefined;
+    openButton.addEventListener('pointerenter', event => {
+      if (event.pointerType !== 'mouse') return;
+      hoverTimer = window.setTimeout(() => {
+        if (openButton.isConnected && openButton.matches(':hover')) prefetchProjectData(p.id);
+      }, 200);
+    });
+    openButton.addEventListener('pointerleave', () => clearTimeout(hoverTimer));
+    openButton.addEventListener('focus', () => {
+      if (openButton.matches(':focus-visible')) prefetchProjectData(p.id);
+    });
+    openButton.addEventListener('click', async function(this: HTMLButtonElement) {
+      clearTimeout(hoverTimer);
       this.disabled = true;
       this.innerHTML = `<span class="spinner-border" style="width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;display:inline-block;animation:spin .6s linear infinite;margin-right:6px"></span> <span>Membuka...</span>`;
-      await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
       const startedAt = performance.now();
       try {
         const projectData = await loadProjectDataForOpen(p.id);
@@ -921,15 +880,6 @@ export function renderDashboardProjects(): void {
     frag.appendChild(card);
   }
   (ui.projectList as HTMLElement).appendChild(frag);
-
-  // Warm the most recent project in the background so the first click is cheap.
-  const firstProject = projects[0];
-  if (firstProject && !firstProject.corrupt) {
-    setTimeout(() => {
-      if (state.currentProjectId) return;
-      prefetchProjectData(firstProject.id);
-    }, 1500);
-  }
 }
 
 /** Default fields of a new project file; import flows spread their specifics on top via `extra`. */
@@ -1030,46 +980,46 @@ export async function fetchProjectData(id: string, normalizeLines = false): Prom
   }
   const root = await getOpfsRoot();
   const fileHandle = await root.getFileHandle(id);
-  let text: string;
-  if (typeof (fileHandle as any).readText === 'function') {
-    text = await (fileHandle as any).readText();
-  } else {
-    const file = await fileHandle.getFile();
-    text = await file.text();
-  }
-  return parseAsync(text, normalizeLines);
+  const file = fileHandle instanceof TauriFileHandle ? fileHandle : await fileHandle.getFile();
+  return parseStoredProject(file, normalizeLines ? 'open' : 'raw');
 }
 
-// Reading and parsing a multi-MB project is the slowest stage of opening it.
-// Hover or keyboard focus starts the read; the click then just awaits it.
+// A single parsed project can occupy tens of MB. Keep at most one, and
+// release it even if the user leaves the dashboard untouched.
 const PREFETCH_TTL_MS = 60000;
-const prefetchCache = new Map<string, { promise: Promise<any>; at: number }>();
+let prefetched: { id: string; promise: Promise<any>; expires: number; timer: number } | undefined;
+
+function clearProjectPrefetch(): void {
+  if (prefetched) clearTimeout(prefetched.timer);
+  prefetched = undefined;
+}
 
 export function prefetchProjectData(id: string): void {
-  const now = Date.now();
-  const existing = prefetchCache.get(id);
-  if (existing && now - existing.at < PREFETCH_TTL_MS) return;
+  if (state.currentProjectId || (prefetched?.id === id && Date.now() < prefetched.expires)) return;
+  clearProjectPrefetch();
   const promise = fetchProjectData(id, true);
-  // Never leave an unhandled rejection behind if nothing consumes it.
-  promise.catch(() => {});
-  prefetchCache.set(id, { promise, at: now });
+  prefetched = {
+    id, promise, expires: Date.now() + PREFETCH_TTL_MS,
+    timer: window.setTimeout(clearProjectPrefetch, PREFETCH_TTL_MS),
+  };
+  promise.catch(() => {
+    if (prefetched?.promise === promise) clearProjectPrefetch();
+  });
 }
 
 export function invalidatePrefetch(id: string): void {
-  prefetchCache.delete(id);
+  if (prefetched?.id === id) clearProjectPrefetch();
 }
 
 /** Uses the prefetched payload when it is still fresh, else reads it now. */
 async function loadProjectDataForOpen(id: string): Promise<any> {
-  const entry = prefetchCache.get(id);
-  if (entry) {
-    prefetchCache.delete(id);
-    if (Date.now() - entry.at < PREFETCH_TTL_MS) {
-      try {
-        return await entry.promise;
-      } catch (_) {
-        // Prefetch failed (file changed on disk); fall through to a fresh read.
-      }
+  const entry = prefetched;
+  clearProjectPrefetch();
+  if (entry?.id === id && Date.now() < entry.expires) {
+    try {
+      return await entry.promise;
+    } catch (_) {
+      // Prefetch failed (file changed on disk); fall through to a fresh read.
     }
   }
   return fetchProjectData(id, true);
@@ -1916,26 +1866,26 @@ export async function openProject(id: string, data: any): Promise<void> {
         file: String(image.file), src: String(image.src), afterLineNum: Number(image.afterLineNum) || 0,
       }))
     : [];
-  const legacyImageAssets: Array<{ file: string; src: string; afterLineNum: number }> = [];
-  const previousTextLineByFile = new Map<string, number>();
-  state.lines = [];
-  for (const line of sourceLines as Line[]) {
-    if (isIlustrasiLine(line)) {
-      legacyImageAssets.push({
-        file: line.file,
-        src: line.epub_img_src!,
-        afterLineNum: previousTextLineByFile.get(line.file) || 0,
-      });
-      continue;
-    }
-    state.lines.push(line);
-    previousTextLineByFile.set(line.file, line.line_num);
-  }
-  state.epubImages = imageAssets.concat(legacyImageAssets);
+  state.lines = sourceLines;
+  state.epubImages = imageAssets;
   state.importedFiles = data.imported_files || [];
   state.fileOrder = data.file_order || [];
-  if (legacyImageAssets.length > 0) {
-    (await Promise.resolve(RenderModule)).renumberLinesToDisplayOrder();
+  // Only old EPUBs store images inline. Reuse the normalized array for
+  // ordinary projects instead of building a second array and anchor map.
+  if (state.lines.some(isIlustrasiLine)) {
+    const previousTextLineByFile = new Map<string, number>();
+    state.lines = state.lines.filter(line => {
+      if (!isIlustrasiLine(line)) {
+        previousTextLineByFile.set(line.file, line.line_num);
+        return true;
+      }
+      state.epubImages.push({
+        file: line.file, src: line.epub_img_src!,
+        afterLineNum: previousTextLineByFile.get(line.file) || 0,
+      });
+      return false;
+    });
+    RenderModule.renumberLinesToDisplayOrder();
   }
   state.aiInstructionHeader = migrateLegacyPrompt(data.prompt_header, DEFAULT_PROMPT_HEADER);
   state.aiTranslationFormat = data.ai_translation_format != null
@@ -1998,30 +1948,31 @@ export async function openProject(id: string, data: any): Promise<void> {
     return;
   }
 
-  const agent = await import('./ai-agent');
+  const [agent, harness] = await Promise.all([import('./ai-agent'), import('./harness-ui')]);
   if (!isCurrentLoad()) return;
   reloadSubagentRuns();
   agent.loadAllAgentMemories();
   agent.loadChatHistory();
-  agent.renderChatHistory();
-  agent.renderSessionsPanel();
-  void agent.updateTokenMeter();
-  import('./harness-ui').then(m => m.onHarnessProjectOpened()).catch(() => {});
+  harness.onHarnessProjectOpened(() => {
+    if (!isCurrentLoad()) return;
+    agent.renderChatHistory();
+    agent.renderSessionsPanel();
+    void agent.updateTokenMeter();
+  });
+  switchWorkspaceTab('translate', false);
   (ui.projectNameDisplay as HTMLElement).textContent = state.projectName;
   (ui.dashboardView as HTMLElement).classList.remove('open');
   (ui.workspaceView as HTMLElement).style.display = 'flex';
-  await new Promise(r => setTimeout(r, 0));
   if (state.projectType === 'epub' && state.epubSourceId && state.showEpubImages === true) {
     preloadEpubImages();
   }
   // Rows first, derived views after the first paint: the workspace shows up
   // immediately instead of waiting for the name table and status bar passes.
-  refreshAllStaged();
+  RenderModule.refreshAllStaged();
   if (state.incrementEnabled && state.lines.length) {
     prefillIncrement();
   }
   console.info(`[CSTL] openProject "${state.projectName}": ${state.lines.length} baris, workspace siap dalam ${Math.round(performance.now() - openStartedAt)}ms`);
-  switchWorkspaceTab('translate');
   import('./ai-check').then(m => m.renderAiCheckSettingsUI()).catch(() => {});
   applyProjectLoggingVisibility();
   try { (window as any).CSTL?.plugins?.onProjectOpened(); } catch (_) {}
@@ -2081,6 +2032,9 @@ export function finishClose(): void {
   state.currentProjectId = null;
   state.projectLoggingEnabled = false;
   state.lines = [];
+  state.lineByNum.clear();
+  state.displayRows = [];
+  getMainScroller()?.setItems(state.displayRows);
   state.epubImages = [];
   state.selectedLines.clear();
   resetSelectionHistory();

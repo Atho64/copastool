@@ -53,31 +53,32 @@ export function rebuildDisplayState(): void {
 
   for (const line of state.lines) {
     state.lineByNum.set(line.line_num, line);
-    if (!grouped.has(line.file)) grouped.set(line.file, []);
+    let group = grouped.get(line.file);
+    if (!group) {
+      group = [];
+      grouped.set(line.file, group);
+    }
 
     let shouldHide = false;
-    if (!shouldHide && cachedRegex) {
-      if (cachedRegex.test(line.name || '') || cachedRegex.test(line.message || '')) shouldHide = true;
-    }
+    if (cachedRegex) shouldHide = cachedRegex.test(line.name || '') || cachedRegex.test(line.message || '');
     line._hidden = shouldHide;
-    if (!shouldHide) grouped.get(line.file)!.push(line);
+    if (!shouldHide) group.push(line);
   }
-  const allFileKeys = new Set(orderedImportedFiles);
-  for (const f of grouped.keys()) {
-    if (!allFileKeys.has(f)) {
-      orderedImportedFiles.push(f);
-      allFileKeys.add(f);
-    }
+  const imagesByFile = new Map<string, EpubImageAsset[]>();
+  for (const image of state.epubImages) {
+    const assets = imagesByFile.get(image.file);
+    if (assets) assets.push(image);
+    else imagesByFile.set(image.file, [image]);
   }
 
   state.displayRows = [];
   separatorIndices = [];
   fileLineRanges = new Map();
-  for (const fileName of orderedImportedFiles) {
-    const rows = grouped.get(fileName);
-    const images = state.epubImages.filter(image => image.file === fileName);
-    if ((!rows || !rows.length) && !images.length) continue;
-    if (rows?.length) {
+  // Map keeps the imported order, followed by any previously unknown files.
+  for (const [fileName, rows] of grouped) {
+    const images = imagesByFile.get(fileName);
+    if (!rows.length && !images) continue;
+    if (rows.length) {
       fileLineRanges.set(fileName, {
         first: rows[0].line_num,
         last: rows[rows.length - 1].line_num,
@@ -85,6 +86,10 @@ export function rebuildDisplayState(): void {
     }
     separatorIndices.push(state.displayRows.length);
     state.displayRows.push({ type: 'separator', file: fileName });
+    if (!images) {
+      for (const line of rows) state.displayRows.push({ type: 'line', line });
+      continue;
+    }
     const afterLine = new Map<number, EpubImageAsset[]>();
     for (const image of images) {
       const anchor = Number(image.afterLineNum) || 0;
@@ -98,7 +103,7 @@ export function rebuildDisplayState(): void {
       afterLine.delete(anchor);
     };
     appendImages(0);
-    for (const line of rows || []) {
+    for (const line of rows) {
       state.displayRows.push({ type: 'line', line });
       appendImages(line.line_num);
     }
@@ -638,7 +643,9 @@ export function refreshAll(): void {
 export function refreshAllStaged(): void {
   rebuildDisplayState();
   renderPreviewRows();
+  const lines = state.lines;
   const finish = () => {
+    if (lines !== state.lines) return;
     renderNameTable();
     updateStatusBar();
     Promise.resolve(BookmarkModule).then(m => m.updateBookmarkBadge()).catch(() => {});

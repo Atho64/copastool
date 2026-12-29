@@ -24,8 +24,8 @@ async function getInvoke() {
   }
 }
 
-// Binary travels over IPC as base64 (see native_save_file / native_read_file in
-// lib.rs); chunked encode avoids the argument cap on multi-MB payloads.
+// Binary writes travel over IPC as base64. Reads use Tauri's raw response,
+// with support for older bridges that return base64 or number arrays.
 const B64_CHUNK = 0x8000;
 
 function u8ToBase64(u8: Uint8Array): string {
@@ -61,6 +61,16 @@ export class TauriFileHandle {
   readonly kind = 'file' as const;
   constructor(public readonly path: string, public readonly name: string) {}
 
+  async readBytes(): Promise<ArrayBuffer> {
+    const invoke = await getInvoke();
+    if (!invoke) throw new Error('Tauri invoke not available');
+    const result = await invoke('native_read_file', { name: this.path });
+    if (result instanceof ArrayBuffer) return result;
+    const bytes = toUint8Array(result);
+    return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+      ? bytes.buffer : bytes.slice().buffer;
+  }
+
   async readText(): Promise<string> {
     const invoke = await getInvoke();
     if (!invoke) throw new Error('Tauri invoke not available');
@@ -68,8 +78,7 @@ export class TauriFileHandle {
       return await invoke('native_read_file_text', { name: this.path });
     } catch (err: any) {
       if (String(err || '').toLowerCase().includes('not found')) throw err;
-      const res = await invoke('native_read_file', { name: this.path });
-      return new TextDecoder().decode(toUint8Array(res));
+      return new TextDecoder().decode(await this.readBytes());
     }
   }
 
@@ -87,9 +96,7 @@ export class TauriFileHandle {
         if (String(err || '').toLowerCase().includes('not found')) throw err;
       }
     }
-    const res = await invoke('native_read_file', { name: this.path });
-    const u8 = toUint8Array(res);
-    return new File([u8 as any], this.name);
+    return new File([await this.readBytes()], this.name);
   }
 
   async createWritable() {
