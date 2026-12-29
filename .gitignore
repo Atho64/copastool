@@ -61,3 +61,6 @@ bin/
 
 # antislop audit and follow-up reports — local working notes, not shipped docs.
 anti-slop/
+
+# Harness working report - local notes, not shipped docs.
+HARNESS-REPORT.md
