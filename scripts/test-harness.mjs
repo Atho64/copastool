@@ -380,9 +380,12 @@ modules['./model-catalog'] = modelCatalog;
 const historyStore = loadTs('agent-history-store');
 const subagentStore = loadTs('agent-subagent-store');
 modules['./agent-subagent-store'] = subagentStore;
+const aiCache = loadTs('ai-cache');
+modules['./ai-cache'] = aiCache;
 const aiClient = loadTs('ai-client', {
   './state': stateModule,
   './api-request-options': apiRequestOptions,
+  './ai-cache': aiCache,
 });
 modules['./ai-client'] = aiClient;
 const agentContext = loadTs('agent-context', { './state': stateModule });

@@ -3,6 +3,7 @@
 
 import { state } from './state';
 import { applyOpenAIOptions, applyAnthropicOptions, applyGeminiOptions } from './api-request-options';
+import { cacheTicket, getCachedAiCompletion, putCachedAiCompletion } from './ai-cache';
 
 export type ChatRole = 'system' | 'user' | 'assistant';
 
@@ -44,6 +45,8 @@ export interface TokenUsage {
   totalTokens: number;
   reasoningTokens: number | null;
   cachedInputTokens: number | null;
+  /** Tokens written to Anthropic prompt cache on this request (not yet a cache read hit). */
+  cacheCreationInputTokens?: number | null;
 }
 
 export interface RetryStatusInfo {
@@ -116,6 +119,10 @@ export interface ChatCompletionOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Total attempts per key including the first request (1 = no retries). Default 3 or state.aiRetryMaxAttempts. */
   maxAttempts?: number;
+  /** Bypass the local response cache for this call (still subject to settings.enabled). */
+  disableCache?: boolean;
+  /** Called when local response cache serves or skips a request. */
+  onCache?: (info: { hit: boolean; elapsedMs: number }) => void;
 }
 
 export interface ToolStreamDelta {
@@ -142,6 +149,8 @@ export interface StructuredCompletionResult {
   reasoning: string;
   usage: TokenUsage | null;
   finishReason?: string | null;
+  /** True when this result came from the local response cache (0 network calls). */
+  fromCache?: boolean;
 }
 
 /** Max characters of a provider error body kept in the message. */
@@ -259,7 +268,14 @@ function readTokenUsage(raw: unknown): TokenUsage | null {
     }
     return null;
   };
-  const input = numberOrNull(data.prompt_tokens, data.input_tokens, data.promptTokenCount);
+  const cacheCreation = numberOrNull(data.cache_creation_input_tokens);
+  const cachedRead = numberOrNull(details('prompt_tokens_details').cached_tokens, data.cache_read_input_tokens, data.cachedContentTokenCount, data.prompt_cache_hit_tokens);
+  const inputRaw = numberOrNull(data.prompt_tokens, data.input_tokens, data.promptTokenCount);
+  // Anthropic reports input_tokens EXCLUDING cache_read/cache_creation tokens;
+  // normalize so inputTokens is total prompt tokens (cache_read + cache_creation + uncached).
+  const anthropicTotalIn = inputRaw !== null && (data.cache_read_input_tokens !== undefined || cacheCreation !== null)
+    ? inputRaw + (cachedRead || 0) + (cacheCreation || 0)
+    : inputRaw;
   const output = numberOrNull(data.completion_tokens, data.output_tokens, data.candidatesTokenCount);
   const total = numberOrNull(data.total_tokens, data.totalTokenCount);
   const reasoning = numberOrNull(
@@ -267,21 +283,17 @@ function readTokenUsage(raw: unknown): TokenUsage | null {
     details('output_tokens_details').reasoning_tokens,
     data.thoughtsTokenCount,
   );
-  const cached = numberOrNull(
-    details('prompt_tokens_details').cached_tokens,
-    data.cache_read_input_tokens,
-    data.cachedContentTokenCount,
-    data.prompt_cache_hit_tokens,
-  );
-  if (input === null && output === null && total === null && reasoning === null && cached === null) return null;
-  const inputTokens = input ?? 0;
+  const cached = cachedRead;
+  if (anthropicTotalIn === null && output === null && total === null && reasoning === null && cached === null && cacheCreation === null) return null;
+  const inputTokens = anthropicTotalIn ?? (cached || 0);
   const outputTokens = output ?? 0;
   return {
     inputTokens,
     outputTokens,
-    totalTokens: total ?? (inputTokens + outputTokens + (reasoning ?? 0)),
+    totalTokens: total !== null && data.cache_read_input_tokens === undefined ? total : (inputTokens + outputTokens),
     reasoningTokens: reasoning,
     cachedInputTokens: cached,
+    cacheCreationInputTokens: cacheCreation,
   };
 }
 
@@ -927,6 +939,12 @@ async function chatCompletionOpenAI(
       type: 'function',
       function: { name: t.name, description: t.description, parameters: t.parameters },
     }));
+    // Stable key per project + model + toolset so OpenAI prompt prefix cache
+    // routes consecutive turns of the same session to the same cache bucket.
+    let h = 2166136261;
+    const seedStr = `${state.currentProjectId || 'global'}:${config.model}:${options.tools.length}:${options.tools[0]?.name || ''}`;
+    for (let i = 0; i < seedStr.length; i++) h = Math.imul(h ^ seedStr.charCodeAt(i), 16777619) >>> 0;
+    if (/^https:\/\/api\.openai\.com\//i.test(url)) body.prompt_cache_key = `cstl_${h.toString(16)}`;
   }
 
   return withAiRequest(options, async (ctx) => {
@@ -1221,13 +1239,19 @@ async function chatCompletionAnthropic(
     messages: anthMessages,
     stream: useStreaming(options),
   };
-  if (prepared.system) body.system = prepared.system;
+  const nativeAnthropicHost = /^https:\/\/api\.anthropic\.com\//i.test(url);
+  if (prepared.system) {
+    body.system = nativeAnthropicHost
+      ? [{ type: 'text', text: prepared.system, cache_control: { type: 'ephemeral' } }]
+      : prepared.system;
+  }
   applyAnthropicOptions(body, options.disableThinking);
   if (options.tools?.length) {
-    body.tools = options.tools.map(t => ({
+    body.tools = options.tools.map((t, idx) => ({
       name: t.name,
       description: t.description,
       input_schema: t.parameters,
+      ...(nativeAnthropicHost && idx === options.tools!.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}),
     }));
   }
   const reasoning = createReasoningTracker(options);
@@ -1244,6 +1268,7 @@ async function chatCompletionAnthropic(
         totalTokens: inputTokens + outputTokens + (next.reasoningTokens ?? usage.reasoningTokens ?? 0),
         reasoningTokens: next.reasoningTokens ?? usage.reasoningTokens,
         cachedInputTokens: next.cachedInputTokens ?? usage.cachedInputTokens,
+        cacheCreationInputTokens: next.cacheCreationInputTokens ?? usage.cacheCreationInputTokens ?? null,
       };
     } else {
       usage = next;
@@ -1628,12 +1653,29 @@ function extractGeminiToolCalls(item: any): ToolCallRequest[] {
     }));
 }
 
-/**
- * Sends a chat request with a shared RPM limiter, transient-error backoff and key
- * rotation. `abortActiveRequests()` cancels every in-flight call and pending
- * wait; silence longer than `aiRequestTimeoutMs` aborts and is treated as
- * retryable.
- */
+function requestTicket(config: ApiConfig, messages: ChatMessage[], options: ChatCompletionOptions) {
+  return cacheTicket({
+    apiType: state.aiApiType,
+    url: config.url,
+    model: config.model,
+    messages,
+    tools: options.tools,
+    params: {
+      project: state.currentProjectId,
+      temperature: state.aiTemperature,
+      topP: state.aiTopP,
+      maxTokens: state.aiMaxTokens,
+      frequencyPenalty: state.aiFrequencyPenalty,
+      presencePenalty: state.aiPresencePenalty,
+      seed: state.aiSeed,
+      reasoningEffort: state.aiReasoningEffort,
+      thinkingMode: options.disableThinking ? 'off' : state.aiThinkingMode,
+      mergeSystemPrompt: state.aiMergeSystemPrompt,
+      filterThinkingOutput: state.aiFilterThinkingOutput,
+    },
+  });
+}
+
 export async function chatCompletion(
   messages: ChatMessage[],
   options: ChatCompletionOptions = {}
@@ -1657,6 +1699,18 @@ export async function chatCompletion(
     const config = ordered[i];
     if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
 
+    const started = Date.now();
+    const ticket = options.disableCache || emptyRecoveryAdded ? null : await requestTicket(config, messages, options);
+    if (ticket) {
+      const hit = await getCachedAiCompletion(ticket);
+      if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
+      options.onCache?.({ hit: !!hit, elapsedMs: Date.now() - started });
+      if (hit) {
+        options.onDelta?.(hit.text, hit.text);
+        return (wantsStructured(options) ? hit : hit.text) as string;
+      }
+    }
+
     let attempt = 0;
     while (true) {
       if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
@@ -1666,12 +1720,22 @@ export async function chatCompletion(
           `Mengirim request AI via ${state.aiApiType}`,
           `Model: ${config.model}${useStreaming(requestOptions) ? ' | streaming' : ''} | key ${i + 1}/${ordered.length}${attempt > 0 ? ` | percobaan ${attempt + 1}` : ''}`
         );
-        if (state.aiApiType === 'gemini') return await chatCompletionGemini(requestMessages, config, requestOptions) as unknown as string;
-        if (state.aiApiType === 'anthropic') return await chatCompletionAnthropic(requestMessages, config, requestOptions) as unknown as string;
-        return await chatCompletionOpenAI(requestMessages, config, requestOptions) as unknown as string;
+        const wire = ticket ? { ...requestOptions, returnMetadata: true } : requestOptions;
+        const completion = state.aiApiType === 'gemini'
+          ? await chatCompletionGemini(requestMessages, config, wire)
+          : state.aiApiType === 'anthropic'
+            ? await chatCompletionAnthropic(requestMessages, config, wire)
+            : await chatCompletionOpenAI(requestMessages, config, wire);
+        if (isScopeCancelled(options.scope, startScopeEpoch, startGlobalEpoch, options)) throw new AiAbortError('user');
+        if (ticket && typeof completion !== 'string' && !emptyRecoveryAdded) {
+          putCachedAiCompletion(ticket, completion, configs.map(c => c.key));
+        }
+        return (typeof completion === 'string' || wantsStructured(options) ? completion : completion.text) as string;
       } catch (err: unknown) {
         lastError = err;
-        const errText = err instanceof Error ? err.message : String(err);
+        let errText = err instanceof Error ? err.message : String(err);
+        for (const { key } of configs) errText = errText.replaceAll(key, '[disamarkan]');
+        if (err instanceof Error) err.message = errText;
         options.log?.('Request AI gagal', errText);
 
         if (err instanceof AiAbortError && err.reason === 'user') throw err;
@@ -1761,9 +1825,10 @@ export async function chatCompletionStructured(
       reasoning: String(result.reasoning ?? ''),
       usage: result.usage ?? null,
       finishReason: result.finishReason ?? null,
+      fromCache: result.fromCache === true,
     };
   }
-  return { text: String(result ?? ''), toolCalls: [], reasoning: '', usage: null, finishReason: null };
+  return { text: String(result ?? ''), toolCalls: [], reasoning: '', usage: null, finishReason: null, fromCache: false };
 }
 
 export { THINKING_TAGS };

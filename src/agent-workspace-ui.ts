@@ -320,8 +320,12 @@ function renderWorkspace(): void {
   const contextText = focused.contextWindow > 0
     ? `Context ~${formatTokens(focused.estimatedContextTokens)} / ${formatTokens(focused.contextWindow)} (${contextPct}%)`
     : t('Context belum tersedia');
+  const subCached = Number(focused.usage.cachedInputTokens) || 0;
+  const subHitRate = focused.hasProviderUsage && focused.usage.cachedInputTokens != null && focused.usage.inputTokens > 0
+    ? Math.round((subCached / focused.usage.inputTokens) * 1000) / 10
+    : null;
   const usageText = focused.hasProviderUsage
-    ? `${formatTokens(focused.usage.inputTokens)} input · ${formatTokens(focused.usage.outputTokens)} output · ${formatTokens(focused.usage.totalTokens)} total`
+    ? `${formatTokens(focused.usage.inputTokens)} input · ${formatTokens(focused.usage.outputTokens)} output · ${formatTokens(focused.usage.totalTokens)} total${subHitRate !== null ? ` · cache ${subHitRate}%` : ''}`
     : t('Usage token belum dilaporkan provider');
   if (usage) usage.textContent = `${contextText} · ${usageText}`;
   if (meter) {

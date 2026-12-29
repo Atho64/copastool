@@ -20,6 +20,13 @@ import { prefillIncrement } from './increment';
 import { clearFuriganaCache, initFurigana } from './furigana';
 import { Shortcuts } from './shortcuts';
 import { renderSkillsSettings } from './skills-ui';
+import {
+  getAiCacheSettings,
+  loadAiCache,
+  setAiCacheSettings,
+  clearAiCache,
+  describeAiCacheStats,
+} from './ai-cache';
 
 export type SettingsTabName = 'general' | 'prompts' | 'glossary' | 'shortcuts' | 'plugins' | 'skills';
 
@@ -134,6 +141,16 @@ export function initSettingsTabs(): void {
   document.getElementById('btnTabSettingsShortcuts')?.addEventListener('click', () => switchSettingsTab('shortcuts'));
   document.getElementById('btnTabSettingsPlugins')?.addEventListener('click', () => switchSettingsTab('plugins'));
   document.getElementById('btnTabSettingsSkills')?.addEventListener('click', () => switchSettingsTab('skills'));
+  document.getElementById('btnClearAiCache')?.addEventListener('click', async () => {
+    const el = document.getElementById('settingsAiCacheStats');
+    try {
+      await clearAiCache();
+      if (el) el.textContent = describeAiCacheStats();
+      flashHint('Cache AI dibersihkan.');
+    } catch {
+      if (el) el.textContent = 'Cache di memori sudah kosong. Gagal menghapus berkas cache. Periksa izin penyimpanan lalu coba lagi.';
+    }
+  });
 
   document.getElementById('btnOpenPluginManagerFromSettings')?.addEventListener('click', () => {
     closeModal(ui.settingsModal as HTMLElement);
@@ -203,6 +220,17 @@ export function onOpenSettings(tabName: SettingsTabName = 'general'): void {
   if (ui.settingsEnableUncertainMarking) (ui.settingsEnableUncertainMarking as HTMLInputElement).checked = !!state.enableUncertainMarking;
   if (ui.settingsSafeTagsForChatgpt) (ui.settingsSafeTagsForChatgpt as HTMLInputElement).checked = !!state.safeTagsForChatgpt;
   if (ui.settingsAgentMaxTurns) (ui.settingsAgentMaxTurns as HTMLInputElement).value = String(Number.isFinite(state.agentMaxTurns) ? state.agentMaxTurns : 0);
+  const cacheEnabledEl = document.getElementById('settingsAiCacheEnabled') as HTMLInputElement | null;
+  const cacheTtlEl = document.getElementById('settingsAiCacheTtlHours') as HTMLInputElement | null;
+  const cacheMaxEl = document.getElementById('settingsAiCacheMaxMb') as HTMLInputElement | null;
+  const cacheStatsEl = document.getElementById('settingsAiCacheStats');
+  if (cacheEnabledEl || cacheTtlEl || cacheMaxEl) {
+    const cfg = getAiCacheSettings();
+    if (cacheEnabledEl) cacheEnabledEl.checked = cfg.enabled;
+    if (cacheTtlEl) cacheTtlEl.value = String(Math.max(1, Math.round(cfg.ttlHours)));
+    if (cacheMaxEl) cacheMaxEl.value = String(Math.max(1, Math.round(cfg.maxBytes / (1024 * 1024))));
+    if (cacheStatsEl) void loadAiCache().then(() => { cacheStatsEl.textContent = describeAiCacheStats(); });
+  }
   if (ui.settingsAiTranslationFormatSelect) {
     (ui.settingsAiTranslationFormatSelect as HTMLSelectElement).value = normalizeAiTranslationFormat(state.aiTranslationFormat);
   }
@@ -396,6 +424,12 @@ export function onSavePromptSettings(): void {
     document.dispatchEvent(new CustomEvent('cstl:mobile-view-preference', { detail: mode }));
   }
 
+  const cacheEnabledEl = document.getElementById('settingsAiCacheEnabled') as HTMLInputElement | null;
+  if (cacheEnabledEl) {
+    const ttlHours = Math.min(720, Math.max(1, Math.round(Number((document.getElementById('settingsAiCacheTtlHours') as HTMLInputElement | null)?.value) || 168)));
+    const maxMb = Math.min(512, Math.max(1, Math.round(Number((document.getElementById('settingsAiCacheMaxMb') as HTMLInputElement | null)?.value) || 32)));
+    setAiCacheSettings({ enabled: cacheEnabledEl.checked, ttlHours, maxBytes: maxMb * 1024 * 1024 });
+  }
   import('./ai-check').then(m => m.renderAiCheckSettingsUI()).catch(() => {});
 
   closeModal(ui.settingsModal as HTMLElement);

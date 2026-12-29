@@ -223,7 +223,7 @@ function makeDocument() {
 // ---------------------------------------------------------------------------
 // VM module loader
 // ---------------------------------------------------------------------------
-function createRuntime(dom) {
+function createRuntime(dom, { clock = Date, root } = {}) {
   const modules = new Map();
   const storage = new Map();
   const localStorage = {
@@ -296,7 +296,7 @@ function createRuntime(dom) {
       nativeDeleteStorageEntry: async () => true,
       nativeRunSkillTool: async () => null,
     }],
-    ['./native-storage', { isTauri: () => true }],
+    ['./native-storage', { isTauri: () => true, getTauriNativeRoot: () => root }],
     ['./platform', { isAndroidPlatform: () => false }],
     ['./marked', { marked: { parse: t => t } }],
     ['./dompurify', { default: { sanitize: t => t } }],
@@ -337,7 +337,7 @@ function createRuntime(dom) {
       clearInterval,
       queueMicrotask,
       Promise,
-      Date,
+      Date: clock,
       Math,
       JSON,
       Error,
@@ -438,29 +438,32 @@ async function main() {
 
   section('Scoped abort isolation');
   {
-    let chatFetchCount = 0;
+    const started = Promise.withResolvers();
     const pending = [];
     rt.setFetch((_url, opts) => new Promise((resolve, reject) => {
       opts.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
-      pending.push(() => {
-        resolve(sseResponse([
-          { choices: [{ delta: { content: 'OK chat' }, finish_reason: 'stop' }] },
-          '[DONE]',
-        ]));
+      const isAuto = JSON.parse(opts.body).messages.at(-1).content === 'auto';
+      if (pending.length === 1) started.resolve();
+      pending.push({
+        isAuto,
+        resolve: () => {
+          resolve(sseResponse([
+            { choices: [{ delta: { content: isAuto ? 'OK auto' : 'OK chat' }, finish_reason: 'stop' }] },
+            '[DONE]',
+          ]));
+        },
       });
     }));
     const chatP = aiClient.chatCompletion([{ role: 'user', content: 'chat' }], { scope: 'chat' });
     const autoP = aiClient.chatCompletion([{ role: 'user', content: 'auto' }], { scope: 'auto-translate' }).then(
       v => ({ ok: true, v }), e => ({ ok: false, name: e.name, reason: e.reason }),
     );
-    // Let both fetches start.
-    await new Promise(r => setTimeout(r, 10));
-    chatFetchCount = pending.length;
-    check(chatFetchCount === 2, 'both scoped requests are in flight');
+    await started.promise;
+    check(pending.length === 2, 'both scoped requests are in flight');
     const abortedAuto = aiClient.abortActiveRequests('auto-translate');
     const autoRes = await autoP;
     check(abortedAuto === 1 && autoRes.ok === false && autoRes.reason === 'user', 'Stop in auto-translate scope aborts only auto-translate request');
-    pending[0](); // finish chat response
+    pending.find(p => !p.isAuto).resolve();
     const chatText = await chatP;
     check(chatText === 'OK chat', 'chat request in chat scope survives auto-translate Stop');
   }
@@ -497,7 +500,7 @@ async function main() {
     const origRandom = Math.random;
     Math.random = () => 0; // deterministic jitter floor for assertion
     try {
-      await aiClient.chatCompletionText('hello', { scope: 'chat', maxAttempts: 4, sleep: async ms => { sleeps.push(ms); } });
+      await aiClient.chatCompletionText('hello', { scope: 'chat', disableCache: true, maxAttempts: 4, sleep: async ms => { sleeps.push(ms); } });
     } finally { Math.random = origRandom; }
     check(sleeps.length === 3 && sleeps[0] === 1500 && sleeps[1] === 3000 && sleeps[2] === 6000, 'sleeps follow exponential backoff 1.5s -> 3s -> 6s');
 
@@ -555,6 +558,79 @@ async function main() {
     ]);
     check(cancelledBackoff?.name === 'AiAbortError' && cancelledBackoff.reason === 'user' && calls === 1,
       'Stop during backoff cancels delay promptly without extra network calls');
+  }
+
+  section('Response cache and provider usage');
+  {
+    let now = Date.now(), disk = '', calls = 0;
+    class Clock extends Date { static now() { return now; } }
+    const written = Promise.withResolvers();
+    const root = { getDirectoryHandle: async () => ({
+      getFileHandle: async () => ({
+        getFile: async () => ({ text: async () => disk }),
+        createWritable: async () => ({ write: async text => { disk = text; }, close: async () => written.resolve() }),
+      }),
+      removeEntry: async () => { disk = ''; },
+    }) };
+    const make = () => createRuntime(makeDocument(), { clock: Clock, root });
+    const env = make();
+    const api = env.load('ai-client'), cache = env.load('ai-cache');
+    cache.setAiCacheSettings({ ttlHours: 1 });
+    const prompt = [{ role: 'user', content: 'private prompt' }];
+    const args = { updates: [{ num: 1, trans_message: 'Usulan' }] };
+    const opts = { disableStreaming: true, tools: [{ name: 'applyTranslations', description: 'apply', parameters: {} }] };
+    const request = () => api.chatCompletionStructured(prompt, opts);
+    let finish = 'tool_calls', text = 'Tinjau';
+    env.setFetch(async () => {
+      calls++;
+      return Response.json({
+        choices: [{ finish_reason: finish, message: { content: text, tool_calls: [
+          { id: 't1', type: 'function', function: { name: 'applyTranslations', arguments: JSON.stringify(args) } },
+        ] } }],
+        usage: { prompt_tokens: 1000, prompt_tokens_details: { cached_tokens: 750 }, completion_tokens: 12 },
+      });
+    });
+    const start = performance.now();
+    const first = await request(), mid = performance.now();
+    const second = await request(), end = performance.now();
+    check(calls === 1 && second.fromCache && first.text === second.text && JSON.stringify(first.toolCalls) === JSON.stringify(second.toolCalls),
+      `identical text + tools: 2 calls, ${calls} fetch, miss ${(mid-start).toFixed(2)} ms, hit ${(end-mid).toFixed(2)} ms`);
+    check(cache.computeCacheHitRatePct(first.usage.inputTokens, first.usage.cachedInputTokens) === 75 && !second.usage,
+      '750/1000 cached prompt tokens = 75%, no double counting on local hit');
+    const line = makeLines(env.state, 1)[0];
+    Object.assign(line, { human_locked: true, trans_message: 'Manual' });
+    const result = await env.load('ai-agent').executeTool(second.toolCalls[0].name, second.toolCalls[0].arguments);
+    check(line.trans_message === 'Manual' && result.includes('human_locked'), 'cached mutation rechecks human_locked');
+    second.toolCalls[0].arguments.updates[0].trans_message = 'mutated';
+    check((await request()).toolCalls[0].arguments.updates[0].trans_message === 'Usulan', 'hit returns isolated arguments');
+    await written.promise;
+    check(!disk.includes('private prompt') && !disk.includes(env.state.aiApiKey) && disk.includes('Usulan'), 'no prompt or key in storage');
+    const reopened = make();
+    check((await reopened.load('ai-client').chatCompletionStructured(prompt, opts)).fromCache, 'persistent cache survives restart');
+    env.state.aiTemperature = 0.123; await request();
+    env.state.aiModel = 'new-model'; await request();
+    prompt[0].content = 'other'; await request();
+    prompt.unshift({ role: 'assistant', content: '', _nativeToolCalls: first.toolCalls }); await request();
+    first.toolCalls[0].arguments.updates[0].trans_message = 'other'; await request();
+    check(calls === 6, 'model, parameters, prompt and native tool arguments invalidate the key');
+    now += 3600000; await request();
+    check(calls === 7, 'TTL expires at one hour');
+    await cache.clearAiCache();
+    check(!disk && !(await request()).fromCache && calls === 8, 'clear removes memory and disk entry');
+    cache.setAiCacheSettings({ enabled: false });
+    await request(); await request();
+    check(calls === 10, 'disabled cache bypasses existing entry');
+    cache.setAiCacheSettings({ enabled: true });
+    prompt[0].content = 'skip';
+    for (const [reason, output] of [['length', 'terpotong'], ['stop', env.state.aiApiKey], ['stop', 'x'.repeat(524288)]]) {
+      finish = reason; text = output;
+      await request();
+      check(!(await request()).fromCache, `excluded response: ${reason}, ${output.length} chars`);
+    }
+    const logged = [];
+    env.setFetch(async () => new Response(env.state.aiApiKey, { status: 401 }));
+    await assert.rejects(api.chatCompletionText('error', { log: (...parts) => logged.push(parts) }), e => e.status === 401);
+    check(!JSON.stringify(logged).includes(env.state.aiApiKey), 'provider error echo redacted in project log');
   }
 
   section('Agent stop reasons and loop safety');

@@ -17,6 +17,7 @@ import { normalizeForNoopCheck } from './ai-check-linter';
 import { escapeStoredNewlines } from './string-utils';
 import { appendProjectLog, updateStreamingLog, finishStreamingLog } from './logging';
 import { chatCompletionText, abortActiveRequests, backoffDelayMs } from './ai-client';
+import { loadAiCache, describeAiCacheStats } from './ai-cache';
 import { getDisplayOrderedLines } from './selection';
 import { fetchModelCatalog } from './model-catalog';
 import type { ModelInfo } from './model-catalog';
@@ -147,6 +148,8 @@ export function onOpenApiSettings(): void {
   if (ui.apiTimeoutInput) (ui.apiTimeoutInput as HTMLInputElement).value = String(Math.round((state.aiRequestTimeoutMs ?? 120000) / 1000));
   const retryInput = document.getElementById('apiRetryMaxAttemptsInput') as HTMLInputElement | null;
   if (retryInput) retryInput.value = String(state.aiRetryMaxAttempts ?? 3);
+  const cacheSummary = document.getElementById('apiCacheSummary');
+  if (cacheSummary) void loadAiCache().then(() => { cacheSummary.textContent = `Cache lokal: ${describeAiCacheStats()}`; });
   const compactRatioInput = document.getElementById('apiCompactRatioInput') as HTMLInputElement | null;
   if (compactRatioInput) compactRatioInput.value = String(state.aiCompactRatio ?? 0.75);
   if (ui.apiThinkingSelect) (ui.apiThinkingSelect as HTMLSelectElement).value = state.aiThinkingMode || 'default';

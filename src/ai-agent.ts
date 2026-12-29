@@ -38,6 +38,7 @@ import {
   type AgentRunSummary,
   type AgentStopReason,
 } from './agent-stop';
+import { computeCacheHitRatePct } from './ai-cache';
 import { salvageJsonObject } from './json-repair';
 import { escapeStoredNewlines } from './string-utils';
 import { getLang, t } from './i18n';
@@ -313,6 +314,7 @@ function deriveSessionNameFromHistory(msgs: { role: string; content: string }[])
 /** Not persisted until the first message. */
 export function createNewSession(): string {
   if (isAgentRunning()) return activeSessionId;
+  resetSessionCacheUsageStats();
   activeSessionId = `s${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`;
   saveActiveSessionPointer();
   syncSubagentSession();
@@ -420,6 +422,7 @@ export function switchToSession(sessionId: string): SavedChatMessage[] | null {
   const raw = getSessionData(sessionId);
   const messages = raw === null ? null : readSession(raw);
   if (!messages) return null;
+  resetSessionCacheUsageStats();
   activeSessionId = sessionId;
   saveActiveSessionPointer();
   syncSubagentSession();
@@ -442,6 +445,7 @@ export function saveChatHistory(): void {
 
 export function loadChatHistory(): void {
   if (isAgentRunning()) return;
+  resetSessionCacheUsageStats();
   try { (globalThis as any).__cstlAgentPlanReset?.(); } catch {}
   chatHistory.length = 0;
   chatHistory.push({ role: 'system', content: buildSystemPrompt() });
@@ -2266,10 +2270,44 @@ async function compactContextIfNeeded(
   }
 }
 
-/**
- * Estimated conversation tokens vs the effective context window. Cheap enough
- * to call after every turn.
- */
+interface SessionCacheUsageStats {
+  requests: number;
+  cacheHitsLocal: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+}
+
+let sessionCacheUsage: SessionCacheUsageStats = { requests: 0, cacheHitsLocal: 0, inputTokens: 0, cachedInputTokens: 0 };
+
+export function getSessionCacheUsageStats(): SessionCacheUsageStats {
+  return { ...sessionCacheUsage };
+}
+
+function resetSessionCacheUsageStats(): void {
+  sessionCacheUsage = { requests: 0, cacheHitsLocal: 0, inputTokens: 0, cachedInputTokens: 0 };
+  void updateTokenMeter();
+}
+
+function recordMainAgentUsage(usage: import('./ai-client').TokenUsage | null | undefined): void {
+  if (usage?.cachedInputTokens == null) return;
+  sessionCacheUsage.requests++;
+  sessionCacheUsage.inputTokens += usage.inputTokens || 0;
+  sessionCacheUsage.cachedInputTokens += usage.cachedInputTokens || 0;
+  void updateTokenMeter();
+}
+
+export function formatMainTokenMeterText(used: number, window: number): { text: string; title: string } {
+  const pct = Math.min(100, Math.round((used / window) * 100));
+  const fmt = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : String(n);
+  const hitRate = computeCacheHitRatePct(sessionCacheUsage.inputTokens, sessionCacheUsage.cachedInputTokens);
+  const base = `${fmt(used)} / ${fmt(window)} (${pct}%)`;
+  const cachePart = hitRate !== null ? ` · cache ${hitRate}%` : '';
+  const title = hitRate !== null
+    ? `Cache provider: ${sessionCacheUsage.cachedInputTokens}/${sessionCacheUsage.inputTokens} token (${hitRate}%, ${sessionCacheUsage.requests} permintaan). Cache lokal: ${sessionCacheUsage.cacheHitsLocal} hit.`
+    : `Provider belum melaporkan cache token. Cache lokal: ${sessionCacheUsage.cacheHitsLocal} hit.`;
+  return { text: `${base}${cachePart}`, title };
+}
+
 export async function updateTokenMeter(): Promise<void> {
   const el = ui.agentTokenMeter as HTMLElement | null;
   if (!el) return;
@@ -2278,8 +2316,9 @@ export async function updateTokenMeter(): Promise<void> {
     const used = estimateMessagesTokens(modelChatHistory());
     const window = getEffectiveContextWindow();
     const pct = Math.min(100, Math.round((used / window) * 100));
-    const fmt = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : String(n);
-    el.textContent = `${fmt(used)} / ${fmt(window)} (${pct}%)`;
+    const formatted = formatMainTokenMeterText(used, window);
+    el.textContent = formatted.text;
+    el.title = formatted.title;
     el.style.color = pct > 90 ? 'var(--danger-text)' : pct > 70 ? 'var(--warning-text)' : 'var(--muted)';
   } catch { el.textContent = '-'; }
 }
@@ -2368,11 +2407,6 @@ function buildSystemPrompt(): string {
 
   return `Kamu adalah CSTL AI Agent, asisten terjemahan visual novel yang terintegrasi di dalam aplikasi CSTL Visual Novel Translation Editor. Kamu membantu pengguna menerjemahkan skrip, menjawab pertanyaan tentang proyek, menganalisis kualitas terjemahan, dan memodifikasi data terjemahan. Workflow utama adalah Copas-Skill yang terpasang native; jika skill aktif di bawah menyediakan helper Python, ikuti alurnya dan jangan membuat pipeline tandingan. Mode H/A/B/C cukup disebut pengguna di chat, bukan dipilih lewat menu; tidak ada mode copy-paste.
 
-INFO PROYEK:
-- Bahasa: ${state.sourceLang} -> ${state.targetLang}
-- Total Baris: ${total}${rawTotal > total ? ` (${rawTotal - total} terfilter)` : ''}
-- Sudah Diterjemahkan: ${translated}
-${buildMemoryPromptSection()}
 ## DAFTAR TOOL
 
 | Tool | Fungsi |
@@ -2462,9 +2496,16 @@ Hapus memori outdated dengan deleteMemory. Jangan simpan hal trivial atau progre
 - Jangan tampilkan proses berpikir internal. Langsung jawab atau panggil tool.
 - Untuk pertanyaan tentang proyek, gunakan tool untuk mendapat data aktual, jangan mengarang angka.
 
-${skillsSection ? `## SKILL & WORKFLOW AKTIF\n${skillsSection}` : '- Tidak ada skill aktif. Jika pengguna meminta workflow Copas-Skill, arahkan ke Pengaturan > Skill & MCP untuk mengaktifkannya.'}${planSection}
+${skillsSection ? `## SKILL & WORKFLOW AKTIF\n${skillsSection}` : '- Tidak ada skill aktif. Jika pengguna meminta workflow Copas-Skill, arahkan ke Pengaturan > Skill & MCP untuk mengaktifkannya.'}
 
-${responseStyle()}`;
+${responseStyle()}
+
+INFO PROYEK (ringkasan dinamis saat giliran ini):
+- Bahasa: ${state.sourceLang} -> ${state.targetLang}
+- Total Baris: ${total}${rawTotal > total ? ` (${rawTotal - total} terfilter)` : ''}
+- Sudah Diterjemahkan: ${translated}
+${buildMemoryPromptSection()}
+${planSection}`;
 }
 
 /** Drain queued steering messages (typed mid-run by the user). */
@@ -2629,6 +2670,12 @@ export async function sendAgentMessage(
             lastDetail = text;
             onUpdate(text, 'system');
           },
+          onCache: info => {
+            if (info.hit) {
+              sessionCacheUsage.cacheHitsLocal++;
+              void updateTokenMeter();
+            }
+          },
           onReasoning: (_delta, fullReasoning) => {
             streamedReasoning = fullReasoning;
             if (fullReasoning.trim()) onUpdate(fullReasoning, 'assistant', { streaming: true, thinking: true });
@@ -2642,6 +2689,7 @@ export async function sendAgentMessage(
           },
         });
         if (cancelled()) return finishRun('user_cancelled');
+        recordMainAgentUsage(structured.usage);
         responseText = structured.text;
         finishReason = structured.finishReason ?? null;
         lastDetail = lastRetryText || finishReason || '';

@@ -1116,6 +1116,32 @@
               </label>
             </div>
           </div>
+
+          <div class="settings-section">
+            <div class="settings-section-title">
+              <svg class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+              Cache AI
+            </div>
+            <label class="checkbox-line mb-1">
+              <input id="settingsAiCacheEnabled" type="checkbox" checked />
+              <span>Gunakan kembali respons AI untuk masukan yang sama</span>
+            </label>
+            <p class="hint-sm m-0 mb-2">Perangkat menyimpan hingga 256 respons, maksimal 512 KiB per respons. Respons bisa berisi teks proyek. Mematikan cache tidak menghapus isinya.</p>
+            <div class="flex-center gap-2 wrap">
+              <div class="flex-col grow" style="flex: 1 1 140px;">
+                <label class="form-label" for="settingsAiCacheTtlHours">Masa simpan (jam)</label>
+                <input id="settingsAiCacheTtlHours" type="number" class="text-input w-full" min="1" max="720" step="1" value="168" />
+              </div>
+              <div class="flex-col grow" style="flex: 1 1 140px;">
+                <label class="form-label" for="settingsAiCacheMaxMb">Batas ukuran (MiB)</label>
+                <input id="settingsAiCacheMaxMb" type="number" class="text-input w-full" min="1" max="512" step="1" value="32" />
+              </div>
+            </div>
+            <p id="settingsAiCacheStats" class="hint-sm m-0 mt-2" data-i18n-skip="true" role="status">Membaca cache…</p>
+            <div class="mt-2">
+              <button id="btnClearAiCache" type="button" class="btn btn-outline btn-sm">Bersihkan Cache AI</button>
+            </div>
+          </div>
         </div>
 
         <div id="settingsTabPrompts" class="settings-tab-pane" style="display: none;">
@@ -1557,6 +1583,7 @@
             <svg class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
             Profil API
           </div>
+          <p id="apiCacheSummary" class="hint-sm" data-i18n-skip="true"></p>
           <div class="flex gap-2 mb-2 wrap">
             <select id="apiProfileSelect" class="text-input grow" style="min-width: 160px;">
               <option value="">-- Pilih profil tersimpan --</option>

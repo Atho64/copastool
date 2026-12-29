@@ -698,7 +698,7 @@ export async function runSubagent(
     runView.usage.outputTokens += usage.outputTokens;
     runView.usage.totalTokens += usage.totalTokens;
     runView.usage.reasoningTokens = (runView.usage.reasoningTokens ?? 0) + (usage.reasoningTokens ?? 0);
-    runView.usage.cachedInputTokens = (runView.usage.cachedInputTokens ?? 0) + (usage.cachedInputTokens ?? 0);
+    if (usage.cachedInputTokens != null) runView.usage.cachedInputTokens = (runView.usage.cachedInputTokens ?? 0) + usage.cachedInputTokens;
     runView.hasProviderUsage = true;
   };
   const drainSteering = () => {

@@ -10,6 +10,7 @@ import { listInstalledSkills, isSkillEnabled, isPrimaryBuiltinSkill } from './sk
 import { getPendingSkillApprovalCount } from './skill-approval';
 import { initSkillsAndMcpSettings, refreshSkillsAfterProjectChange } from './skills-ui';
 import { isAgentRunning } from './agent-plan';
+import { computeCacheHitRatePct } from './ai-cache';
 
 type WorkspacePage = 'editor' | 'chat';
 
@@ -175,6 +176,17 @@ export function renderHarnessPanel(): void {
       `${activeSkills.length} skill aktif · ${state.harness.decisionLog.length} keputusan tercatat`,
     ];
     if (needsReview > 0) lines.push(`${needsReview} item perlu ditinjau`);
+    void import('./ai-agent').then(({ getSessionCacheUsageStats }) => {
+      const u = getSessionCacheUsageStats();
+      const hitRate = computeCacheHitRatePct(u.inputTokens, u.cachedInputTokens);
+      if (hitRate !== null) {
+        lines.push(`Cache prompt provider: ${hitRate}% (${u.cachedInputTokens}/${u.inputTokens} token input)`);
+      } else {
+        lines.push('Cache prompt provider: belum ada laporan token');
+      }
+      const liveEl = byId('harnessStatusDetail');
+      if (liveEl) liveEl.textContent = lines.map(line => t(line)).join('\n');
+    }).catch(() => {});
     detail.textContent = lines.map(line => t(line)).join('\n');
   }
 
