@@ -1,24 +1,31 @@
+import { marked } from 'marked';
+import DOMPurify from 'dompurify';
 import * as AiFormatModule from './ai-format';
 import * as GlossaryModule from './glossary';
+import { reviewChangedLines } from './harness-state';
 import { state, ui, isTranslated } from './state';
 import { scrollPreviewToLine } from './selection';
-import { getSessionData, deleteSessionData, deriveSessionName, legacyChatKey, persistActiveSession, renderSessionList, renameSession } from './agent-sessions';
+import { getSessionData, deleteSessionData, deriveSessionName, legacyChatKey, persistActiveSession, renderSessionList, renameSession, getActiveSessionPointer, writeSessionPointer } from './agent-sessions';
+import { activeArchive } from './agent-history-store';
+import { isAgentRunning, planTranscript, resetPlanForNewRun, setAgentRunning } from './agent-plan';
+import { prepareMutation, translationFields, type TranslationUpdate } from './agent-mutations';
 import { applyAgentTranslations, clearAgentTranslations, onUndoLastApply, onRedoLastUndo } from './translate';
-import { queueAutoSave } from './project';
+import { projectIsClosing, queueAutoSave } from './project';
 import { refreshAll, pushUndoSnapshot } from './render';
-import { renderGlossaryPreview, mergeGlossaryEntries } from './glossary';
+import { renderGlossaryPreview, mergeGlossaryEntries, formatGlossaryEntry } from './glossary';
 import { fetchVndbVnByName, fetchVndbCharacters, fetchAnilistMediaByName, fetchAnilistMediaCharacters, collectVndbGlossaryEntries, collectAnilistGlossaryEntries, applyVndbNameTranslations } from './vndb-anilist';
-import type { Line } from './types';
+import type { GlossaryEntry, Line } from './types';
 import type { AgentMemory, MemoryCategory, MemoryScope } from './types';
 
 // Providers, SSE parser and key rotation live in ai-client.ts so the agent and
 // auto-translate share one request path (idle timeout, cancellation, key rotation).
 
-import { chatCompletion, currentAbortEpoch, stripThinkingTagsForStream, type ChatMessage, type ChatRole } from './ai-client';
+import { chatCompletion, currentAbortEpoch, stripThinkingTagsForStream, type AgentArtifactMeta, type ChatMessage, type ChatRole, type ToolCallRequest } from './ai-client';
 import { salvageJsonObject } from './json-repair';
 import { escapeStoredNewlines } from './string-utils';
-import { t } from './i18n';
-import { buildAgentSkillPromptSection } from './skills';
+import { getLang, t } from './i18n';
+import { buildAgentSkillPromptSection, runAgentSkillTool } from './skills';
+import type { HarnessArtifact, HarnessArtifactHandler } from './copas-skill-runtime';
 
 export { chatCompletion, type ChatMessage, type ChatRole };
 export type { StreamDeltaCallback } from './ai-client';
@@ -29,7 +36,7 @@ export type { StreamDeltaCallback } from './ai-client';
 // before app.ts calls initI18n(), so a module-level constant would freeze the
 // language that was active at import time.
 function welcomeMessage(): string {
-  return t('Tulis tugas terjemahan atau QA. Agent memakai Copas-Skill sebagai workflow utama.');
+  return t('Apa yang ingin kamu terjemahkan atau periksa?');
 }
 
 interface ChatStarterPrompt {
@@ -69,7 +76,7 @@ function renderWelcomeState(historyEl: HTMLElement): void {
   title.textContent = welcomeMessage();
   const sub = document.createElement('p');
   sub.className = 'agent-welcome-sub';
-  sub.textContent = 'Copas-Skill terpasang sebagai skill bawaan. Mode H, A, B, atau C cukup disebut di chat; subagent dijalankan lewat percakapan yang sama.';
+  sub.textContent = t('Sebutkan mode H, A, B, atau C di chat untuk memulai.');
   wrap.append(title, sub);
   const list = document.createElement('div');
   list.className = 'agent-starter-list';
@@ -79,15 +86,15 @@ function renderWelcomeState(historyEl: HTMLElement): void {
     btn.className = 'agent-starter';
     const label = document.createElement('span');
     label.className = 'agent-starter-label';
-    label.textContent = starter.label;
+    label.textContent = t(starter.label);
     const hint = document.createElement('span');
     hint.className = 'agent-starter-hint';
-    hint.textContent = starter.hint;
+    hint.textContent = t(starter.hint);
     btn.append(label, hint);
     btn.addEventListener('click', () => {
       const input = ui.agentInput as HTMLTextAreaElement | null;
       if (!input) return;
-      input.value = starter.prompt;
+      input.value = t(starter.prompt);
       input.focus();
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
@@ -104,14 +111,14 @@ function renderWelcomeState(historyEl: HTMLElement): void {
  * identically.
  */
 export function renderAgentMessageContent(content: string, opts: { linkLines?: boolean } = {}): string {
+  if (hasDsmlMarkup(content)) content = dsmlComment(content);
   const escaped = String(content ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
   let html = escaped
     .replace(/```(?:[a-z0-9_-]*)\n?([\s\S]*?)```/gi, (_m, code: string) => {
-      const body = code.replace(/&lt;/g, '<').replace(/&amp;/g, '&').replace(/&gt;/g, '>');
-      return `<pre><code>${body}</code></pre>`;
+      return `<pre><code>${code}</code></pre>`;
     })
     .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
@@ -121,20 +128,85 @@ export function renderAgentMessageContent(content: string, opts: { linkLines?: b
       /\[(?:line|baris|#)\s*(\d+)(?:\s*[–\-]\s*(\d+))?\]/gi,
       (m, a: string, b: string) => {
         const to = b ? ` data-line-to="${b}"` : '';
-        return `<span class="agent-line-link" role="button" tabindex="0" data-line="${a}"${to} title="Klik untuk lompat ke baris ${a}">${m}</span>`;
+        return `<span class="agent-line-link" role="button" tabindex="0" data-line="${a}"${to} title="${t('Klik untuk lompat ke baris {n}', { n: a })}">${m}</span>`;
       }
     );
   }
   return html.replace(/\n/g, '<br>');
 }
 
+export function renderAgentMarkdownContent(content: string): string {
+  const html = marked.parse(String(content ?? ''), { async: false, gfm: true });
+  return DOMPurify.sanitize(html, {
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: ['script', 'style', 'form', 'input', 'button', 'textarea', 'select', 'iframe', 'object', 'embed'],
+    FORBID_ATTR: ['style'],
+  });
+}
+
+// Only chrome is localized. Preserve all report text and session content.
+function chatLabel(label: string): string {
+  return `<span data-chat-label="${label}">${t(label)}</span>`;
+}
+
+export function renderHarnessArtifactContent(artifact: AgentArtifactMeta, content: string): string {
+  const markdown = artifact.kind === 'markdown';
+  const name = markdown
+    ? String(artifact.name).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    : chatLabel('Glosarium diperbarui');
+  const body = markdown
+    ? `<div class="agent-markdown">${renderAgentMarkdownContent(content)}</div>`
+    : `<div class="agent-glossary-diff">${renderAgentMessageContent(content, { linkLines: false })}</div>`;
+  if (artifact.edited || content.length > 600 || content.split('\n', 10).length >= 10) {
+    const label = artifact.edited ? 'Diedit' : 'Laporan lengkap';
+    return `<details class="agent-report${artifact.edited ? ' agent-edited-file' : ''}"><summary>${name} · ${chatLabel(label)}</summary>${body}</details>`;
+  }
+  return `<div class="agent-artifact-name">${name}</div>${body}`;
+}
+
+export function renderChatReply(content: string): string {
+  const text = hasDsmlMarkup(content) ? dsmlComment(content) : content;
+  const body = renderAgentMessageContent(text);
+  if (text.length <= 1200 && text.split('\n', 16).length < 16) return body;
+  // Keep the full response in one place and expose its opening while closed.
+  const lead = text.trim().split(/\n\s*\n/, 1)[0].replace(/\s+/g, ' ');
+  const excerpt = Array.from(lead.slice(0, 400)).slice(0, 200).join('');
+  const preview = renderAgentMessageContent(excerpt, { linkLines: false }) + (lead.length > excerpt.length ? '…' : '');
+  return `<details class="agent-long-reply"><summary><span class="agent-reply-lead">${preview} </span><span class="agent-expand">${chatLabel('Baca selengkapnya')}</span><span class="agent-collapse">${chatLabel('Tampilkan lebih sedikit')}</span></summary><div>${body}</div></details>`;
+}
+
+// Language switches must leave pending questions, streamed text and open
+// reports intact. The history itself is excluded from the DOM translator.
+export function refreshChatLanguage(): void {
+  const history = ui.agentChatHistory as HTMLElement | null;
+  if (!history) return;
+  const welcome = history.querySelector('.agent-welcome');
+  if (welcome) {
+    const wrapper = document.createElement('div');
+    renderWelcomeState(wrapper);
+    welcome.replaceWith(wrapper.firstElementChild!);
+  }
+  history.querySelectorAll<HTMLElement>('[data-chat-label]').forEach(node => {
+    if (!node.closest('.agent-markdown')) node.textContent = t(node.dataset.chatLabel!);
+  });
+  renderSessionsPanel();
+}
+
 /**
  * Throttled streaming repaints use the same path, so a streamed reply and its
  * persisted render stay byte-identical.
  */
-export function setAgentMessageHtml(el: HTMLElement, content: string, streaming: boolean): void {
+export function setAgentMessageHtml(
+  el: HTMLElement,
+  content: string,
+  streaming: boolean,
+  artifact?: AgentArtifactMeta,
+): void {
   el.classList.toggle('streaming', !!streaming);
-  el.innerHTML = renderAgentMessageContent(content);
+  el.classList.toggle('agent-artifact', !!artifact);
+  el.innerHTML = artifact
+    ? renderHarnessArtifactContent(artifact, content)
+    : streaming ? renderAgentMessageContent(content) : renderChatReply(content);
 }
 
 /** Attached once to the chat history container (event delegation). */
@@ -155,23 +227,37 @@ export function attachLineLinkHandler(container: HTMLElement): void {
 /**
  * Repainting innerHTML on every SSE delta is wasted work once replies get long.
  */
-export function createStreamThrottle(): (fn: () => void) => void {
-  let pending = false;
+export function createStreamThrottle(): ((fn: () => void) => void) & { cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let queued: (() => void) | null = null;
   let lastPaint = 0;
-  return (fn: () => void) => {
+  const throttled = (fn: () => void) => {
     const now = Date.now();
     if (now - lastPaint >= 50) {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      queued = null;
       lastPaint = now;
       fn();
-    } else if (!pending) {
-      pending = true;
-      setTimeout(() => {
-        pending = false;
+      return;
+    }
+    queued = fn;
+    if (!timer) {
+      timer = setTimeout(() => {
+        timer = null;
         lastPaint = Date.now();
-        fn();
+        const next = queued;
+        queued = null;
+        next?.();
       }, 50);
     }
   };
+  throttled.cancel = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    queued = null;
+  };
+  return throttled;
 }
 
 /** Active session id, persisted per project. */
@@ -181,18 +267,13 @@ export function getActiveSessionId(): string {
   return activeSessionId;
 }
 
-function getActiveSessionNameKey(): string {
-  return state.currentProjectId
-    ? `cstl_agent_session_active_${state.currentProjectId}`
-    : 'cstl_agent_session_active_global';
-}
-
-function loadActiveSessionPointer(): void {
-  try { activeSessionId = localStorage.getItem(getActiveSessionNameKey()) || ''; } catch { activeSessionId = ''; }
+function syncSubagentSession(): void {
+  // Lazy loading avoids the existing ai-agent/subagent module cycle.
+  void import('./agent-subagent').then(m => m.setSubagentSession(activeSessionId)).catch(() => {});
 }
 
 function saveActiveSessionPointer(): void {
-  try { localStorage.setItem(getActiveSessionNameKey(), activeSessionId); } catch { /* ignore */ }
+  writeSessionPointer(activeSessionId);
 }
 
 /** Serializes the conversation into the active session slot; no-ops without a session. */
@@ -201,7 +282,10 @@ function persistCurrentSession(): void {
   const toSave = chatHistory.filter(m => m.role !== 'system' && !m._internal);
   if (!toSave.length) return;
   const name = deriveSessionNameFromHistory(toSave);
-  persistActiveSession(activeSessionId, name, JSON.stringify(toSave), toSave.length);
+  // Share ordinary messages between the transcript and model context. Internal
+  // tool exchanges are model-only and archived transcript entries are UI-only.
+  const history = chatHistory.filter(m => m.role !== 'system');
+  persistActiveSession(activeSessionId, name, JSON.stringify(history), toSave.length);
 }
 
 function deriveSessionNameFromHistory(msgs: { role: string; content: string }[]): string {
@@ -211,22 +295,118 @@ function deriveSessionNameFromHistory(msgs: { role: string; content: string }[])
 
 /** Not persisted until the first message. */
 export function createNewSession(): string {
+  if (isAgentRunning()) return activeSessionId;
   activeSessionId = `s${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`;
   saveActiveSessionPointer();
+  syncSubagentSession();
   return activeSessionId;
 }
 
 /** Persists the current session, then loads the target. Null when not found. */
-export function switchToSession(sessionId: string): { role: string; content: string }[] | null {
+const IMPORTANT_MARKDOWN_FILES: Record<string, true> = {
+  'voice_preview.md': true,
+  'catatan_cerita.md': true,
+  'style_guide.md': true,
+  'human_questions.md': true,
+  'polish_redlines.md': true,
+};
+
+function isImportantHarnessMarkdown(path: string): boolean {
+  const name = String(path).replace(/\\/g, '/').split('/').pop()?.toLowerCase() || '';
+  return IMPORTANT_MARKDOWN_FILES[name] === true
+    || /^review(?:_[a-z0-9-]+)?\.md$/.test(name)
+    || /^wave_[a-z0-9-]+\.md$/.test(name);
+}
+
+type SavedChatMessage = ChatMessage;
+
+// Session payloads may originate in an imported backup. System prompts are
+// always rebuilt locally. Never send an incomplete native batch to a provider.
+function readSession(raw: string): SavedChatMessage[] | null {
+  let data: unknown;
+  try { data = JSON.parse(raw); } catch { return null; }
+  if (!Array.isArray(data)) return null;
+  const result: ChatMessage[] = [];
+  let pending: ChatMessage[] = [];
+  const ids = new Set<string>();
+  for (const m of data) {
+    if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') continue;
+    if (!m._internal) {
+      if (!m._displayOnly) { pending = []; ids.clear(); }
+      result.push(m);
+      continue;
+    }
+    const item: ChatMessage = { role: m.role, content: m.content, _internal: true };
+    if (m._toolCallId) {
+      if (m.role !== 'user' || !ids.delete(m._toolCallId)) continue;
+      pending.push({ ...item, _toolCallId: m._toolCallId, _toolName: String(m._toolName || '') });
+      if (!ids.size) result.push(...pending);
+      continue;
+    }
+    pending = [];
+    ids.clear();
+    if (m._nativeToolCalls) {
+      const calls = m._nativeToolCalls;
+      if (m.role !== 'assistant' || !Array.isArray(calls) || !calls.length ||
+        !calls.every(c => c && typeof c.id === 'string' && c.id && typeof c.name === 'string' && c.arguments && typeof c.arguments === 'object')) continue;
+      for (const call of calls) ids.add(call.id);
+      if (ids.size !== calls.length) { ids.clear(); continue; }
+      pending.push({ ...item, _nativeToolCalls: calls });
+    } else {
+      result.push(item);
+    }
+  }
+  return result;
+}
+
+function appendSavedMessages(messages: SavedChatMessage[]): void {
+  for (const message of messages) {
+    if (message._internal) {
+      chatHistory.push(message);
+      continue;
+    }
+    if (!message.content) continue;
+    const legacyDsml = message.role === 'assistant' && !message._artifact && !message._thinking && hasDsmlMarkup(message.content);
+    const content = legacyDsml ? dsmlComment(message.content) : message.content;
+    if (!content) continue;
+    let normalized: ChatMessage | null = {
+      role: message.role,
+      content,
+      _displayOnly: legacyDsml || !!message._artifact || message._displayOnly === true || message._toolActivity === true || message._thinking === true,
+      _toolActivity: message._toolActivity === true,
+      _thinking: message._thinking === true,
+      _artifact: message._artifact,
+    };
+    if (normalized._displayOnly && !normalized._artifact && normalized.role === 'assistant' && !normalized._thinking) {
+      const markdown = normalized.content.match(/^\*\*File harness: `([^`]+)`\*\*\n\n([\s\S]*)$/);
+      if (markdown) {
+        normalized = isImportantHarnessMarkdown(markdown[1])
+          ? { ...normalized, content: markdown[2], _artifact: { kind: 'markdown', name: markdown[1] } }
+          : null;
+      } else if (normalized.content.startsWith('**Glosarium proyek**')) {
+        const lines = normalized.content.replace(/^\*\*Glosarium proyek\*\*\s*/, '').split(/\r?\n/).filter(line => line.trim());
+        const preview = lines.slice(0, 12);
+        const suffix = lines.length > preview.length ? `\n… ${lines.length - preview.length} entri lain tersimpan di glossary.` : '';
+        normalized = {
+          ...normalized,
+          content: `${lines.length} entri dalam snapshot\n\n${preview.join('\n')}${suffix}`,
+          _artifact: { kind: 'glossary', name: 'Glosarium proyek' },
+        };
+      }
+    }
+    if (normalized) chatHistory.push(normalized);
+  }
+}
+
+export function switchToSession(sessionId: string): SavedChatMessage[] | null {
+  if (isAgentRunning()) return null;
   const raw = getSessionData(sessionId);
-  if (raw === null) return null;
-  if (activeSessionId && activeSessionId !== sessionId) persistCurrentSession();
+  const messages = raw === null ? null : readSession(raw);
+  if (!messages) return null;
   activeSessionId = sessionId;
   saveActiveSessionPointer();
-  try {
-    const msgs = JSON.parse(raw) as { role: string; content: string }[];
-    return Array.isArray(msgs) ? msgs : null;
-  } catch { return null; }
+  syncSubagentSession();
+  return messages;
 }
 
 export function saveChatHistory(): void {
@@ -244,44 +424,31 @@ export function saveChatHistory(): void {
 }
 
 export function loadChatHistory(): void {
+  if (isAgentRunning()) return;
   try { (globalThis as any).__cstlAgentPlanReset?.(); } catch {}
   chatHistory.length = 0;
   chatHistory.push({ role: 'system', content: buildSystemPrompt() });
-  loadActiveSessionPointer();
-  try {
-    let raw: string | null = null;
-    if (activeSessionId) {
-      raw = getSessionData(activeSessionId);
+  activeSessionId = getActiveSessionPointer();
+  const raw = activeSessionId ? getSessionData(activeSessionId) : null;
+  if (raw !== null) {
+    const messages = readSession(raw);
+    if (messages) appendSavedMessages(messages);
+    else {
+      activeSessionId = '';
+      console.warn('Invalid agent session. Original data preserved.');
     }
-    if (raw === null) {
-      // Legacy migration: adopt the old single-slot chat as the first session.
-      raw = localStorage.getItem(legacyChatKey(state.currentProjectId));
-      if (raw) {
-        const msgs = JSON.parse(raw) as ChatMessage[];
-        if (Array.isArray(msgs) && msgs.length) {
-          for (const m of msgs) {
-            if (m.role && m.content) chatHistory.push({ role: m.role, content: m.content });
-          }
-          createNewSession();
-          persistCurrentSession();
-          localStorage.removeItem(legacyChatKey(state.currentProjectId));
-          raw = null;
-        } else {
-          raw = null;
-        }
+  } else if (!activeArchive(state.currentProjectId)) {
+    try {
+      const legacy = localStorage.getItem(legacyChatKey(state.currentProjectId));
+      const messages = legacy && readSession(legacy);
+      if (messages?.length) {
+        appendSavedMessages(messages);
+        createNewSession();
+        persistCurrentSession();
       }
-    }
-    if (raw) {
-      const msgs = JSON.parse(raw) as ChatMessage[];
-      if (Array.isArray(msgs)) {
-        for (const m of msgs) {
-          if (m.role && m.content) chatHistory.push({ role: m.role, content: m.content });
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('Gagal memuat chat history:', e);
+    } catch (e) { console.warn('Gagal memuat chat history:', e); }
   }
+  syncSubagentSession();
 }
 
 /** Resets in-memory history, DOM view and token meter without deleting stored sessions. */
@@ -298,17 +465,20 @@ function resetChatView(): void {
 }
 
 export function clearChatHistory(): void {
+  if (isAgentRunning()) return;
   if (activeSessionId) {
-    deleteSessionData(activeSessionId);
+    removeSession(activeSessionId);
     activeSessionId = '';
     saveActiveSessionPointer();
   }
   try { localStorage.removeItem(legacyChatKey(state.currentProjectId)); } catch {}
   resetChatView();
+  syncSubagentSession();
   renderSessionsPanel();
 }
 
 export function renderChatHistory(): void {
+  if (isAgentRunning()) return;
   const historyEl = ui.agentChatHistory as HTMLElement;
   if (!historyEl) return;
   historyEl.innerHTML = '';
@@ -316,9 +486,25 @@ export function renderChatHistory(): void {
   for (const m of chatHistory) {
     if (m.role === 'system') continue;
     if (m._internal) continue;
+    if (m._thinking) {
+      const { details, body } = createThinkingPanel();
+      body.textContent = m.content;
+      historyEl.appendChild(details);
+      hasContent = true;
+      continue;
+    }
     const div = document.createElement('div');
-    div.className = `agent-msg ${m.role}`;
-    div.innerHTML = renderAgentMessageContent(m.content);
+    if (m._toolActivity) {
+      div.className = 'agent-msg system agent-tool-activity';
+      div.textContent = m.content;
+    } else if (m.role === 'user') {
+      div.className = 'agent-msg user';
+      div.textContent = m.content;
+    } else {
+      div.className = `agent-msg ${m.role}`;
+      setAgentMessageHtml(div, m.content, false, m._artifact);
+      if (!div.innerHTML) continue;
+    }
     historyEl.appendChild(div);
     hasContent = true;
   }
@@ -342,7 +528,7 @@ export function showSubagentQuestion(id: string, question: string, options: stri
 
   const qEl = document.createElement('div');
   qEl.className = 'agent-question-text';
-  qEl.innerHTML = renderAgentMessageContent(`**Agent bertanya:** ${question}`);
+  qEl.innerHTML = renderAgentMessageContent(`**${t('Agent bertanya')}:** ${question}`);
   card.appendChild(qEl);
 
   const optsEl = document.createElement('div');
@@ -400,7 +586,8 @@ export function showSubagentQuestion(id: string, question: string, options: stri
   // Free text: the main input forwards as the answer.
   const hint = document.createElement('div');
   hint.className = 'agent-question-hint';
-  hint.textContent = options.length ? 'Atau ketik jawaban lain di kotak input di bawah.' : 'Ketik jawabanmu di kotak input di bawah.';
+  hint.dataset.chatLabel = options.length ? 'Atau ketik jawaban lain di kotak input di bawah.' : 'Ketik jawabanmu di kotak input di bawah.';
+  hint.textContent = t(hint.dataset.chatLabel);
   card.appendChild(hint);
 
   historyEl.appendChild(card);
@@ -535,40 +722,31 @@ function getProgressReport() {
   return lines.join('\n');
 }
 
-async function applyTranslations(updates: {num: number, trans_message: string, trans_name?: string}[], ctx: { isCancelled: () => boolean; onUpdate?: (msg: string) => void } = { isCancelled: () => false }) {
+function mutationSkippedNote(plan: { locked: number[]; conflicts: number[]; missing: number[] }): string {
+  const skipped = (label: string, nums: number[]) => nums.length
+    ? ' Baris ' + label + ' dilewati: ' + nums.slice(0, 30).join(', ') + '.' : '';
+  return skipped('human_locked', plan.locked) + skipped('berubah bersamaan', plan.conflicts)
+    + skipped('tidak ditemukan', plan.missing);
+}
+
+async function applyTranslations(updates: TranslationUpdate[], ctx: { isCancelled: () => boolean; onUpdate?: (msg: string) => void } = { isCancelled: () => false }) {
   try {
     const rawList = Array.isArray(updates) ? updates : [];
-    const lockedSkipped: number[] = [];
-    const list = rawList.filter(u => {
-      const line = state.lineByNum.get(u.num);
-      if (line?.human_locked) {
-        lockedSkipped.push(u.num);
-        return false;
-      }
-      return true;
-    });
-    // Diff-preview gate: large mutations wait for explicit user approval.
+    const plan = prepareMutation(rawList, u => u.num, translationFields);
+    const { items } = plan;
     const { gateMutation } = await import('./agent-review');
-    const items = list.map(u => {
-      const l = state.lineByNum.get(u.num);
-      return {
-        num: u.num,
-        oldText: l ? (l.trans_message || '') : '',
-        newText: String(u.trans_message || ''),
-      };
-    }).filter(it => it.oldText.trim() !== it.newText.trim());
     const approved = await gateMutation('applyTranslations', items, {
-      isCancelled: ctx.isCancelled,
+      isCancelled: () => ctx.isCancelled() || plan.projectChanged(),
       onUpdate: ctx.onUpdate,
     });
     if (!approved) return 'Dibatalkan oleh user lewat preview mutasi. Tidak ada perubahan diterapkan. Tanyakan apa yang ingin diubah.';
 
+    if (ctx.isCancelled()) return 'Dibatalkan.';
+    const list = plan.ready();
     const applied = applyAgentTranslations(list);
     const { verifyMutatedLines, formatVerifyReport } = await import('./agent-review');
     const report = formatVerifyReport(verifyMutatedLines(list.map(u => u.num)));
-    const skippedNote = lockedSkipped.length
-      ? ` Baris human_locked dilewati: ${lockedSkipped.slice(0, 30).join(', ')}.`
-      : '';
+    const skippedNote = mutationSkippedNote(plan);
     return `Berhasil menerapkan terjemahan ke ${applied} baris.${skippedNote}${report}`;
   } catch (e: any) {
     return `Gagal menerapkan terjemahan: ${e.message}`;
@@ -753,6 +931,7 @@ function editLine(lineNum: number, fields: Record<string, any>): string {
   }
   pushUndoSnapshot();
   const changed = applyLineEdit(l, fields);
+  reviewChangedLines([lineNum]);
   refreshAll();
   queueAutoSave();
   return `Baris ${lineNum} berhasil diedit. Field diubah: ${changed.join(', ')}.`;
@@ -760,35 +939,29 @@ function editLine(lineNum: number, fields: Record<string, any>): string {
 
 async function editLines(updates: {line_num: number, fields: Record<string, any>}[], ctx: { isCancelled: () => boolean; onUpdate?: (msg: string) => void } = { isCancelled: () => false }): Promise<string> {
   const rawList = Array.isArray(updates) ? updates : [];
-  const lockedSkipped: number[] = [];
-  const list = rawList.filter(u => {
-    const line = state.lineByNum.get(u.line_num);
-    if (line?.human_locked) {
-      lockedSkipped.push(u.line_num);
-      return false;
-    }
-    return true;
-  });
-  if (!list.length) {
-    return `Error: semua baris yang diminta human_locked dan tidak boleh ditimpa proses otomatis: ${lockedSkipped.join(', ')}.`;
+  // A worker can send separate field edits for the same line. Preview the
+  // combined result once and retain all of the requested fields.
+  const merged = new Map<number, typeof rawList[number]>();
+  for (const u of rawList) {
+    const prior = merged.get(u.line_num);
+    merged.set(u.line_num, prior ? { ...u, fields: { ...prior.fields, ...u.fields } } : u);
   }
-  // Diff-preview gate for large edits (preview shows trans_message changes).
-  const { gateMutation } = await import('./agent-review');
-  const previewItems = list.map(u => {
-    const l = state.lineByNum.get(u.line_num);
-    const newMsg = u.fields && typeof u.fields.trans_message === 'string' ? String(u.fields.trans_message) : null;
-    return {
-      num: u.line_num,
-      oldText: l ? (l.trans_message || '') : '',
-      newText: newMsg !== null ? newMsg : (l ? (l.trans_message || '') : ''),
-    };
+  const plan = prepareMutation([...merged.values()], u => u.line_num, u => {
+    const draft = {} as Line;
+    if (u.fields && typeof u.fields === 'object') applyLineEdit(draft, u.fields);
+    return draft;
   });
+  const previewItems = plan.items;
+  const { gateMutation } = await import('./agent-review');
   const approved = await gateMutation('editLines', previewItems, {
-    isCancelled: ctx.isCancelled,
+    isCancelled: () => ctx.isCancelled() || plan.projectChanged(),
     onUpdate: ctx.onUpdate,
   });
   if (!approved) return 'Dibatalkan oleh user lewat preview mutasi. Tidak ada perubahan diterapkan. Tanyakan apa yang ingin diubah.';
 
+  if (ctx.isCancelled()) return 'Dibatalkan.';
+  const list = plan.ready();
+  if (!list.length) return '0 baris diedit.' + mutationSkippedNote(plan);
   pushUndoSnapshot();
   let edited = 0;
   const errors: string[] = [];
@@ -803,10 +976,12 @@ async function editLines(updates: {line_num: number, fields: Record<string, any>
   }
   refreshAll();
   queueAutoSave();
+  reviewChangedLines(affectedNums);
   const { verifyMutatedLines, formatVerifyReport } = await import('./agent-review');
   const verifyReport = formatVerifyReport(verifyMutatedLines(affectedNums));
   const parts = [`${edited} baris berhasil diedit.${verifyReport}`];
-  if (lockedSkipped.length) parts.push(`Baris human_locked dilewati: ${lockedSkipped.slice(0, 30).join(', ')}.`);
+  const skipped = mutationSkippedNote(plan).trim();
+  if (skipped) parts.push(skipped);
   if (errors.length) parts.push(`Error: ${errors.join(' ')}`);
   return parts.join(' ');
 }
@@ -1295,9 +1470,17 @@ async function delegateGlossaryExtract(queries: string[], source: string = 'vndb
 }
 
 /** System prompt for spawned subagents: narrower scope than the main agent. */
-export function buildSubagentSystemPrompt(): string {
+function responseStyle(): string {
+  const language = getLang() === 'en' ? 'English' : 'Indonesian';
+  return `## Chat language and length
+- Use ${language} for user-facing replies, progress, plans, questions, choices and report explanations unless the user requests another language. Keep translated script text and examples in the project's target language. Preserve source quotes, filenames and tool syntax.
+- Lead with the outcome. Default to 1–3 short sentences or up to 3 brief bullets, usually under 80 words. Keep progress comments to one sentence. Mention blockers and any decision needed.
+- Keep full analyses, character tables and QA details in the requested work files. In chat, give the key finding and relevant filename once. Avoid repeating reports, tool logs or subagent transcripts. When the user asks for detail or exact output, give it in full.`;
+}
+
+export function buildSubagentSystemPrompt(task = ''): string {
   const skillSection = buildAgentSkillPromptSection({ compact: true });
-  return `You are a focused subagent spawned by the main CSTL Agent. Complete the task you were given.
+  return `You are a focused subagent spawned by the main CSTL Agent. Complete only the assigned slice.
 
 ## Tools
 Read tools: getProjectStats, getLines, getContext, searchLines, getCharacterNames, analyzeQuality, getProgressReport, getGlossary, listSettings, getMemory, listMemory, webSearch, searchVn.
@@ -1309,16 +1492,27 @@ Special tools:
 ## Output format
 Same JSON protocol as the main agent:
 {"tool_calls": [{"name": "...", "arguments": {...}}]}
-Plain text (no JSON) = your FINAL answer to the main agent. Make it a concise, complete report of what you did/found; the main agent reads it as the tool result.
+Plain text is accepted as the final answer ONLY when it starts with "FINAL:" or "BLOCKED:". Any other plain text is treated as progress, never as completion.
+A FINAL report must contain the concrete outcome and evidence (files/lines/tools changed or findings). Never submit intentions such as "I will write" as FINAL.
+Use BLOCKED only when a real blocker prevents completion, and name the blocker plus useful partial findings.
 
 ## Rules
 - Work autonomously toward the task; use tools before guessing.
-- Turn budget: unlimited by default, tapi jangan boros. Begitu temuan cukup untuk menjawab task, BALAS dengan teks final (bukan JSON). Jangan ulang analisis yang sama.
+- Turn budget follows Agent Max Turns unless max_turns overrides it. 0 means unlimited with loop guards. Stop as soon as the assigned deliverable is complete.
+- Skill instructions are references for this slice, NOT permission to restart the whole project workflow or Phase 0.
+- Do not create extra probes, bundles, reviews, or translations outside the assigned deliverable.
 - Untuk analisis proyek besar: sampling cerdas dari bagian berbeda; jangan mencoba membaca semua baris satu per satu.
 - Mutating many lines or changing settings/prompts without explicit instruction: askUser first.
 - Do not call delegate* tools (they are unavailable to you).
-- Answer in Bahasa Indonesia unless told otherwise.
-${skillSection ? `\n## SKILL AKTIF UNTUK TUGAS INI\n${skillSection}\n\nTool Copas: copas_translate, readSkillFile, readSkillWorkFile, writeSkillWorkFile. Folder kerja sama dengan main agent; jangan menulis project.copas langsung. Baca referensi skill dengan readSkillFile bila perlu.` : ''}`;
+- Do not repeat a tool call with identical arguments; reuse the earlier result.
+- For an existing note, readSkillWorkFile(path, max_chars?, offset?) then editSkillWorkFile(path, old_text, new_text, replace_all?). Quote one exact passage. Follow next_offset for long files. Never rewrite an entire note to change one passage.
+${skillSection ? `\n## SKILL AKTIF SEBAGAI REFERENSI\n${skillSection}\n\nTool Copas: copas_translate, readSkillFile, readSkillWorkFile, editSkillWorkFile, writeSkillWorkFile. Folder kerja sama dengan main agent; jangan menulis project.copas langsung. Baca referensi skill dengan readSkillFile bila perlu.` : ''}
+
+${responseStyle()}
+
+## ASSIGNED SLICE
+${task.trim() || '(provided in the first user message)'}
+Complete this slice only. Other slices belong to other subagents.`;
 }
 
 /**
@@ -1327,7 +1521,7 @@ ${skillSection ? `\n## SKILL AKTIF UNTUK TUGAS INI\n${skillSection}\n\nTool Copa
  */
 async function delegateAgent(
   task: string,
-  opts: { maxTurns?: number; onUpdate?: (msg: string) => void } = {}
+  opts: { maxTurns?: number; onUpdate?: (msg: string) => void; onArtifact?: HarnessArtifactHandler } = {}
 ): Promise<string> {
   const t = String(task || '').trim();
   if (!t) return 'Error: task tidak boleh kosong.';
@@ -1336,9 +1530,11 @@ async function delegateAgent(
 
   const emit = (activity: import('./agent-subagent').SubagentActivity) => {
     if (activity.kind === 'question') {
-      showSubagentQuestion(activity.id, activity.question, activity.options);
+      opts.onUpdate?.('Subagent menunggu jawaban. Buka tab subagent untuk menjawab.');
     } else if (activity.kind === 'report') {
       opts.onUpdate?.(`Subagent: ${activity.message}`);
+    } else if (activity.kind === 'artifact') {
+      opts.onArtifact?.(activity.artifact);
     } else {
       opts.onUpdate?.(activity.message);
     }
@@ -1349,9 +1545,12 @@ async function delegateAgent(
       emit,
       isCancelled: () => currentAbortEpoch() > startEpochOfDelegate,
       startEpoch: startEpochOfDelegate,
+      sessionId: getActiveSessionId(),
+      runTitle: t.slice(0, 48),
     }, (msg) => opts.onUpdate?.(msg), opts.maxTurns);
     return `=== HASIL SUBAGENT ===\n${result}`;
   } catch (e: any) {
+    if (e?.emptyResponse) return `Subagent tidak mengirim jawaban teks. ${emptyResponseGuidance(e)}`;
     return `Error: subagent gagal: ${e?.message || e}`;
   }
 }
@@ -1359,15 +1558,19 @@ async function delegateAgent(
 /** Spawn several autonomous subagents concurrently for independent slices. */
 async function delegateAgents(
   rawTasks: unknown,
-  opts: { onUpdate?: (msg: string) => void } = {}
+  opts: { onUpdate?: (msg: string) => void; onArtifact?: HarnessArtifactHandler } = {}
 ): Promise<string> {
   const list = Array.isArray(rawTasks) ? rawTasks : [];
   const cleaned = list.slice(0, 6).map((item: any, index: number) => {
     const rec = item && typeof item === 'object' ? item : { task: item };
     const task = String(rec.task ?? rec.instruction ?? '').trim();
     const title = String(rec.title ?? '').trim();
-    const maxTurns = Number(rec.max_turns ?? rec.maxTurns);
-    return { task, title: title || `Tugas ${index + 1}`, maxTurns: Number.isFinite(maxTurns) && maxTurns > 0 ? maxTurns : 0 };
+    const rawMaxTurns = rec.max_turns ?? rec.maxTurns;
+    const parsedMaxTurns = Number(rawMaxTurns);
+    const maxTurns = rawMaxTurns === undefined || rawMaxTurns === null || rawMaxTurns === ''
+      ? undefined
+      : Number.isFinite(parsedMaxTurns) && parsedMaxTurns >= 0 ? Math.trunc(parsedMaxTurns) : undefined;
+    return { task, title: title || `Tugas ${index + 1}`, maxTurns };
   }).filter(item => !!item.task);
   if (!cleaned.length) return 'Error: delegateAgents butuh minimal satu tugas berisi task.';
   const { runSubagent } = await import('./agent-subagent');
@@ -1383,23 +1586,32 @@ async function delegateAgents(
         {
           emit: activity => {
             if (activity.kind === 'question') {
-              showSubagentQuestion(activity.id, activity.question, activity.options);
+              opts.onUpdate?.(`${label} menunggu jawaban. Buka tab subagent untuk menjawab.`);
             } else if (activity.kind === 'report') {
               opts.onUpdate?.(`${label}: ${activity.message}`);
+            } else if (activity.kind === 'artifact') {
+              opts.onArtifact?.(activity.artifact);
             } else {
               opts.onUpdate?.(`${label}: ${activity.message}`);
             }
           },
           isCancelled: () => currentAbortEpoch() > epoch,
           startEpoch: epoch,
+          sessionId: getActiveSessionId(),
+          runTitle: `${index + 1}/${n} ${item.title}`,
         },
         msg => opts.onUpdate?.(`${label}: ${msg}`),
-        item.maxTurns || undefined,
+        item.maxTurns,
       );
-      opts.onUpdate?.(`${label} selesai.`);
+      opts.onUpdate?.(`${label} ${/^BLOCKED:/i.test(output) ? 'terhambat' : 'selesai'}.`);
       return { label, output };
     } catch (err: any) {
-      return { label, output: `Error: ${err?.message || String(err)}` };
+      return {
+        label,
+        output: err?.emptyResponse
+          ? `Subagent tidak mengirim jawaban teks. ${emptyResponseGuidance(err)}`
+          : `Error: ${err?.message || String(err)}`,
+      };
     }
   }));
   return results.map(r => `=== HASIL ${r.label} ===\n${r.output}`).join('\n\n');
@@ -1501,7 +1713,7 @@ const TOOL_NAMES = [
   'deleteMemory', 'webSearch', 'delegateTranslate', 'delegateAnalyze',
   'delegateParallelTranslate', 'delegateGlossaryExtract', 'delegateAgent', 'delegateAgents',
   'askUser', 'setPlan', 'updatePlanStep', 'completePlan', 'searchVn', 'extractGlossary',
-  'copas_translate', 'readSkillFile', 'readSkillWorkFile', 'writeSkillWorkFile',
+  'copas_translate', 'runSkillTool', 'readSkillFile', 'readSkillWorkFile', 'writeSkillWorkFile', 'editSkillWorkFile',
 ];
 
 /** Closest known tool name by case-insensitive/plural/substring match. */
@@ -1529,10 +1741,47 @@ function coerceLineNum(v: unknown): number {
   return Number.isInteger(n) ? n : NaN;
 }
 
+function summarizeGlossaryChanges(beforeText: string, afterText: string): string {
+  const before = GlossaryModule.parseGlossaryToMap(beforeText);
+  const after = GlossaryModule.parseGlossaryToMap(afterText);
+  const changes: string[] = [];
+  const render = (prefix: string, source: string, entry: GlossaryEntry) => `${prefix} ${formatGlossaryEntry(source, entry)}`;
+  for (const [source, entry] of after) {
+    const prior = before.get(source);
+    if (!prior) changes.push(render('+', source, entry));
+    else if (prior.target !== entry.target || prior.type !== entry.type || prior.desc !== entry.desc) {
+      changes.push(render('~', source, entry));
+    }
+  }
+  for (const [source, entry] of before) {
+    if (!after.has(source)) changes.push(render('-', source, entry));
+  }
+  if (!changes.length) return '';
+  const preview = changes.slice(0, 12);
+  const suffix = changes.length > preview.length ? `\n… ${changes.length - preview.length} perubahan lain tersimpan di glossary.` : '';
+  return `${changes.length} entri berubah\n\n${preview.join('\n')}${suffix}`;
+}
+
 export async function executeTool(
   name: string,
   args: any,
-  onProgress?: (msg: string) => void
+  onProgress?: (msg: string) => void,
+  onArtifact?: HarnessArtifactHandler,
+): Promise<string> {
+  const glossaryBefore = state.glossaryText;
+  const result = await executeToolDispatch(name, args, onProgress, onArtifact);
+  if (state.glossaryText !== glossaryBefore) {
+    const content = summarizeGlossaryChanges(glossaryBefore, state.glossaryText);
+    if (content) onArtifact?.({ kind: 'glossary', name: 'Glosarium proyek', content });
+  }
+  return result;
+}
+
+async function executeToolDispatch(
+  name: string,
+  args: any,
+  onProgress?: (msg: string) => void,
+  onArtifact?: HarnessArtifactHandler,
 ): Promise<string> {
   // Spawned subagents must die with this turn.
   startEpochOfDelegate = currentAbortEpoch();
@@ -1596,12 +1845,15 @@ export async function executeTool(
     case 'delegateAgent': return safe(() => delegateAgent(a.task ?? a.instruction ?? '', {
       maxTurns: a.max_turns ?? a.maxTurns,
       onUpdate: (msg) => onProgress?.(msg),
+      onArtifact,
     }));
-    case 'delegateAgents': return safe(() => delegateAgents(a.tasks, { onUpdate: msg => onProgress?.(msg) }));
+    case 'delegateAgents': return safe(() => delegateAgents(a.tasks, { onUpdate: msg => onProgress?.(msg), onArtifact }));
+    case 'runSkillTool':
+      return safe(() => runAgentSkillTool(String(a.skill ?? ''), String(a.tool ?? ''), a.input ?? {}));
     case 'copas_translate':
       return safe(async () => {
         const rt = await import('./copas-skill-runtime');
-        return rt.runCopasCliTool(name, { module: a.module ?? a.module_name, args: a.args ?? a.arguments });
+        return rt.runCopasCliTool(name, { module: a.module ?? a.module_name, args: a.args ?? a.arguments }, onArtifact);
       });
     case 'readSkillFile':
       return safe(async () => {
@@ -1611,12 +1863,17 @@ export async function executeTool(
     case 'readSkillWorkFile':
       return safe(async () => {
         const rt = await import('./copas-skill-runtime');
-        return rt.readSkillWorkFile(a.path, a.max_chars ?? a.maxChars);
+        return rt.readSkillWorkFile(a.path, a.max_chars ?? a.maxChars, a.offset);
+      });
+    case 'editSkillWorkFile':
+      return safe(async () => {
+        const rt = await import('./copas-skill-runtime');
+        return rt.editSkillWorkFile(a.path, a.old_text, a.new_text, a.replace_all, onArtifact);
       });
     case 'writeSkillWorkFile':
       return safe(async () => {
         const rt = await import('./copas-skill-runtime');
-        return rt.writeSkillWorkFile(a.path, a.content);
+        return rt.writeSkillWorkFile(a.path, a.content, onArtifact);
       });
     case 'searchVn':
       return safe(() => searchVn(String(a.query ?? a.q ?? ''), a.source));
@@ -1646,15 +1903,15 @@ function describeToolCall(name: string, args: any): string {
     case 'webSearch':
       return `${name}("${String(a.query ?? '').slice(0, 40)}")`;
     case 'applyTranslations':
-      return `applyTranslations(${Array.isArray(a.updates) ? a.updates.length : '?'} baris)`;
+      return `applyTranslations(${Array.isArray(a.updates) ? a.updates.length : '?'} ${t('baris')})`;
     case 'editLines':
-      return `editLines(${Array.isArray(a.updates) ? a.updates.length : '?'} baris)`;
+      return `editLines(${Array.isArray(a.updates) ? a.updates.length : '?'} ${t('baris')})`;
     case 'delegateParallelTranslate':
       return `delegateParallelTranslate(${a.startLine}–${a.endLine})`;
     case 'delegateTranslate':
     case 'delegateAnalyze': {
       const nums = a.lineNums || a.line_nums;
-      return `${name}(${Array.isArray(nums) ? nums.length + ' baris' : '?'})`;
+      return `${name}(${Array.isArray(nums) ? nums.length + ' ' + t('baris') : '?'})`;
     }
     case 'delegateAgent':
       return `delegateAgent("${String(a.task ?? '').slice(0, 60)}")`;
@@ -1666,6 +1923,8 @@ function describeToolCall(name: string, args: any): string {
       return `readSkillFile(${String(a.skill ?? '?')}, ${String(a.path ?? '?').slice(0, 40)})`;
     case 'readSkillWorkFile':
     case 'writeSkillWorkFile':
+    case 'editSkillWorkFile':
+      if (/_bundle\.md$/i.test(String(a.path))) return name;
       return `${name}("${String(a.path ?? '').slice(0, 50)}")`;
     case 'askUser':
       return `askUser("${String(a.question ?? '').slice(0, 60)}")`;
@@ -1683,12 +1942,140 @@ interface ParsedToolCalls {
   raw: string;
 }
 
+// DeepSeek V4 writes tool calls as DSML. The delimiter is the fullwidth
+// vertical bar U+FF5C (`<｜DSML｜ invoke>`); some gateways rewrite it to
+// ASCII, add spaces or double the delimiters (`< | | DSML | | invoke>`).
+const DSML_MARKER = /<\s*(\/?)\s*(?:[|｜]\s*)+DSML(?:\s*[|｜])+/i;
+const DSML_PARTIAL_RE = /<\s*\/?\s*(?:[|｜]\s*)+(?:D(?:S(?:M(?:L)?)?)?)?\s*$/i;
+const TOOL_JSON_START = /\{\s*"(?:tool_calls|tool)"\s*:/;
+
+function hasDsmlMarkup(text: string): boolean {
+  return DSML_MARKER.test(text);
+}
+
+function normalizeDsmlMarkup(text: string): string {
+  return text.replace(new RegExp(DSML_MARKER.source, 'gi'), '<$1|DSML|');
+}
+
+/** Drop an optional Markdown fence belonging to the call, keeping surrounding prose. */
+function outsideTool(before: string, after = ''): string {
+  const prefix = before.replace(/```(?:json|tool_call|dsml|xml)?\s*$/i, '');
+  if (prefix !== before) after = after.replace(/^\s*```/, '');
+  return [prefix.trim(), after.trim()].filter(Boolean).join('\n\n');
+}
+
+function dsmlComment(text: string): string {
+  const normalized = normalizeDsmlMarkup(text);
+  // A whole calls block or a standalone invoke. Never expose a truncated tail.
+  const prose = normalized.replace(
+    /(?:```(?:dsml|xml|json|tool_call)?\s*)?<\|DSML\|\s*(calls|tool_calls|invoke)\b[^>]*>[\s\S]*?<\/\|DSML\|\s*\1\s*>(?:\s*```)?/gi,
+    '\n',
+  );
+  return outsideTool(prose.split(/<\s*\/?\s*\|DSML\|/i, 1)[0]).replace(/\n{3,}/g, '\n\n');
+}
+
+/** Only stream the prefix. Finish parsing the call and any trailing prose once at EOF. */
+export function agentStreamComment(text: string): string {
+  if (/^\s*\{/.test(text)) return '';
+  const start = text.search(/<\s*\/?\s*[|｜]|\{\s*"(?:tool_calls|tool)"\s*:|```(?:json|tool_call|dsml|xml)\s*$/i);
+  if (start >= 0) return outsideTool(text.slice(0, start));
+  // Hold possible opening tokens until the next delta disambiguates them.
+  const pending = text.search(/(?:<\s*\/?|\{\s*"?[a-z_]*"?)\s*$/i);
+  return pending < 0 ? text.trim() : outsideTool(text.slice(0, pending));
+}
+
+/** Shared by both agent loops. Native calls win if a gateway also echoes their markup. */
+export function splitAgentTurn(text: string, native: ToolCallRequest[] = [], nativeActive = false) {
+  const textCalls = parseToolCalls(text);
+  const parsed = native.length ? { calls: native } : textCalls;
+  const malformed = !parsed && (hasDsmlMarkup(text) || DSML_PARTIAL_RE.test(text)
+    || TOOL_JSON_START.test(text) || (!nativeActive && isToolCallLikeResponse(text)));
+  let comment = '';
+  if (hasDsmlMarkup(text)) {
+    comment = dsmlComment(text);
+  } else if (textCalls?.calls.length) {
+    const start = text.indexOf(textCalls.raw);
+    comment = outsideTool(text.slice(0, start), text.slice(start + textCalls.raw.length));
+  } else if (malformed || DSML_PARTIAL_RE.test(text)) {
+    comment = agentStreamComment(text);
+  } else if (native.length) {
+    comment = text.trim();
+  }
+  return { parsed, malformed, comment };
+}
+
+export function isToolCallLikeResponse(text: string): boolean {
+  return /^\s*\{/.test(text)
+    || /```json\s*\{/.test(text)
+    || TOOL_JSON_START.test(text)
+    || hasDsmlMarkup(text);
+}
+
+function dsmlAttribute(header: string, name: string): string {
+  const match = header.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i'));
+  return match?.[1] ?? match?.[2] ?? '';
+}
+
+function parseDsmlValue(raw: string, stringMode: boolean): unknown {
+  const value = raw.trim();
+  if (stringMode || !value) return value;
+  try { return JSON.parse(value); } catch { return value; }
+}
+
+function parseDsmlToolCalls(text: string): ParsedToolCalls | null {
+  if (!hasDsmlMarkup(text)) return null;
+  const normalized = normalizeDsmlMarkup(text);
+  const invokePattern = /<\|DSML\|\s*invoke\s+([^>]*)>([\s\S]*?)<\/\|DSML\|\s*invoke\s*>/gi;
+  const invokeCount = [...normalized.matchAll(/<\|DSML\|\s*invoke\s+[^>]*>/gi)].length;
+  const calls: ParsedToolCalls['calls'] = [];
+  let matchedInvokes = 0;
+  for (const match of normalized.matchAll(invokePattern)) {
+    matchedInvokes++;
+    const name = dsmlAttribute(match[1], 'name');
+    if (!name) return null;
+    const body = match[2];
+    const parameterPattern = /<\|DSML\|\s*parameter\s+([^>]*)>([\s\S]*?)<\/\|DSML\|\s*parameter\s*>/gi;
+    const parameterCount = [...body.matchAll(/<\|DSML\|\s*parameter\s+[^>]*>/gi)].length;
+    let matchedParameters = 0;
+    const args: Record<string, unknown> = {};
+    for (const parameter of body.matchAll(parameterPattern)) {
+      matchedParameters++;
+      const parameterName = dsmlAttribute(parameter[1], 'name');
+      if (!parameterName) return null;
+      const stringMode = dsmlAttribute(parameter[1], 'string').toLowerCase() !== 'false';
+      if (parameterName === 'arguments') {
+        let parsed: unknown;
+        try { parsed = JSON.parse(parameter[2].trim()); } catch { return null; }
+        if (!parsed || typeof parsed !== 'object') return null;
+        if (Array.isArray(parsed)) {
+          if (name === 'copas_translate') args.args = parsed;
+          else args.arguments = parsed;
+        } else {
+          Object.assign(args, parsed);
+        }
+      } else {
+        const editText = name === 'editSkillWorkFile' && (parameterName === 'old_text' || parameterName === 'new_text');
+        args[parameterName] = editText ? parameter[2] : parseDsmlValue(parameter[2], stringMode);
+      }
+    }
+    if (matchedParameters !== parameterCount || hasDsmlMarkup(body.replace(parameterPattern, ''))) return null;
+    calls.push({ name, arguments: args });
+  }
+  if (!calls.length || matchedInvokes !== invokeCount) return null;
+  const rest = normalized.replace(invokePattern, '').replace(/<\|DSML\|\s*(calls|tool_calls)\s*>\s*<\/\|DSML\|\s*\1\s*>/gi, '');
+  if (hasDsmlMarkup(rest)) return null;
+  return { calls, raw: text };
+}
+
 export function parseToolCalls(text: string): ParsedToolCalls | null {
-  let jsonStr = stripCodeFences(text.trim());
+  const dsml = parseDsmlToolCalls(text);
+  if (dsml) return dsml;
+  if (hasDsmlMarkup(text)) return null;
+  const jsonStr = stripCodeFences(text.trim());
 
   try {
     const obj = JSON.parse(jsonStr);
-    return extractCallsFromObject(obj, text);
+    return extractCallsFromObject(obj, jsonStr);
   } catch { /* fall through */ }
 
   // Iterate balanced objects: a greedy {.*} match breaks on prose containing
@@ -1700,7 +2087,8 @@ export function parseToolCalls(text: string): ParsedToolCalls | null {
     from = candidate.end;
     try {
       const obj = JSON.parse(candidate.text);
-      return extractCallsFromObject(obj, text);
+      const parsed = extractCallsFromObject(obj, candidate.text);
+      if (parsed.calls.length) return parsed;
     } catch { /* try the next balanced object */ }
   }
 
@@ -1708,7 +2096,7 @@ export function parseToolCalls(text: string): ParsedToolCalls | null {
   // salvage parser keeps every complete field.
   const salvaged = salvageJsonObject(jsonStr);
   if (salvaged) {
-    const parsed = extractCallsFromObject(salvaged, text);
+    const parsed = extractCallsFromObject(salvaged, jsonStr);
     if (parsed && parsed.calls.length > 0) return parsed;
   }
 
@@ -1768,18 +2156,37 @@ function extractCallsFromObject(obj: any, raw: string): ParsedToolCalls {
   return { calls, raw };
 }
 
+function emptyResponseGuidance(error: { finishReason?: unknown; blockReason?: unknown }): string {
+  const blockReason = String(error.blockReason || '').toUpperCase();
+  if (blockReason) {
+    return `Provider memblokir jawaban (${blockReason}). Ubah instruksi atau gunakan model lain.`;
+  }
+  const finishReason = String(error.finishReason || '').toUpperCase();
+  if (finishReason === 'LENGTH' || finishReason === 'MAX_TOKENS') {
+    return 'Batas token tercapai sebelum jawaban final. Naikkan Max Output Tokens atau pilih model dengan batas lebih besar.';
+  }
+  return 'Pemulihan non-streaming tanpa reasoning juga tidak menghasilkan teks. Periksa kompatibilitas model atau coba provider lain.';
+}
+
 async function compactContextIfNeeded(onUpdate: (msg: string, role: 'assistant' | 'system') => void): Promise<void> {
   const { compactAgentContextIfNeeded, getEffectiveContextWindow, estimateMessagesTokens } = await import('./agent-context');
-  const res = await compactAgentContextIfNeeded(chatHistory, async (msgs) => {
-    onUpdate('Compacting context...', 'system');
-    return chatCompletion(msgs);
-  });
-  if (res.compacted) {
-    const win = res.contextWindow >= 1000 ? `${Math.round(res.contextWindow / 1000)}K` : String(res.contextWindow);
-    onUpdate(`Context dipadatkan: ~${Math.round(res.estimatedTokensBefore / 1000)}K → ~${Math.round(res.estimatedTokensAfter / 1000)}K token (window ~${win}).`, 'system');
+  try {
+    const res = await compactAgentContextIfNeeded(chatHistory, async (msgs) => {
+      onUpdate('Compacting context...', 'system');
+      return chatCompletion(msgs);
+    });
+    if (res.compacted) {
+      const win = res.contextWindow >= 1000 ? `${Math.round(res.contextWindow / 1000)}K` : String(res.contextWindow);
+      onUpdate(`Context dipadatkan: ~${Math.round(res.estimatedTokensBefore / 1000)}K → ~${Math.round(res.estimatedTokensAfter / 1000)}K token (window ~${win}).`, 'system');
+    }
+    void getEffectiveContextWindow;
+    void estimateMessagesTokens;
+  } catch (error: any) {
+    if (!error?.emptyResponse) throw error;
+    const { forceCompactAgentContext } = await import('./agent-context');
+    await forceCompactAgentContext(chatHistory, async (msgs) => chatCompletion(msgs), 0.35);
+    onUpdate('Ringkasan AI kosong; konteks dipadatkan tanpa AI dan percakapan dilanjutkan.', 'system');
   }
-  void getEffectiveContextWindow;
-  void estimateMessagesTokens;
 }
 
 /**
@@ -1791,13 +2198,25 @@ export async function updateTokenMeter(): Promise<void> {
   if (!el) return;
   try {
     const { estimateMessagesTokens, getEffectiveContextWindow } = await import('./agent-context');
-    const used = estimateMessagesTokens(chatHistory);
+    const used = estimateMessagesTokens(modelChatHistory());
     const window = getEffectiveContextWindow();
     const pct = Math.min(100, Math.round((used / window) * 100));
     const fmt = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : String(n);
     el.textContent = `${fmt(used)} / ${fmt(window)} (${pct}%)`;
     el.style.color = pct > 90 ? 'var(--danger)' : pct > 70 ? 'var(--warning, #c98a12)' : 'var(--muted)';
   } catch { el.textContent = '-'; }
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('cstl:agent-main-workspace', () => { void updateTokenMeter(); });
+}
+
+function removeSession(id: string): void {
+  deleteSessionData(id);
+  const project = state.currentProjectId;
+  void import('./agent-subagent').then(m => {
+    if (state.currentProjectId === project) m.removeSessionRuns(id);
+  });
 }
 
 export function renderSessionsPanel(): void {
@@ -1811,18 +2230,17 @@ export function renderSessionsPanel(): void {
       try { (globalThis as any).__cstlAgentPlanReset?.(); } catch {}
       chatHistory.length = 0;
       chatHistory.push({ role: 'system', content: buildSystemPrompt() });
-      for (const m of msgs) {
-        if (m.role && m.content) chatHistory.push({ role: m.role as ChatRole, content: m.content });
-      }
+      appendSavedMessages(msgs);
       renderChatHistory();
       renderSessionsPanel();
       updateTokenMeter();
     },
     onDelete: (id) => {
+      if (isAgentRunning()) return;
       if (id === activeSessionId) {
         clearChatHistory();
       } else {
-        deleteSessionData(id);
+        removeSession(id);
         renderSessionsPanel();
       }
     },
@@ -1831,6 +2249,7 @@ export function renderSessionsPanel(): void {
       renderSessionsPanel();
     },
   });
+  list.querySelectorAll('button').forEach(b => { b.disabled = isAgentRunning(); });
 }
 
 export function toggleSessionsPanel(): void {
@@ -1842,6 +2261,7 @@ export function toggleSessionsPanel(): void {
 }
 
 export function startNewSession(): void {
+  if (isAgentRunning()) return;
   if (activeSessionId) persistCurrentSession();
   createNewSession();
   resetChatView();
@@ -1899,17 +2319,18 @@ ${buildMemoryPromptSection()}
 | delegateParallelTranslate(startLine, endLine, instruction?) | Terjemahkan rentang baris via subagent paralel. PAKE INI untuk rentang besar (>30 baris) |
 | delegateTranslate(lineNums, instruction?) | Terjemahkan kumpulan baris spesifik via subagent |
 | delegateAnalyze(lineNums, focus?) | Analisis kualitas terjemahan via subagent |
-| delegateAgent(task, max_turns?) | Spawn subagent otonom (loop tool sendiri, TANPA batas turn secara default) untuk tugas kompleks/multi-langkah atau analisis besar. Subagent bisa bertanya ke user (askUser) dan mengirim laporan progress (reportToMain). Untuk proyek 20K+ baris TIDAK perlu pecah manual, langsung delegasikan keseluruhan. Set max_turns (mis. 15) hanya jika ingin membatasi |
+| delegateAgent(task, max_turns?) | Spawn subagent otonom untuk SATU tugas yang punya deliverable jelas. Budget mengikuti Agent Max Turns, max_turns menimpanya, dan 0 berarti unlimited. Subagent wajib mengakhiri hasil dengan FINAL: atau BLOCKED:. Untuk proyek 20K+ baris TIDAK perlu pecah manual, langsung delegasikan keseluruhan |
 | askUser(question, options?) | TANYA USER dengan kartu pertanyaan interaktif (tombol pilihan). Loop agent berhenti sampai user menjawab. WAJIB dipakai (bukan nanya lewat teks) saat butuh keputusan/klarifikasi penting: pilihan nama, konfirmasi aksi besar, instruksi ambigu. options = array maks 6 pilihan singkat, boleh kosong untuk jawaban bebas |
 | setPlan(steps) | TAMPILKAN RENCANA sebagai checklist live di chat. WAJIB dipanggil di awal tugas multi-langkah (2+ langkah): langkah 1-6, ringkas & konkret. Contoh: setPlan(["Baca glosarium & nama karakter", "Analisis bab 1-5", "Terapkan perbaikan", "Verifikasi hasil"])
 | updatePlanStep(step, status) | Update status langkah rencana: step = nomor (1-based), status = pending/active/done. Panggil SETIAP kali pindah langkah |
 | completePlan() | Tandai semua langkah selesai (panggil sebelum jawaban final tugas) |
 | delegateGlossaryExtract(queries, source?) | Ekstrak glosarium paralel dari beberapa VN/anime |
-| delegateAgents(tasks) | Spawn beberapa subagent otonom paralel (maks 6) untuk eksplorasi/terjemahan/review per chunk; kumpulkan laporan mereka |
+| delegateAgents(tasks) | Spawn maks 6 subagent untuk tugas INDEPENDEN. Setiap task wajib berisi scope dan deliverable konkret, bukan hanya "Tugas 1/2/3". Semua laporan FINAL/BLOCKED dibaca kembali |
 | copas_translate(module, args?) | Jalankan helper Copas-Translate-Skill di folder kerja proyek (project.copas tersinkron otomatis) |
 | readSkillFile(skill, path) | Baca SKILL.md atau referensi skill aktif (mis. references/copastool_workflows.md) |
-| readSkillWorkFile(path, max_chars?) | Baca file hasil helper di folder kerja proyek (bundle, laporan, notes) |
-| writeSkillWorkFile(path, content) | Tulis file kerja proyek (mis. notes_N.json, trans_N.jsonl); jangan menulis project.copas langsung |
+| readSkillWorkFile(path, max_chars?, offset?) | Baca file kerja. Lanjutkan dari next_offset untuk bagian berikutnya |
+| editSkillWorkFile(path, old_text, new_text, replace_all?) | Revisi catatan atau file yang sudah ada. Baca dulu, lalu kutip bagian unik persis termasuk spasi. Jika teks berubah, baca ulang. Gunakan replace_all=true hanya untuk mengganti semua kemunculan |
+| writeSkillWorkFile(path, content) | Buat file baru atau ganti seluruh isi. Untuk revisi gunakan editSkillWorkFile. Jangan menulis project.copas langsung |
 | searchVn(query, source?) | Cari VN/anime by nama (vndb/anilist) |
 | extractGlossary(query, source?) | Ekstrak glosarium dari karakter VN/anime |
 
@@ -1961,11 +2382,12 @@ Hapus memori outdated dengan deleteMemory. Jangan simpan hal trivial atau progre
 
 ## GAYA
 
-- Jawab dalam Bahasa Indonesia kecuali diminta sebaliknya.
 - Jangan tampilkan proses berpikir internal. Langsung jawab atau panggil tool.
 - Untuk pertanyaan tentang proyek, gunakan tool untuk mendapat data aktual, jangan mengarang angka.
 
-${skillsSection ? `## SKILL & WORKFLOW AKTIF\n${skillsSection}` : '- Tidak ada skill aktif. Jika pengguna meminta workflow Copas-Skill, arahkan ke Pengaturan > Skill & MCP untuk mengaktifkannya.'}${planSection}`;
+${skillsSection ? `## SKILL & WORKFLOW AKTIF\n${skillsSection}` : '- Tidak ada skill aktif. Jika pengguna meminta workflow Copas-Skill, arahkan ke Pengaturan > Skill & MCP untuk mengaktifkannya.'}${planSection}
+
+${responseStyle()}`;
 }
 
 /** Drain queued steering messages (typed mid-run by the user). */
@@ -1988,13 +2410,36 @@ function isContextLengthError(err: any): boolean {
 
 export const chatHistory: ChatMessage[] = [];
 
+export function createThinkingPanel() {
+  const details = document.createElement('details');
+  details.className = 'agent-msg assistant agent-thinking';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Thinking';
+  const body = document.createElement('pre');
+  details.append(summary, body);
+  return { details, body };
+}
+
+export function recordSteering(text: string): void {
+  chatHistory.push({ role: 'user', content: 'Steering: ' + text, _displayOnly: true });
+  saveChatHistory();
+}
+
+function modelChatHistory(): ChatMessage[] {
+  return chatHistory.some(m => m._displayOnly)
+    ? chatHistory.filter(m => !m._displayOnly)
+    : chatHistory;
+}
+
 export async function sendAgentMessage(
   userMessage: string,
-  onUpdate: (msg: string, role: 'assistant' | 'system', meta?: { streaming?: boolean }) => void
+  onUpdate: (msg: string, role: 'assistant' | 'system', meta?: { streaming?: boolean; thinking?: boolean; artifact?: AgentArtifactMeta; comment?: boolean; toolActivity?: boolean }) => void
 ): Promise<void> {
-  const planMod = await import('./agent-plan');
-  planMod.resetPlanForNewRun();
-  planMod.setAgentRunning(true);
+  if (isAgentRunning()) throw new Error('Agent masih berjalan.');
+  if (projectIsClosing()) throw new Error('Proyek sedang ditutup.');
+  if (activeArchive(state.currentProjectId)) ensureActiveSession();
+  resetPlanForNewRun();
+  setAgentRunning(true);
   try {
   if (chatHistory.length === 0 || chatHistory[0].role !== 'system') {
     chatHistory.unshift({ role: 'system', content: buildSystemPrompt() });
@@ -2020,46 +2465,60 @@ export async function sendAgentMessage(
   let userStopped = false;
   let emergencyCompactedThisTurn = false;
   let loopCount = 0;
+  let planEntry: ChatMessage | undefined;
+  const publishedArtifacts = new Map<string, string>();
+  const publishArtifact: HarnessArtifactHandler = (artifact) => {
+    if (artifact.kind === 'markdown' && !isImportantHarnessMarkdown(artifact.name)) return;
+    const key = `${artifact.kind}:${artifact.name}`;
+    if (publishedArtifacts.get(key) === artifact.content) return;
+    publishedArtifacts.set(key, artifact.content);
+    const meta: AgentArtifactMeta = { kind: artifact.kind, name: artifact.name, edited: artifact.edited };
+    chatHistory.push({ role: 'assistant', content: artifact.content, _displayOnly: true, _artifact: meta });
+    saveChatHistory();
+    onUpdate(artifact.content, 'assistant', { artifact: meta });
+  };
   // Native function calling: enabled automatically when the backend responds
   // with structured tool calls. Falls back to JSON-in-text parsing when the
   // provider/gateway ignores the tools declaration (result comes back as text).
-  let nativeToolsActive = false;
+  let nativeToolsActive = chatHistory.some(m => !m._displayOnly && m._nativeToolCalls?.length);
   while (maxLoops === 0 || loopCount < maxLoops) {
     // Stop pressed between turns (e.g. while a local tool runs): bail out
     // instead of starting another model round-trip.
     if (currentAbortEpoch() > startEpoch) { userStopped = true; break; }
     loopCount++;
-    emergencyCompactedThisTurn = false;
-    onUpdate('Memproses...', 'system');
+    onUpdate(t('Memproses...'), 'system');
 
     let responseText = '';
-    let streamedVisible = false;
-    let nativeToolCalls: { name: string; arguments: any }[] = [];
+    let streamedComment = '';
+    let streamedReasoning = '';
+    let nativeToolCalls: ToolCallRequest[] = [];
     try {
       const { chatCompletionStructured } = await import('./ai-client');
       const { AGENT_TOOL_SCHEMAS } = await import('./agent-tools-schema');
-      const structured = await chatCompletionStructured(chatHistory, {
+      const structured = await chatCompletionStructured(modelChatHistory(), {
         tools: nativeToolsActive ? AGENT_TOOL_SCHEMAS : undefined,
+        onReasoning: (_delta, fullReasoning) => {
+          streamedReasoning = fullReasoning;
+          if (fullReasoning.trim()) onUpdate(fullReasoning, 'assistant', { streaming: true, thinking: true });
+        },
         onDelta: (_delta, fullText) => {
-          // Stream only normal replies; during tool-call JSON we keep
-          // "Memproses..." until the parse finishes.
-          const looksLikeTool =
-            /^\s*\{/.test(fullText) ||
-            /"tool"\s*:/.test(fullText) ||
-            /```json\s*\{/.test(fullText);
-          if (!looksLikeTool && fullText.trim()) {
-            streamedVisible = true;
-            // Same display filter as the translation pipelines: a reasoning
-            // model's <think> block must not flash into the chat while streaming.
-            const display = state.aiFilterThinkingOutput
-              ? stripThinkingTagsForStream(fullText)
-              : fullText;
-            if (display.trim()) onUpdate(display, 'assistant', { streaming: true });
+          const display = agentStreamComment(state.aiFilterThinkingOutput ? stripThinkingTagsForStream(fullText) : fullText);
+          if (display && display !== streamedComment) {
+            streamedComment = display;
+            onUpdate(display, 'assistant', { streaming: true });
           }
         },
       });
       responseText = structured.text;
+      emergencyCompactedThisTurn = false;
       nativeToolCalls = structured.toolCalls;
+      if (structured.reasoning && structured.reasoning !== streamedReasoning) {
+        onUpdate(structured.reasoning, 'assistant', { streaming: true, thinking: true });
+      }
+      const shownThinking = structured.reasoning || streamedReasoning;
+      if (shownThinking?.trim()) {
+        chatHistory.push({ role: 'assistant', content: shownThinking, _thinking: true, _displayOnly: true });
+      }
       if (nativeToolCalls.length) nativeToolsActive = true;
     } catch (e: any) {
       // Context-length failure: the estimate missed (unknown model, wrong
@@ -2073,50 +2532,54 @@ export async function sendAgentMessage(
         loopCount--; // this turn does not count, retry it
         continue;
       }
+      if (e?.emptyResponse) {
+        onUpdate(`AI tidak mengirim jawaban teks. ${emptyResponseGuidance(e)}`, 'system');
+        finishedWithReply = true;
+        break;
+      }
       // API errors are UI-only: persisting them as an assistant message poisoned
       // the conversation (the model saw its own "error" as text on reload).
       throw e;
     }
 
-    // Parse tool calls: native first (function calling API), then the
-    // JSON-in-text fallback for gateways that ignore the tools declaration.
-    const parsed = nativeToolCalls.length
-      ? { calls: nativeToolCalls.map(tc => ({ name: tc.name, arguments: tc.arguments })), raw: '' }
-      : parseToolCalls(responseText);
-
-    // A text response that *looks* like a tool call (starts with {) but failed
-    // every parse strategy: usually truncated output or malformed JSON. With
-    // native tools active this is prose that happens to start with '{', so the
-    // corrective retry only runs in fallback mode.
-    const looksLikeTool = !nativeToolsActive && (/^\s*\{/.test(responseText) || /```json\s*\{/.test(responseText));
-    if (!parsed && looksLikeTool) {
+    const { parsed, malformed, comment } = splitAgentTurn(responseText, nativeToolCalls, nativeToolsActive);
+    // Keep the original turn in model history exactly once.
+    if (comment) {
+      chatHistory.push({ role: 'assistant', content: comment, _displayOnly: true });
+      onUpdate(comment, 'assistant', { comment: true });
+    }
+    if (malformed) {
       chatHistory.push({ role: 'assistant', content: responseText, _internal: true });
       chatHistory.push({
         role: 'user',
         content:
-          'Error: Respons JSON-mu tidak bisa diparse (kemungkinan terpotong atau malformed). '
-          + 'JANGAN ulangi seluruh tool call sebelumnya. Respon ulang HANYA dengan JSON valid '
-          + 'berformat {"tool_calls": [{"name": ..., "arguments": {...}}]}, tanpa teks lain, '
-          + 'tanpa markdown fence, pastikan semua string tertutup dan objek seimbang.',
+          'Error: Tool call-mu tidak bisa diparse (kemungkinan terpotong atau malformed). '
+          + 'JANGAN ulangi seluruh tool call sebelumnya. Respon ulang HANYA tool call valid, '
+          + 'boleh JSON berformat {"tool_calls": [{"name": ..., "arguments": {...}}]} '
+          + 'atau DSML dengan tag calls/invoke/parameter yang lengkap. '
+          + 'Tanpa teks lain atau markdown fence; pastikan semua string, objek, dan tag tertutup.',
         _internal: true,
       });
       saveChatHistory();
       continue;
     }
 
-    chatHistory.push({
+    const useNativeProtocol = nativeToolCalls.length > 0 && nativeToolCalls.every(call => !!call.id);
+    const assistantTurn: ChatMessage = {
       role: 'assistant',
       content: responseText || (nativeToolCalls.length
         ? `[Calling tools: ${nativeToolCalls.map(tc => tc.name).join(', ')}]`
         : ''),
       _internal: !!(parsed && parsed.calls.length > 0),
-    });
-    saveChatHistory();
-
+      ...(useNativeProtocol ? { _nativeToolCalls: nativeToolCalls } : {}),
+    };
     if (parsed && parsed.calls.length > 0) {
       // Describe each call with its key argument so the user can follow the work.
       const described = parsed.calls.map(c => describeToolCall(c.name, c.arguments)).join(', ');
-      onUpdate(`Menggunakan tool: ${described}...`, 'system');
+      const activity = `Tool · ${described}`;
+      chatHistory.push({ role: 'assistant', content: activity, _displayOnly: true, _toolActivity: true });
+      saveChatHistory();
+      onUpdate(activity, 'system', { toolActivity: true });
 
       // Independent read-only calls run in parallel; state-mutating calls and
       // anything with progress callbacks stay sequential so their order and
@@ -2132,29 +2595,65 @@ export async function sendAgentMessage(
 
       let results: string[];
       if (parallelizable) {
-        const settled = await Promise.all(calls.map(c => executeTool(c.name, c.arguments)));
+        const settled = await Promise.all(calls.map(c => executeTool(c.name, c.arguments, undefined, publishArtifact)));
         results = settled;
       } else {
         results = [];
         for (const call of calls) {
-          results.push(await executeTool(call.name, call.arguments, (msg) => onUpdate(msg, 'system')));
+          if (call.name === 'askUser') {
+            const question = String(call.arguments?.question ?? call.arguments?.q ?? '').trim();
+            if (question) {
+              chatHistory.push({ role: 'assistant', content: '**Agent bertanya:** ' + question, _displayOnly: true });
+              saveChatHistory();
+            }
+          }
+          const output = await executeTool(call.name, call.arguments, (msg) => onUpdate(msg, 'system'), publishArtifact);
+          results.push(output);
+          if (call.name === 'askUser' && !output.startsWith('Error:')) {
+            chatHistory.push({ role: 'user', content: output, _displayOnly: true });
+          }
+          if (['setPlan', 'updatePlanStep', 'completePlan'].includes(call.name) && !output.startsWith('Error:')) {
+            if (!planEntry || call.name === 'setPlan') {
+              planEntry = { role: 'assistant', content: '', _displayOnly: true };
+              chatHistory.push(planEntry);
+            }
+            planEntry.content = '**' + t('Rencana') + '**\n' + planTranscript();
+          }
         }
       }
 
-      // Bound each tool result so a 50-hit searchLines cannot inject 10k+
-      // characters into the context every turn.
+      // Keep every worker report: six independent reports must not share the
+      // single-tool 6K clipping budget, which previously discarded later slices.
       const toolResults = calls.map((call, i) => {
-        const limit = call.name === 'copas_translate'
-          || call.name === 'readSkillWorkFile' || call.name === 'readSkillFile'
-          ? 12000
-          : 6000;
+        // Work-file reads already page their output and supply a continuation offset.
+        if (call.name === 'readSkillWorkFile') return `Tool "${call.name}" result:\n${results[i]}`;
+        const limit = call.name === 'delegateAgents'
+          ? 36000
+          : call.name === 'copas_translate' || call.name === 'readSkillFile'
+            ? 12000
+            : 6000;
         const clipped = results[i].length > limit
           ? results[i].slice(0, limit) + `\n…(terpotong, ${results[i].length - limit} karakter lagi; baca file kerja atau persempit permintaan)`
           : results[i];
         return `Tool "${call.name}" result:\n${clipped}`;
       });
 
-      chatHistory.push({ role: 'user', content: toolResults.join('\n\n'), _internal: true });
+      // Commit the call and all its results together. A reload or cancellation
+      // during execution must never replay an unmatched tool request.
+      chatHistory.push(assistantTurn);
+      if (useNativeProtocol) {
+        calls.forEach((call, index) => {
+          chatHistory.push({
+            role: 'user',
+            content: toolResults[index],
+            _internal: true,
+            _toolCallId: nativeToolCalls[index].id,
+            _toolName: call.name,
+          });
+        });
+      } else {
+        chatHistory.push({ role: 'user', content: toolResults.join('\n\n'), _internal: true });
+      }
       saveChatHistory();
       // Unlimited turns can accumulate huge tool results mid-turn, so compact
       // between rounds too, not just before a new user message.
@@ -2166,11 +2665,13 @@ export async function sendAgentMessage(
       if (steer) {
         chatHistory.push({ role: 'user', content: steer, _internal: true });
         saveChatHistory();
-        onUpdate('Steering diterima.', 'system');
+        onUpdate(t('Steering diterima.'), 'system');
       }
     } else {
+      chatHistory.push(assistantTurn);
+      saveChatHistory();
       // Final paint without the streaming cursor (even if already streamed)
-      onUpdate(responseText || (streamedVisible ? '' : '(kosong)'), 'assistant', { streaming: false });
+      onUpdate(responseText || streamedComment || '(kosong)', 'assistant', { streaming: false });
       finishedWithReply = true;
       break;
     }
@@ -2180,19 +2681,23 @@ export async function sendAgentMessage(
   // silently, so tell the user what happened instead of freezing the UI.
   if (!finishedWithReply) {
     if (userStopped) {
-      onUpdate('Dibatalkan.', 'system');
+      onUpdate(t('Dibatalkan.'), 'system');
     } else if (maxLoops === 0) {
       // An unlimited loop exiting without a reply means the malformed-JSON
       // retries bailed out. Never freeze silently.
-      onUpdate('Peringatan: Agent berhenti tanpa jawaban final. Coba kirim ulang instruksi.', 'system');
+      onUpdate(t('⚠️ Agent berhenti tanpa jawaban final. Coba kirim ulang instruksi.'), 'system');
     } else {
       onUpdate(
-        `Peringatan: batas ${maxLoops} giliran tool tercapai sebelum agent selesai. Set "Agent Max Turns" ke 0 (unlimited) di pengaturan atau lanjutkan dengan instruksi baru.`,
+        t('⚠️ Batas {n} giliran tool tercapai sebelum agent selesai. Set "Agent Max Turns" ke 0 (unlimited) di pengaturan atau lanjutkan dengan instruksi baru.', { n: maxLoops }),
         'system'
       );
     }
   }
   } finally {
-    planMod.setAgentRunning(false);
+    const pending = drainSteer();
+    if (pending) chatHistory.push({ role: 'user', content: pending, _internal: true });
+    setAgentRunning(false);
+    saveChatHistory();
+    renderSessionsPanel();
   }
 }

@@ -183,7 +183,7 @@ export function onOpenSettings(tabName: SettingsTabName = 'general'): void {
   if (ui.settingsUseDialogueTags) (ui.settingsUseDialogueTags as HTMLInputElement).checked = state.useDialogueTags !== false;
   if (ui.settingsEnableUncertainMarking) (ui.settingsEnableUncertainMarking as HTMLInputElement).checked = !!state.enableUncertainMarking;
   if (ui.settingsSafeTagsForChatgpt) (ui.settingsSafeTagsForChatgpt as HTMLInputElement).checked = !!state.safeTagsForChatgpt;
-  if (ui.settingsAgentMaxTurns) (ui.settingsAgentMaxTurns as HTMLInputElement).value = String(Number.isFinite(state.agentMaxTurns) ? state.agentMaxTurns : 10);
+  if (ui.settingsAgentMaxTurns) (ui.settingsAgentMaxTurns as HTMLInputElement).value = String(Number.isFinite(state.agentMaxTurns) ? state.agentMaxTurns : 0);
   if (ui.settingsAiTranslationFormatSelect) {
     (ui.settingsAiTranslationFormatSelect as HTMLSelectElement).value = normalizeAiTranslationFormat(state.aiTranslationFormat);
   }
@@ -295,7 +295,7 @@ export function onSavePromptSettings(): void {
   state.safeTagsForChatgpt = !!((ui.settingsSafeTagsForChatgpt as HTMLInputElement)?.checked);
   const amtRaw = parseInt((ui.settingsAgentMaxTurns as HTMLInputElement)?.value);
   // 0 = unlimited; otherwise 3–999.
-  state.agentMaxTurns = (!isNaN(amtRaw) && (amtRaw === 0 || (amtRaw >= 3 && amtRaw <= 999))) ? amtRaw : 10;
+  state.agentMaxTurns = (!isNaN(amtRaw) && (amtRaw === 0 || (amtRaw >= 3 && amtRaw <= 999))) ? amtRaw : 0;
   state.aiTranslationFormat = aiTranslationFormat;
   state.contextLines = contextLines;
   state.contextLinesAfter = contextLinesAfter;

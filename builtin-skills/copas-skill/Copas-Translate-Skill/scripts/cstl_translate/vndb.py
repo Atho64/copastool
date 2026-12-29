@@ -642,10 +642,10 @@ def format_cast_markdown(vn_meta: dict | None, records: list[dict], include_spoi
         alias_str = ", ".join(other_aliases).replace("|", "\\|")
         note_str = _short_summary(r.get("description") or "", 110).replace("|", "\\|")
         notes = f"[{alias_str}] {note_str}".strip() if alias_str and note_str else (alias_str or note_str or "-")
-        lines.append(
-            f"| {orig} | {rend} | {fam.replace('|', '\\|')} | {giv.replace('|', '\\|')} "
-            f"| {nicks.replace('|', '\\|')} | {role} | {sex} | {notes} |"
-        )
+        fam = fam.replace("|", "\\|")
+        giv = giv.replace("|", "\\|")
+        nicks = nicks.replace("|", "\\|")
+        lines.append(f"| {orig} | {rend} | {fam} | {giv} | {nicks} | {role} | {sex} | {notes} |")
     return "\n".join(lines) + "\n"
 
 

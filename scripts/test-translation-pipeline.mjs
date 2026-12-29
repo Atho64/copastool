@@ -51,6 +51,9 @@ function load(name) {
 const { state, ui, normalizeLineDict } = load('state');
 const formats = load('ai-format');
 load('glossary');
+load('harness-validation');
+load('harness-state');
+load('agent-mutations');
 const translate = load('translate');
 
 function reset(useDialogueTags = true) {

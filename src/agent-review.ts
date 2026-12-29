@@ -2,6 +2,7 @@
 // the AI Agent. Large applyTranslations/editLines mutations pause the agent and
 // render a diff card; after an applied mutation a deterministic sweep runs.
 
+import { t } from './i18n';
 import { state, ui } from './state';
 import { isTranslated } from './state';
 import { logDecision } from './harness-state';
@@ -61,23 +62,15 @@ function renderDiffHtml(oldText: string, newText: string): string {
 /** Mutations larger than this trigger the diff preview. */
 const PREVIEW_THRESHOLD = 10;
 
-interface PendingMutation {
-  id: string;
-  resolve: (approved: boolean) => void;
-}
-
-let pendingMutation: PendingMutation | null = null;
+let nextMutationId = 0;
+const pendingMutations = new Map<string, (approved: boolean) => void>();
 
 export function hasPendingMutation(): boolean {
-  return !!pendingMutation;
+  return pendingMutations.size > 0;
 }
 
 export function resolvePendingMutation(id: string, approved: boolean): void {
-  if (pendingMutation && pendingMutation.id === id) {
-    const p = pendingMutation;
-    pendingMutation = null;
-    p.resolve(approved);
-  }
+  pendingMutations.get(id)?.(approved);
 }
 
 export interface MutationPreviewItem {
@@ -92,21 +85,20 @@ function awaitMutationApproval(
   items: MutationPreviewItem[],
   isCancelled: () => boolean
 ): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    if (isCancelled()) { reject(new Error('Dibatalkan.')); return; }
-    const id = `m${Date.now().toString(36)}`;
-    pendingMutation = { id, resolve };
-
+  return new Promise(resolve => {
     const historyEl = ui.agentChatHistory as HTMLElement | null;
-    if (!historyEl) { pendingMutation = null; resolve(true); return; }
-
+    if (!historyEl || isCancelled()) { resolve(false); return; }
+    const id = 'm' + (++nextMutationId);
+    const project = state.currentProjectId;
+    const cancelled = () => isCancelled() || project !== state.currentProjectId;
     const card = document.createElement('div');
     card.className = 'agent-msg assistant agent-mutation-card';
     card.dataset.mutationId = id;
 
     const title = document.createElement('div');
     title.className = 'agent-mutation-title';
-    title.textContent = `Preview mutasi ${kind}: ${items.length} baris, menunggu konfirmasi`;
+    title.dataset.chatLabel = `Preview mutasi ${kind}: ${items.length} baris, menunggu konfirmasi`;
+    title.textContent = t(title.dataset.chatLabel);
     card.appendChild(title);
 
     const list = document.createElement('div');
@@ -121,14 +113,15 @@ function awaitMutationApproval(
       num.textContent = `[${it.num}]`;
       const diff = document.createElement('span');
       diff.className = 'agent-mutation-diff';
-      diff.innerHTML = renderDiffHtml(it.oldText, it.newText) || '<em>(kosong → teks baru)</em>';
+      diff.innerHTML = renderDiffHtml(it.oldText, it.newText) || t('(kosong → teks baru)');
       row.append(num, diff);
       list.appendChild(row);
     }
     if (items.length > shown.length) {
       const more = document.createElement('div');
       more.className = 'agent-mutation-more';
-      more.textContent = `…dan ${items.length - shown.length} baris lainnya`;
+      more.dataset.chatLabel = `…dan ${items.length - shown.length} baris lainnya`;
+      more.textContent = t(more.dataset.chatLabel);
       list.appendChild(more);
     }
     card.appendChild(list);
@@ -139,21 +132,17 @@ function awaitMutationApproval(
       const b = document.createElement('button');
       b.type = 'button';
       b.className = `btn btn-sm ${primary ? 'btn-primary' : 'btn-outline'}`;
-      b.textContent = label;
+      b.dataset.chatLabel = label;
+      b.textContent = t(label);
       b.addEventListener('click', () => {
-        if (card.dataset.answered) return;
-        card.dataset.answered = '1';
-        btns.querySelectorAll('button').forEach(x => (x as HTMLButtonElement).disabled = true);
-        const note = document.createElement('div');
-        note.className = 'agent-question-answered';
-        note.textContent = val ? 'Disetujui' : 'Dibatalkan';
-        card.appendChild(note);
+        if (!pendingMutations.has(id)) return;
+        if (cancelled()) { resolvePendingMutation(id, false); return; }
+        resolvePendingMutation(id, val);
         logDecision({
           actor: 'user',
           type: val ? 'mutation_approved' : 'mutation_rejected',
           summary: `Preview mutasi ${kind} (${items.length} baris) ${val ? 'disetujui' : 'ditolak'} pengguna.`,
         });
-        resolvePendingMutation(id, val);
       });
       btns.appendChild(b);
     };
@@ -161,23 +150,26 @@ function awaitMutationApproval(
     mkBtn('Batal', false, false);
     card.appendChild(btns);
 
+    const check = setInterval(() => {
+      if (cancelled() || !historyEl.contains(card)) resolvePendingMutation(id, false);
+    }, 500);
+    pendingMutations.set(id, approved => {
+      clearInterval(check);
+      pendingMutations.delete(id);
+      const accepted = approved && !cancelled();
+      card.dataset.answered = '1';
+      btns.querySelectorAll('button').forEach(x => { x.disabled = true; });
+      const note = document.createElement('div');
+      note.className = 'agent-question-answered';
+      note.dataset.chatLabel = accepted ? 'Disetujui' : 'Dibatalkan';
+      note.textContent = t(note.dataset.chatLabel);
+      card.appendChild(note);
+      resolve(accepted);
+    });
     historyEl.appendChild(card);
     historyEl.scrollTop = historyEl.scrollHeight;
     const openChatHook = globalThis as unknown as { __cstlOpenChatForGate?: () => void };
     openChatHook.__cstlOpenChatForGate?.();
-
-    // Cancel watch: Stop must also kill a pending preview.
-    const check = setInterval(() => {
-      if (isCancelled()) {
-        clearInterval(check);
-        if (pendingMutation && pendingMutation.id === id) pendingMutation = null;
-        if (!card.dataset.answered) {
-          card.dataset.answered = '1';
-          btns.querySelectorAll('button').forEach(x => (x as HTMLButtonElement).disabled = true);
-        }
-        reject(new Error('Dibatalkan.'));
-      }
-    }, 500);
   });
 }
 
@@ -187,16 +179,12 @@ export async function gateMutation(
   items: MutationPreviewItem[],
   opts: { threshold?: number; forcePreview?: boolean; isCancelled: () => boolean; onUpdate?: (msg: string) => void }
 ): Promise<boolean> {
+  if (opts.isCancelled()) return false;
   const threshold = opts.threshold ?? PREVIEW_THRESHOLD;
   const needsPreview = !!opts.forcePreview || items.length > threshold;
   if (!needsPreview) return true;
-  opts.onUpdate?.(`Menunggu konfirmasi preview mutasi (${items.length} baris)...`);
-  try {
-    return await awaitMutationApproval(kind, items, opts.isCancelled);
-  } catch (e: any) {
-    if (/dibatalkan/i.test(String(e?.message))) return false;
-    throw e;
-  }
+  opts.onUpdate?.(t('Menunggu konfirmasi preview mutasi ({n} baris)...', { n: items.length }));
+  return awaitMutationApproval(kind, items, opts.isCancelled);
 }
 
 export interface VerifyIssue {

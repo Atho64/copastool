@@ -43,7 +43,7 @@ export const AGENT_TOOL_SCHEMAS: ToolSchema[] = [
   })),
   S('getProgressReport', 'Laporan progress terjemahan per file.', obj({})),
   S('applyTranslations', 'Terapkan terjemahan ke proyek. >10 baris memunculkan preview konfirmasi user.', obj({
-    updates: arr('Daftar {num, trans_message, trans_name?}', obj({
+    updates: arr('Daftar {num, trans_message, trans_name?}. Untuk mengubah nama saja, kirim {num, trans_name}.', obj({
       num: num('Nomor baris'),
       trans_message: str('Teks terjemahan'),
       trans_name: str('Nama karakter terjemahan (opsional)'),
@@ -111,30 +111,42 @@ export const AGENT_TOOL_SCHEMAS: ToolSchema[] = [
     queries: arr('Nama VN/anime', { type: 'string' }),
     source: str('vndb | anilist (default vndb)'),
   }, ['queries'])),
-  S('delegateAgent', 'Spawn subagent otonom (loop tool sendiri, tanpa batas turn) untuk tugas kompleks. Subagent bisa bertanya ke user dan mengirim laporan progress.', obj({
+  S('delegateAgent', 'Spawn subagent otonom untuk satu tugas dengan deliverable jelas. Budget mengikuti Agent Max Turns; laporan wajib FINAL: atau BLOCKED:. Subagent bisa bertanya ke user dan mengirim progress.', obj({
     task: str('Deskripsi tugas lengkap dan jelas'),
-    max_turns: num('Batas turn opsional (default unlimited)'),
+    max_turns: num('Timpa Agent Max Turns untuk run ini; 0 = unlimited'),
   }, ['task'])),
   S('delegateAgents', 'Spawn beberapa subagent otonom paralel untuk tugas riset/eksplorasi/terjemahan terpisah. Kembalikan semua laporan setelah selesai.', obj({
     tasks: arr('Daftar tugas subagent (maks 6)', obj({
       title: str('Label singkat tugas (opsional)'),
       task: str('Deskripsi tugas lengkap dan jelas'),
-      max_turns: num('Batas turn opsional (default unlimited)'),
+      max_turns: num('Timpa Agent Max Turns untuk run ini; 0 = unlimited'),
     }, ['task'])),
   }, ['tasks'])),
   S('copas_translate', 'Jalankan helper Python Copas-Translate-Skill pada proyek aktif. Proyek sudah tersedia di project.copas pada folder kerja; argumen path relatif terhadap folder kerja.', obj({
     module: str('Modul Python: cstl_translate.explore, cstl_translate.batch, cstl_translate.state, cstl_translate.glossary, cstl_translate.verify, cstl_translate.scan, cstl_translate.audit, cstl_translate.copilot, cstl_translate.review, cstl_translate.export, dll.'),
     args: arr('Argumen CLI setelah modul, mis. ["scan","project.copas"]', { type: 'string' }),
   }, ['module'])),
+  S('runSkillTool', 'Run a declared Python tool of an enabled skill with JSON input.', obj({
+    skill: str('Installed skill name or ID'),
+    tool: str('Declared tool name'),
+    input: { type: 'object', description: 'JSON input matching the tool schema', additionalProperties: true },
+  }, ['skill', 'tool', 'input'])),
   S('readSkillFile', 'Baca SKILL.md atau file referensi skill aktif (mis. references/review_taxonomy.md).', obj({
     skill: str('Nama atau id skill, mis. Copas-Translate-Skill'),
     path: str('Path relatif di dalam skill, mis. references/copastool_workflows.md'),
   }, ['skill', 'path'])),
   S('readSkillWorkFile', 'Baca file di folder kerja proyek (mis. hasil bundle explore atau laporan QA).', obj({
     path: str('Path relatif terhadap folder kerja proyek'),
-    max_chars: num('Batas karakter opsional (default 12000)'),
+    max_chars: num('Batas karakter opsional (default 12000, maks 40000)'),
+    offset: num('Posisi awal, default 0. Lanjutkan dari next_offset untuk file panjang.'),
   }, ['path'])),
-  S('writeSkillWorkFile', 'Tulis file di folder kerja proyek (mis. notes_N.json, trans_N.jsonl). Jangan menulis project.copas langsung.', obj({
+  S('editSkillWorkFile', 'Edit bagian tertentu dari file kerja yang sudah ada. Baca dahulu. Jangan mengedit project.copas.', obj({
+    path: str('Path relatif file kerja, mis. work/CATATAN_CERITA.md'),
+    old_text: str('Kutip teks persis termasuk spasi dan baris baru. Sertakan konteks agar unik.'),
+    new_text: str('Pengganti literal. Gunakan string kosong untuk menghapus bagian ini.'),
+    replace_all: bool('Default false. Gunakan true hanya untuk mengganti semua kemunculan.'),
+  }, ['path', 'old_text', 'new_text'])),
+  S('writeSkillWorkFile', 'Buat atau ganti seluruh file kerja. Gunakan editSkillWorkFile untuk revisi. Jangan menulis project.copas langsung.', obj({
     path: str('Path relatif terhadap folder kerja proyek'),
     content: str('Isi file'),
   }, ['path', 'content'])),

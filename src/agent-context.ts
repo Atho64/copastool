@@ -4,6 +4,7 @@
 
 import { state } from './state';
 import type { ChatMessage } from './ai-client';
+import { getCachedModelInfo } from './model-catalog';
 
 /**
  * Script-aware token estimate: CJK ~1 token per character (safe upper bound),
@@ -33,9 +34,13 @@ export function estimateTokens(text: string): number {
   return Math.ceil(cjk * 1.0 + digits * 0.5 + other * 0.25);
 }
 
+function contextText(m: ChatMessage): string {
+  return m._nativeToolCalls?.length ? m.content + '\n' + JSON.stringify(m._nativeToolCalls) : m.content;
+}
+
 export function estimateMessagesTokens(messages: ChatMessage[]): number {
   // ~4 tokens overhead per message (role framing).
-  return messages.reduce((sum, m) => sum + estimateTokens(m.content) + 4, 0);
+  return messages.reduce((sum, m) => sum + (m._displayOnly ? 0 : estimateTokens(contextText(m)) + 4), 0);
 }
 
 /**
@@ -97,6 +102,8 @@ export const DEFAULT_CONTEXT_WINDOW = 128_000;
 export function lookupContextWindow(model: string): number {
   const m = String(model || '').toLowerCase();
   if (!m) return DEFAULT_CONTEXT_WINDOW;
+  const fetchedWindow = getCachedModelInfo(model)?.contextWindow;
+  if (fetchedWindow && fetchedWindow > 0) return fetchedWindow;
   let best = 0;
   let bestLen = -1;
   for (const [key, window] of MODEL_CONTEXT_WINDOWS) {
@@ -128,6 +135,24 @@ export interface CompactionResult {
   contextWindow: number;
 }
 
+// Compact only the model context. Keep comments, tool rows and artifacts in
+// their original positions relative to the turns that survive compaction.
+function transcriptWithRecentTurns(history: ChatMessage[], recent: ChatMessage[]): ChatMessage[] {
+  const retained = new Set(recent);
+  const result: ChatMessage[] = [];
+  for (const message of history) {
+    if (message.role === 'system') continue;
+    if (message._displayOnly || retained.has(message)) result.push(message);
+    else if (!message._internal) result.push({ ...message, _displayOnly: true });
+  }
+  return result;
+}
+
+function batchStart(messages: ChatMessage[], start: number): number {
+  while (start > 0 && messages[start]?._toolCallId) start--;
+  return start;
+}
+
 /**
  * Compact the history in place past COMPACT_RATIO of the context window;
  * returns stats for status logging.
@@ -137,22 +162,26 @@ export async function compactAgentContextIfNeeded(
   summarize: (messages: ChatMessage[]) => Promise<string>
 ): Promise<CompactionResult> {
   const window = getEffectiveContextWindow();
-  const before = estimateMessagesTokens(history);
+  const modelHistory = history.filter(m => !m._displayOnly);
+  const before = estimateMessagesTokens(modelHistory);
   const result: CompactionResult = { compacted: false, estimatedTokensBefore: before, estimatedTokensAfter: before, contextWindow: window };
   if (before <= window * COMPACT_RATIO) return result;
 
-  const summarizeMessages = history.filter(m => m.role !== 'system' && m._internal !== true);
+  // Tool calls and their results are internal in the UI, but still consume the
+  // model context and must participate in compaction for long autonomous runs.
+  const summarizeMessages = modelHistory.filter(m => m.role !== 'system');
   const compactable = summarizeMessages.length > 1; // keep at least one real message
   if (!compactable) return result;
 
   // Keep the system prompt and the last few messages verbatim (recent turns
   // carry the most actionable context); summarize the rest.
   const keepRecent = 4;
-  const toSummarize = summarizeMessages.slice(0, -keepRecent);
-  const recent = summarizeMessages.slice(-keepRecent);
+  const split = batchStart(summarizeMessages, Math.max(0, summarizeMessages.length - keepRecent));
+  const toSummarize = summarizeMessages.slice(0, split);
+  const recent = summarizeMessages.slice(split);
   if (!toSummarize.length) return result;
 
-  const summaryInput = toSummarize.map(m => `[${m.role}]: ${m.content}`).join('\n\n');
+  const summaryInput = toSummarize.map(m => `[${m.role}]: ${contextText(m)}`).join('\n\n');
   const clipped = summaryInput.length > SUMMARY_MAX_CHARS
     ? summaryInput.slice(-SUMMARY_MAX_CHARS) // keep the tail, newest context matters most
     : summaryInput;
@@ -164,14 +193,15 @@ export async function compactAgentContextIfNeeded(
 
   // Rebuild: leading system messages verbatim, then the summary, then the
   // recent turns. The caller's system prompt is message 0.
-  const systemHead = history.filter(m => m.role === 'system');
+  const systemHead = modelHistory.filter(m => m.role === 'system');
+  const transcript = transcriptWithRecentTurns(history, recent);
   history.length = 0;
   for (const m of systemHead) history.push(m);
-  history.push({ role: 'assistant', content: `[Summary of previous conversation]\n${summary}` });
-  for (const m of recent) history.push(m);
+  history.push({ role: 'assistant', content: `[Summary of previous conversation]\n${summary}`, _internal: true });
+  for (const m of transcript) history.push(m);
 
   result.compacted = true;
-  result.estimatedTokensAfter = estimateMessagesTokens(history);
+  result.estimatedTokensAfter = estimateMessagesTokens(history.filter(m => !m._displayOnly));
   return result;
 }
 
@@ -188,22 +218,24 @@ export async function forceCompactAgentContext(
   const window = getEffectiveContextWindow();
   const target = window * targetRatio;
   const systemHead = history.filter(m => m.role === 'system');
-  const nonSystem = history.filter(m => m.role !== 'system');
+  const nonSystem = history.filter(m => m.role !== 'system' && !m._displayOnly);
 
   // Walk from newest to oldest, keeping as many recent turns as fit.
-  const kept: ChatMessage[] = [];
+  let start = nonSystem.length;
   let keptTokens = estimateTokens('[Context truncated by emergency compaction: earlier messages were dropped]');
   for (let i = nonSystem.length - 1; i >= 0; i--) {
-    const t = estimateTokens(nonSystem[i].content) + 4;
-    if (keptTokens + t > target && kept.length >= 2) break; // always keep ≥2 recent
-    kept.unshift(nonSystem[i]);
+    const t = estimateTokens(contextText(nonSystem[i])) + 4;
+    if (keptTokens + t > target && nonSystem.length - start >= 2) break;
+    start = i;
     keptTokens += t;
   }
 
+  const kept = nonSystem.slice(batchStart(nonSystem, start));
+  const transcript = transcriptWithRecentTurns(history, kept);
   history.length = 0;
   for (const m of systemHead) history.push(m);
   if (kept.length && kept[0].role === 'user') {
-    history.push({ role: 'assistant', content: '[Context truncated by emergency compaction: earlier messages were dropped to fit the model context window.]' });
+    history.push({ role: 'assistant', content: '[Context truncated by emergency compaction: earlier messages were dropped to fit the model context window.]', _internal: true });
   }
-  for (const m of kept) history.push(m);
+  for (const m of transcript) history.push(m);
 }

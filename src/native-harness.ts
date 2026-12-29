@@ -32,12 +32,18 @@ export interface NativeSkillToolRequest {
   maxOutputBytes: number;
 }
 
+export interface NativeSkillMarkdownFile {
+  path: string;
+  content: string;
+}
+
 export interface NativeSkillToolResult {
   exit_code: number | null;
   stdout: string;
   stderr: string;
   truncated: boolean;
   timed_out: boolean;
+  markdown_files?: NativeSkillMarkdownFile[];
 }
 
 export async function nativeRunSkillTool(req: NativeSkillToolRequest): Promise<NativeSkillToolResult | null> {

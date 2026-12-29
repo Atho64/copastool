@@ -106,6 +106,27 @@ function formatTokenList(tokens: Iterable<string>): string {
   return [...tokens].map(t => JSON.stringify(t)).join(', ');
 }
 
+// Only enforce pairs the source actually closes. Game control codes such as
+// <wait> and standalone placeholders can move independently.
+function validNesting(source: string, target: string, allowed: Set<string>): boolean {
+  const tag = /<(\/?)([A-Za-z][\w:.-]*)\b[^<>]*>/g;
+  const paired = new Set<string>();
+  for (const [, close, name] of source.matchAll(tag)) if (close) paired.add(name.toLowerCase());
+  if (!paired.size) return true;
+  function balanced(text: string): boolean {
+    const stack: string[] = [];
+    for (const [token, close, rawName] of text.matchAll(tag)) {
+      const name = rawName.toLowerCase();
+      if (!paired.has(name) || allowed.has(token) || /\/\s*>$/.test(token)) continue;
+      if (!close) stack.push(name);
+      else if (stack.pop() !== name) return false;
+    }
+    return !stack.length;
+  }
+  // A line may contain just one end of a pair spanning adjacent lines.
+  return !balanced(source) || balanced(target);
+}
+
 function compareControlTokens(
   sourceText: string,
   targetText: string,
@@ -141,6 +162,12 @@ function compareControlTokens(
       severity: 'error',
       detail: `Tag/token kontrol tidak utuh (${parts.join('; ')}).`,
       data: { missing: missingNonNl, extra: extraNonNl },
+    });
+  }
+  if (!missingNonNl.length && !extraNonNl.length && !validNesting(sourceText, targetText, allowed)) {
+    issues.push({
+      line_num: lineNum, kind: 'tag_nesting', severity: 'error',
+      detail: 'Urutan tag pembuka dan penutup tidak sesuai.',
     });
   }
   const nlDiff = Math.abs((missing.filter(t => t === '\\n').length) - (extra.filter(t => t === '\\n').length));
@@ -180,6 +207,7 @@ function checkKanaKanji(
 function checkNameConsistency(
   line: Line,
   transName: string | null | undefined,
+  glossary: Map<string, string>,
   opts: ValidationOptions,
   issues: ValidationIssue[],
 ): void {
@@ -205,7 +233,6 @@ function checkNameConsistency(
     return;
   }
   if (!hasSrcName) return;
-  const glossary = opts.glossaryText ? buildGlossaryNameMap(opts.glossaryText) : new Map<string, string>();
   const glossaryTarget = glossary.get(srcName);
   if (glossaryTarget && normalizeNameKey(dstName) !== normalizeNameKey(glossaryTarget)) {
     issues.push({
@@ -317,6 +344,7 @@ export function validateBatchTranslations(
     }
   }
 
+  const glossary = buildGlossaryNameMap(opts.glossaryText || '');
   const seenOnce = new Set<number>();
   for (const cand of candidates) {
     const num = Number(cand?.line_num);
@@ -348,7 +376,7 @@ export function validateBatchTranslations(
         detail: `Tipe dialog berubah: asli ${hasName ? 'dialog' : 'narasi'} tapi hasil [${cand.tag}].`,
       });
     }
-    checkNameConsistency(line, targetName, opts, issues);
+    checkNameConsistency(line, targetName, glossary, opts, issues);
 
     if (targetDisplay.trim()) {
       compareControlTokens(sourceDisplay, targetDisplay, num, opts.exceptions, issues);

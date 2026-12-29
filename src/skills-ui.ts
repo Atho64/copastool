@@ -1,6 +1,8 @@
 // @module skills-ui.ts: settings tab for installed skills (per-project enable),
 // installing from a folder, and the global MCP server toggle/status.
 
+import { onLangChange, t } from './i18n';
+import { initRemoteMcp, renderRemoteMcp } from './mcp-remote';
 import { state } from './state';
 import {
   enableSkillForCurrentProject,
@@ -26,6 +28,7 @@ import {
 import { logDecision } from './harness-state';
 import { isTauri } from './native-storage';
 import { isAndroidPlatform } from './platform';
+import { isAndroidNativeApp, pickAndroidFolderFiles } from './android-files';
 
 const TEXT_SKILL_EXTENSIONS = ['.md', '.txt', '.py', '.js', '.mjs', '.cjs', '.ts', '.sh', '.ps1', '.bat', '.cmd', '.json', '.yaml', '.yml', '.toml', '.rb', '.lua', '.pl', '.java', '.c', '.h', '.cpp'];
 const MAX_SKILL_FILE_BYTES = 1024 * 1024;
@@ -74,6 +77,7 @@ function buildMcpConfigSnippet(): string {
 }
 
 async function refreshMcpPanel(): Promise<void> {
+  renderRemoteMcp();
   const checkbox = document.getElementById('settingsMcpEnabled') as HTMLInputElement | null;
   const statusEl = document.getElementById('settingsMcpStatus');
   const configEl = document.getElementById('settingsMcpConfig');
@@ -104,7 +108,7 @@ function renderSkillCard(skill: InstalledSkill): HTMLElement {
   title.textContent = skill.name;
   const badge = document.createElement('span');
   badge.className = `skill-badge ${isPrimaryBuiltinSkill(skill.id) ? 'is-primary' : skill.source === 'builtin' ? 'is-builtin' : 'is-custom'}`;
-  badge.textContent = isPrimaryBuiltinSkill(skill.id) ? 'Workflow utama' : skill.source === 'builtin' ? 'Bawaan' : 'Custom';
+  badge.textContent = t(isPrimaryBuiltinSkill(skill.id) ? 'Workflow utama' : skill.source === 'builtin' ? 'Bawaan' : 'Custom');
   title.appendChild(badge);
   head.appendChild(title);
 
@@ -126,21 +130,21 @@ function renderSkillCard(skill: InstalledSkill): HTMLElement {
     (globalThis as any).__cstlRefreshHarnessUI?.();
   });
   const toggleText = document.createElement('span');
-  toggleText.textContent = 'Aktif di proyek';
+  toggleText.textContent = t('Aktif di proyek');
   enableLabel.append(toggle, toggleText);
   controls.appendChild(enableLabel);
   if (skill.source !== 'builtin') {
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'btn btn-outline btn-xs text-danger';
-    del.textContent = 'Hapus';
+    del.textContent = t('Hapus');
     del.addEventListener('click', async () => {
-      if (!confirm(`Hapus skill "${skill.name}"?`)) return;
+      if (!confirm(t('Hapus skill "{name}"?', { name: skill.name }))) return;
       try {
         await uninstallSkill(skill.id);
         await renderSkillsSettings();
       } catch (err) {
-        setText('skillInstallStatus', `Gagal menghapus skill: ${err instanceof Error ? err.message : String(err)}`);
+        setText('skillInstallStatus', t('Gagal menghapus skill. {msg}', { msg: err instanceof Error ? err.message : String(err) }));
       }
     });
     controls.appendChild(del);
@@ -150,19 +154,22 @@ function renderSkillCard(skill: InstalledSkill): HTMLElement {
 
   const desc = document.createElement('p');
   desc.className = 'skill-desc';
-  desc.textContent = skill.description;
+  desc.textContent = skill.source === 'builtin' ? t(skill.description) : skill.description;
   card.appendChild(desc);
 
   const meta = document.createElement('div');
   meta.className = 'skill-meta';
-  meta.textContent = `${skill.files?.length || 1} file · ${skill.tools.length ? `${skill.tools.length} tool` : 'instruksi teks'}`;
+  const count = skill.files?.length || 1;
+  const fileCount = t(count === 1 ? '1 file' : '{n} file', { n: count });
+  const toolCount = skill.tools.length ? t(skill.tools.length === 1 ? '1 tool' : '{n} tool', { n: skill.tools.length }) : t('instruksi teks');
+  meta.textContent = fileCount + ' · ' + toolCount;
   card.appendChild(meta);
 
   if (skill.tools.length) {
     const details = document.createElement('details');
     details.className = 'skill-tools-details';
     const summary = document.createElement('summary');
-    summary.textContent = `Lihat ${skill.tools.length} tool`;
+    summary.textContent = t(skill.tools.length === 1 ? 'Lihat 1 tool' : 'Lihat {n} tool', { n: skill.tools.length });
     details.appendChild(summary);
     const tools = document.createElement('div');
     tools.className = 'skill-tools';
@@ -172,14 +179,14 @@ function renderSkillCard(skill: InstalledSkill): HTMLElement {
       const cmd = document.createElement('code');
       cmd.textContent = tool.name;
       const info = document.createElement('span');
-      info.textContent = `${tool.description || tool.command} (${Math.round(tool.timeoutMs / 1000)}s)`;
+      info.textContent = `${skill.source === 'builtin' ? t(tool.description || tool.command) : tool.description || tool.command} (${Math.round(tool.timeoutMs / 1000)}s)`;
       row.append(cmd, info);
       tools.appendChild(row);
     }
     if (!skillCodeToolsAvailable()) {
       const note = document.createElement('div');
       note.className = 'skill-tool-disabled';
-      note.textContent = skillCodeToolsUnavailableReason();
+      note.textContent = t(skillCodeToolsUnavailableReason());
       tools.appendChild(note);
     }
     details.appendChild(tools);
@@ -192,12 +199,12 @@ export async function renderSkillsSettings(): Promise<void> {
   const listEl = document.getElementById('skillList');
   const noteEl = document.getElementById('skillsPlatformNote');
   if (noteEl) {
-    if (isAndroidPlatform()) {
-      noteEl.textContent = 'Tool kode skill nonaktif di Android. Instruksi teks skill aktif tetap disuntikkan ke prompt.';
+    if (isAndroidPlatform() && isTauri()) {
+      noteEl.textContent = t('Python 3.11 tersedia di aplikasi Android. Pilih folder berisi SKILL.md dan scripts/. Pasang hanya skill tepercaya karena kode dapat mengakses data aplikasi.');
     } else if (!isTauri()) {
-      noteEl.textContent = 'Di browser/PWA tool kode tidak bisa dijalankan; hanya instruksi teks skill yang aktif.';
+      noteEl.textContent = t(skillCodeToolsUnavailableReason());
     } else {
-      noteEl.textContent = 'Tool kode dijalankan sebagai subprocess lokal di folder kerja proyek (timeout + batas output, approval panggilan pertama).';
+      noteEl.textContent = t('Tool kode dijalankan sebagai subprocess lokal di folder kerja proyek (timeout + batas output, approval panggilan pertama).');
     }
   }
   if (!listEl) return;
@@ -206,7 +213,7 @@ export async function renderSkillsSettings(): Promise<void> {
   if (!skills.length) {
     const empty = document.createElement('p');
     empty.className = 'hint-sm';
-    empty.textContent = 'Belum ada skill terpasang. Muat ulang skill bawaan atau pasang folder berisi SKILL.md.';
+    empty.textContent = t('Belum ada skill terpasang. Muat ulang skill bawaan atau pasang folder berisi SKILL.md.');
     listEl.appendChild(empty);
   } else {
     for (const skill of skills) listEl.appendChild(renderSkillCard(skill));
@@ -221,22 +228,20 @@ export async function refreshSkillsAfterProjectChange(): Promise<void> {
   (globalThis as any).__cstlRefreshHarnessUI?.();
 }
 
-async function onInstallSkillFolderChange(ev: Event): Promise<void> {
-  const input = ev.target as HTMLInputElement;
-  const files = input.files;
-  input.value = '';
+async function installFolder(files: File[] | null): Promise<void> {
   if (!files || !files.length) return;
-  setText('skillInstallStatus', 'Memasang skill...');
+  setText('skillInstallStatus', t('Memasang skill...'));
   try {
     const { inputs, skipped } = await collectSkillFiles(files);
     const skill = await installSkillFromFiles(inputs);
     await renderSkillsSettings();
     setText(
       'skillInstallStatus',
-      `Skill "${skill.name}" dipasang${skipped ? ` (${skipped} file non-teks/besar dilewati)` : ''}.`,
+      t('Skill "{name}" dipasang.', { name: skill.name }) +
+        (skipped ? ' ' + t('{n} file non-teks/besar dilewati.', { n: skipped }) : ''),
     );
   } catch (err) {
-    setText('skillInstallStatus', `Gagal memasang skill: ${err instanceof Error ? err.message : String(err)}`);
+    setText('skillInstallStatus', t('Gagal memasang skill. {msg}', { msg: err instanceof Error ? err.message : String(err) }));
   }
 }
 
@@ -245,16 +250,28 @@ let initialized = false;
 export async function initSkillsAndMcpSettings(): Promise<void> {
   if (initialized) return;
   initialized = true;
+  onLangChange(() => { void renderSkillsSettings(); });
   const folderBtn = document.getElementById('btnInstallSkillFolder');
   const folderInput = document.getElementById('skillFolderInput') as HTMLInputElement | null;
-  folderBtn?.addEventListener('click', () => folderInput?.click());
-  folderInput?.addEventListener('change', (e) => { void onInstallSkillFolderChange(e); });
+  folderBtn?.addEventListener('click', async () => {
+    if (!isAndroidNativeApp()) { folderInput?.click(); return; }
+    try {
+      await installFolder(await pickAndroidFolderFiles(TEXT_SKILL_EXTENSIONS, undefined, MAX_SKILL_FILE_BYTES));
+    } catch (err) {
+      setText('skillInstallStatus', String(err));
+    }
+  });
+  folderInput?.addEventListener('change', () => {
+    const files = Array.from(folderInput.files || []);
+    folderInput.value = '';
+    void installFolder(files);
+  });
   document.getElementById('btnInstallBuiltinSkill')?.addEventListener('click', async () => {
-    setText('skillInstallStatus', 'Memuat ulang skill bawaan...');
+    setText('skillInstallStatus', t('Memuat ulang skill bawaan...'));
     try {
       const skills = await ensureBuiltinSkillsInstalled();
       await renderSkillsSettings();
-      setText('skillInstallStatus', `${skills.length} skill bawaan siap dipakai.`);
+      setText('skillInstallStatus', t('{n} skill bawaan siap dipakai.', { n: skills.length }));
     } catch (err) {
       setText('skillInstallStatus', `Gagal: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -275,7 +292,10 @@ export async function initSkillsAndMcpSettings(): Promise<void> {
   });
   // Register MCP tools/event listener and sync the native permission flag first
   // so headless MCP clients do not wait for skill files to be written.
-  try { await syncMcpBridge(); } catch (err) { console.warn('[MCP] sync failed:', err); }
+  try {
+    const bridge = await syncMcpBridge();
+    if (bridge.supported && !bridge.headless && bridge.toolsRegistered) initRemoteMcp();
+  } catch (err) { console.warn('[MCP] sync failed:', err); }
   try {
     await ensureBuiltinSkillsInstalled();
   } catch (err) {

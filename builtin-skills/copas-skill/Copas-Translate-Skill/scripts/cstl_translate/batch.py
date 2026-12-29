@@ -277,6 +277,7 @@ def write_back(
         if expected_batch is None:
             data = ensure_cstl(load_cstl(cstl_path))
             by_num = {ln["line_num"]: ln for ln in data.get("lines", [])}
+        hlocked = state.human_locked(dec, data)
         applied = 0
         for it in translations:
             try:
@@ -284,7 +285,7 @@ def write_back(
             except Exception:
                 continue
             ln = by_num.get(num)
-            if ln is None:
+            if ln is None or (num in hlocked and (ln.get("human_locked") or not force)):
                 continue
             tmsg = _extract_trans_message(it)
             if tmsg is None:
@@ -347,7 +348,7 @@ def write_gated(
             if ln is None:
                 res["rejected"].append({"line_num": num, "reason": "unknown_line_num"})
                 continue
-            if num in hlocked and ln.get("is_translated") and not force:
+            if num in hlocked and (ln.get("human_locked") or not force):
                 res["rejected"].append({"line_num": num, "reason": "human_locked"})
                 continue
             tmsg = _extract_trans_message(it)
@@ -404,6 +405,8 @@ def apply_rows(
     reason: str | None = None,
     force: bool = False,
     allow_tag_mismatch: bool = False,
+    atomic: bool = False,
+    dry_run: bool = False,
 ) -> dict:
     """Unified fix writer: supports full text or patches [[old, new]], preserves line status, logs provenance."""
     dec = state.load(cstl_path)
@@ -412,7 +415,6 @@ def apply_rows(
     lims = state.limits(dec)
     res = {"total": len(rows), "applied": 0, "rejected": [], "warnings": {}, "changes": []}
     with locked(cstl_path):
-        backup_cstl(cstl_path)
         data = ensure_cstl(load_cstl(cstl_path))
         by_num = {int(ln["line_num"]): ln for ln in data.get("lines", [])}
         sl, tl = data.get("source_lang", "Japanese"), data.get("target_lang", "Indonesian")
@@ -430,7 +432,7 @@ def apply_rows(
             if ln is None:
                 res["rejected"].append({"line_num": num, "reason": "unknown_line_num"})
                 continue
-            if num in hlocked and not is_user_src and not force:
+            if num in hlocked and (ln.get("human_locked") or (not is_user_src and not force)):
                 res["rejected"].append({"line_num": num, "reason": "human_locked"})
                 continue
             old_msg = ln.get("trans_message") or ""
@@ -499,6 +501,15 @@ def apply_rows(
             if not ln.get("is_translated") and (new_msg.strip() or disable_empty):
                 ln["is_translated"] = True
             res["applied"] += 1
+        # Copilot approval is for the entire preview. Never leave some lines
+        # locked on disk when a failed invocation won't sync to the editor.
+        if atomic and res["rejected"]:
+            res["applied"] = 0
+            res["changes"] = []
+            return res
+        if dry_run:
+            return res
+        backup_cstl(cstl_path)
         save_cstl(cstl_path, data)
 
     if source:
@@ -746,8 +757,10 @@ def make_bundle(
             parts.append(
                 f"- **Human Co-Pilot Escalation**: whenever a line has wordplay/puns, song lyrics/poetry, cultural jokes, "
                 f"or nuanced choices where human input helps, ALSO append a JSON object per line to `{uncertain_file}`: "
-                '`{"line_num": N, "kind": "pun|lyric|nuance|pronoun|term", "question": "...", "options": {"A": "...", "B": "..."}, "chosen": "A"}` '
-                "(still write your best choice `A` into your main JSONL output so the batch stays complete)."
+                '`{"line_num": N, "kind": "nuance", "question": "...", "options": {"A": {"translation": "...", "note": "..."}, "B": {"translation": "..." }}, "chosen": "A"}` '
+                "Each translation must be the COMPLETE target line including dialogue and tags. "
+                "Put explanations only in note or question. Write A to your main JSONL. "
+                "chosen is a suggestion only. Leave human decisions pending."
             )
         parts += ["- Reply concisely with: translated count, newterms count, and uncertain lines logged.", ""]
 
@@ -887,6 +900,13 @@ def validate(
         "hard": hard,
         "warnings": {k: {"count": len(v), "lines": v[:20]} for k, v in sorted(soft.items(), key=lambda kv: -len(kv[1]))},
     }
+
+
+def _batch_status(res: dict) -> int:
+    """Exit 3 means accepted rows were committed alongside rejections."""
+    if not res["rejected"]:
+        return 0
+    return 3 if res["applied"] else 1
 
 
 def _report_res(res: dict, verb: str = "applied") -> None:
@@ -1104,7 +1124,7 @@ def main(argv=None):
         except ValueError as e:
             ap.error(str(e))
         _report_res(res, verb="applied")
-        return 1 if res["rejected"] else 0
+        return _batch_status(res)
     elif a.cmd == "apply":
         try:
             rows = load_many(a.files)
@@ -1123,7 +1143,7 @@ def main(argv=None):
         )
         _report_res(res, verb="applied")
         print(f"  changed {len(res['changes'])} line(s)" + (f"; provenance: {a.source}" if a.source else ""))
-        return 1 if res["rejected"] else 0
+        return _batch_status(res)
     return 0
 
 

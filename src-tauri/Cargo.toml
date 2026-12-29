@@ -1,6 +1,6 @@
 [package]
 name = "copas-tool"
-version = "0.1.15"
+version = "0.1.16"
 description = "Copas Tool Desktop and Mobile App"
 authors = ["atho"]
 edition = "2021"
@@ -23,3 +23,9 @@ tokio = { version = "1", features = ["rt"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # Native backend text search.
 regex = "1"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+getrandom = "0.3"
+subtle = "2.6"
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "macros"] }

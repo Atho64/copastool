@@ -20,7 +20,7 @@ window.addEventListener('unhandledrejection', function(event) {
 });
 
 import { init } from './ui-init';
-import { APP_VERSION } from './constants';
+import { APP_BUILD_ID, APP_VERSION } from './constants';
 import { isTauri } from './native-storage';
 import { initGlobalDialogs } from './dialog';
 import { initTutorial } from './tutorial';
@@ -119,6 +119,17 @@ async function ensureFreshBuild(): Promise<boolean> {
       return false;
     }
     return true;
+  }
+
+  const previousBuildId = localStorage.getItem('cstl_frontend_build_id');
+  if (previousBuildId !== APP_BUILD_ID) {
+    localStorage.setItem('cstl_frontend_build_id', APP_BUILD_ID);
+    const leftOverState = await purgeWebCaches();
+    if (previousBuildId !== null || leftOverState) {
+      console.warn(`[Boot] Frontend build berubah ke ${APP_BUILD_ID}; memuat aset terbaru.`);
+      window.location.reload();
+      return false;
+    }
   }
 
   if (String(rustStamp) === APP_VERSION) {

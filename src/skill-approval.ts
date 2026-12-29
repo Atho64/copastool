@@ -2,6 +2,8 @@
 // area (skill tool permissions and MCP mutations).
 
 export interface ApprovalCardRequest {
+  requireReview?: boolean;
+  isCancelled?: () => boolean;
   badge?: string;
   title: string;
   description?: string;
@@ -11,6 +13,7 @@ export interface ApprovalCardRequest {
 }
 
 export interface SkillApprovalRequest {
+  requireReview?: boolean;
   skillId: string;
   skillName: string;
   toolName: string;
@@ -31,9 +34,8 @@ export function getPendingSkillApprovalCount(): number {
 }
 
 export function requestApprovalCard(req: ApprovalCardRequest): Promise<SkillApprovalDecision> {
-  if (typeof document === 'undefined') return Promise.resolve({ approved: true });
-  const area = document.getElementById('agentGateArea');
-  if (!area) return Promise.resolve({ approved: true });
+  const area = typeof document === 'undefined' ? null : document.getElementById('agentGateArea');
+  if (!area) return Promise.resolve({ approved: !req.requireReview });
 
   return new Promise(resolve => {
     pendingCount++;
@@ -63,6 +65,10 @@ export function requestApprovalCard(req: ApprovalCardRequest): Promise<SkillAppr
     if (rows.length) {
       const kv = document.createElement('dl');
       kv.className = 'gate-kv';
+      if (req.requireReview) {
+        kv.setAttribute('data-i18n-skip', 'true');
+        kv.classList.add('gate-review-lines');
+      }
       for (const [label, value] of rows) {
         const row = document.createElement('div');
         row.className = 'gate-kv-row';
@@ -90,9 +96,13 @@ export function requestApprovalCard(req: ApprovalCardRequest): Promise<SkillAppr
     deny.textContent = req.denyLabel || 'Tolak';
 
     let settled = false;
+    const poll = req.isCancelled ? setInterval(() => {
+      if (req.isCancelled?.()) finish(false);
+    }, 250) : undefined;
     const finish = (approved: boolean) => {
       if (settled) return;
       settled = true;
+      clearInterval(poll);
       pendingCount = Math.max(0, pendingCount - 1);
       card.remove();
       area.style.display = area.querySelector('.gate-card') ? 'flex' : 'none';
@@ -113,6 +123,7 @@ export function requestApprovalCard(req: ApprovalCardRequest): Promise<SkillAppr
 
 export function requestSkillApproval(req: SkillApprovalRequest): Promise<SkillApprovalDecision> {
   return requestApprovalCard({
+    requireReview: req.requireReview,
     badge: 'IZIN',
     title: `Jalankan tool ${req.skillName} / ${req.toolName}`,
     description: req.description,

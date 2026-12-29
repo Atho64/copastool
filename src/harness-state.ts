@@ -2,6 +2,8 @@
 // persistence helpers. Legacy project fields are normalized away on load.
 
 import { state } from './state';
+import type { Line } from './types';
+import { validateExistingTranslations, type ValidationIssue } from './harness-validation';
 import {
   createEmptyHarnessState,
   type DecisionLogEntry,
@@ -11,7 +13,14 @@ import {
 } from './harness-types';
 
 const MAX_DECISION_LOG = 1200;
-const MAX_NEEDS_REVIEW = 2500;
+// Keep unresolved findings until they are addressed, including in large scripts.
+const MAX_RESOLVED_REVIEWS = 2500;
+
+function pruneResolved(items: NeedsReviewItem[]): NeedsReviewItem[] {
+  if (items.length <= MAX_RESOLVED_REVIEWS) return items;
+  let remaining = MAX_RESOLVED_REVIEWS;
+  return items.slice().reverse().filter(item => !item.resolved || remaining-- > 0).reverse();
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -77,7 +86,7 @@ export function normalizeHarnessState(value: unknown): HarnessState {
     }))
     .slice(-MAX_DECISION_LOG);
   const rawNeeds = Array.isArray(raw.needsReview) ? raw.needsReview : [];
-  base.needsReview = rawNeeds
+  base.needsReview = pruneResolved(rawNeeds
     .filter((e): e is Record<string, unknown> => !!e && typeof e === 'object')
     .map(e => {
       const lineNum = normalizeLineNum(e.line_num);
@@ -90,8 +99,7 @@ export function normalizeHarnessState(value: unknown): HarnessState {
         createdAt: Number.isFinite(Number(e.createdAt)) ? Number(e.createdAt) : Date.now(),
         ...(e.resolved === true ? { resolved: true } : {}),
       };
-    })
-    .slice(-MAX_NEEDS_REVIEW);
+    }));
   base.skillToolApprovals = normalizeSkillApprovals(raw.skillToolApprovals);
   if (Array.isArray(raw.enabledSkills)) {
     base.enabledSkills = raw.enabledSkills.filter((v): v is string => typeof v === 'string' && !!v);
@@ -163,7 +171,6 @@ export function recordNeedsReview(item: {
     createdAt: Date.now(),
   };
   h.needsReview.push(entry);
-  if (h.needsReview.length > MAX_NEEDS_REVIEW) h.needsReview.splice(0, h.needsReview.length - MAX_NEEDS_REVIEW);
   if (lineNum !== null) {
     const line = state.lineByNum?.get(lineNum);
     if (line) {
@@ -173,4 +180,65 @@ export function recordNeedsReview(item: {
   }
   h.updatedAt = entry.createdAt;
   return entry;
+}
+
+// One mechanical review per line. Rechecking a subset must not resolve other
+// lines, manual review requests or findings from another workflow.
+export function validateForReview(scope: Line[], dryRun = false): ValidationIssue[] {
+  const selected = scope.filter(l => !l._hidden && !l.epub_img_src && (l.is_translated || l.trans_message));
+  const issues = validateExistingTranslations(selected, {
+    glossaryText: state.glossaryText,
+    exceptions: state.harness.exceptions,
+    disableEmptyLineValidation: state.disableEmptyLineValidation,
+    lengthRatioThreshold: state.lengthRatioThreshold,
+    useDialogueTags: state.useDialogueTags,
+  });
+  if (dryRun) return issues;
+  const errors = new Map<number, ValidationIssue[]>();
+  for (const issue of issues) {
+    if (issue.line_num == null || issue.severity !== 'error') continue;
+    const group = errors.get(issue.line_num) || [];
+    group.push(issue);
+    errors.set(issue.line_num, group);
+  }
+  const previous = new Map<number, NeedsReviewItem>();
+  const manual = new Map<number, NeedsReviewItem>();
+  for (const entry of state.harness.needsReview) {
+    if (entry.line_num == null || entry.resolved) continue;
+    const index = asRecord(entry.data)?.source === 'validation' ? previous : manual;
+    index.set(entry.line_num, entry);
+  }
+  let changed = false;
+  for (const line of scope) {
+    const num = line.line_num;
+    const prior = previous.get(num);
+    const group = errors.get(num);
+    const other = manual.get(num);
+    if (group) {
+      const detail = group.map(i => i.detail).join(' ');
+      const kind = group[0].kind;
+      if (prior && prior.detail === detail && prior.kind === kind && line.needs_review) continue;
+      const item = { line_num: num, kind, detail, data: { source: 'validation' } };
+      if (prior) Object.assign(prior, item);
+      else recordNeedsReview(item);
+      line.needs_review = true;
+      line.needs_review_reason = (other?.detail ?? detail).slice(0, 240);
+    } else if (prior) {
+      prior.resolved = true;
+      line.needs_review = !!other;
+      line.needs_review_reason = other?.detail.slice(0, 240);
+    } else continue;
+    changed = true;
+  }
+  if (changed) {
+    state.harness.needsReview = pruneResolved(state.harness.needsReview);
+    saveHarnessState();
+    (globalThis as { __cstlRefreshHarnessUI?: () => void }).__cstlRefreshHarnessUI?.();
+  }
+  return issues;
+}
+
+export function reviewChangedLines(nums: number[]): void {
+  const lines = [...new Set(nums)].map(n => state.lineByNum.get(n)).filter((l): l is Line => !!l);
+  if (lines.length) validateForReview(lines);
 }

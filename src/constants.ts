@@ -1111,7 +1111,9 @@ Rules:
 // Injected at build/dev time by vite.config.ts (`define: { __APP_VERSION__ }`),
 // sourced from the single source of truth: package.json -> "version".
 declare const __APP_VERSION__: string;
+declare const __APP_BUILD_ID__: string;
 export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'v0.1.6';
+export const APP_BUILD_ID = typeof __APP_BUILD_ID__ === 'string' ? __APP_BUILD_ID__ : 'dev';
 export const MAX_UNDO_STEPS = 10;
 export const DEFAULT_SELECTION_BATCH_SIZE = 100;
 export const DEFAULT_GLOSSARY_BATCH_SIZE = 500;

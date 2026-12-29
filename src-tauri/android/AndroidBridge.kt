@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import android.webkit.JavascriptInterface
@@ -368,7 +369,8 @@ object AndroidBridge {
             val columns = arrayOf(
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE
             )
             fun visit(parentId: String, relativeDir: String, depth: Int) {
                 if (depth > 32) return
@@ -377,6 +379,7 @@ object AndroidBridge {
                     val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                     val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                     val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
                     while (cursor.moveToNext()) {
                         val id = cursor.getString(idCol) ?: continue
                         val name = cursor.getString(nameCol) ?: continue
@@ -385,7 +388,9 @@ object AndroidBridge {
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                             visit(id, path, depth + 1)
                         } else {
-                            result.put(JSONObject().put("name", name).put("relativePath", path).put("documentId", id))
+                            val entry = JSONObject().put("name", name).put("relativePath", path).put("documentId", id)
+                            if (sizeCol >= 0 && !cursor.isNull(sizeCol)) entry.put("size", cursor.getLong(sizeCol))
+                            result.put(entry)
                         }
                     }
                 }

@@ -1,6 +1,8 @@
 // @module translate.ts: Copy for AI, paste and apply translations, undo
 
+import { translationFields, type TranslationUpdate } from './agent-mutations';
 import * as FileListModule from './file-list';
+import { reviewChangedLines } from './harness-state';
 import { state, ui, normalizeLineDict } from './state';
 import { isTranslated, isIlustrasiLine } from './state';
 import {
@@ -525,7 +527,7 @@ export async function onRedoLastUndo(): Promise<void> {
   flashHint('Redo berhasil.');
 }
 
-export function applyAgentTranslations(updates: {num: number, trans_message: string, trans_name?: string}[]): number {
+export function applyAgentTranslations(updates: TranslationUpdate[]): number {
   if (!updates || !updates.length) return 0;
   if (updates.some(it => !state.lineByNum.has(it.num))) return 0;
   const affected = updates.map(u => u.num);
@@ -533,22 +535,13 @@ export function applyAgentTranslations(updates: {num: number, trans_message: str
   let applied = 0;
   for (const it of updates) {
     const l = state.lineByNum.get(it.num);
-    if (!l) continue;
-    
-    let msg = it.trans_message.replace(/<br>/gi, '\\n');
-    msg = applyReplaceRules(msg, state.postReplaceRules, 'msg');
-    
-    l.trans_message = escapeStoredNewlines(msg);
-    l.is_translated = !!l.trans_message || state.disableEmptyLineValidation;
-    
-    if (it.trans_name) {
-      l.trans_name = applyReplaceRules(it.trans_name, state.postReplaceRules, 'name');
-    }
-    
+    if (!l || l.human_locked) continue;
+    Object.assign(l, translationFields(it));
     applied++;
   }
   
   if (applied > 0) {
+    reviewChangedLines(affected);
     syncCheckboxUI();
     refreshWorkspaceFast();
     queueAutoSave();
@@ -562,8 +555,7 @@ export function clearAgentTranslations(line_nums: number[]): number {
   let cleared = 0;
   for (const num of line_nums) {
     const l = state.lineByNum.get(num);
-    if (!l) continue;
-    
+    if (!l || l.human_locked) continue;
     l.trans_message = '';
     l.trans_name = null;
     l.is_translated = false;
@@ -572,5 +564,6 @@ export function clearAgentTranslations(line_nums: number[]): number {
   
   refreshAll();
   queueAutoSave();
+  reviewChangedLines(line_nums);
   return cleared;
 }

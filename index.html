@@ -210,6 +210,7 @@
           <button id="btnOpenPlugins" class="btn dropdown-toggle" aria-expanded="false" aria-haspopup="menu" title="Plugin & Commands"><svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h4.5a2.5 2.5 0 1 1 5 0H19v4.5a2.5 2.5 0 1 1 0 5V19h-4.5a2.5 2.5 0 1 0-5 0H5v-4.5a2.5 2.5 0 1 0 0-5z"/></svg><span class="btn-text"> Plugin</span> ▾</button>
           <div id="pluginMenu" class="dropdown-content dropdown-right"></div>
         </div>
+        <button id="remoteMcpQuickStop" type="button" class="btn btn-danger-outline btn-sm" hidden>Hentikan MCP jarak jauh</button>
         <button id="btnSettingsGeneral" class="btn" title="Pengaturan Proyek">
           <svg class="lucide-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></svg>
           <span class="btn-text"> Setting</span>
@@ -415,7 +416,7 @@
       <aside id="chatRail" class="chat-rail" aria-label="Proyek dan sesi">
         <div class="chat-rail-head">
           <span class="chat-rail-label">Proyek</span>
-          <strong id="chatProjectName" class="chat-project-name">-</strong>
+          <strong id="chatProjectName" data-i18n-skip class="chat-project-name">-</strong>
           <span id="harnessStatusBadge" class="workflow-state">Siap</span>
         </div>
         <div class="chat-rail-section">
@@ -424,6 +425,7 @@
             <button id="btnAgentNewSession" type="button" class="btn btn-outline btn-xs">Sesi baru</button>
           </div>
           <div id="agentSessionsPanel" class="agent-sessions-panel chat-sessions-panel">
+            <p id="agentSessionLock" class="chat-rail-note" hidden>Tunggu agent selesai atau hentikan dulu untuk berpindah sesi.</p>
             <div id="agentSessionsList" class="agent-sessions-list" data-i18n-skip></div>
           </div>
         </div>
@@ -432,7 +434,8 @@
       <main class="chat-main">
         <header class="chat-main-head">
           <button id="btnChatRail" type="button" class="btn btn-outline btn-sm chat-panel-toggle" aria-controls="chatRail" aria-expanded="false">Sesi</button>
-          <h1 class="chat-main-title">Agent</h1>
+          <button id="btnAgentBack" type="button" class="btn btn-outline btn-sm agent-back-button" hidden>← Agent utama</button>
+          <h1 id="agentWorkspaceTitle" class="chat-main-title">Agent</h1>
           <span id="chatSkillChip" class="chat-skill-chip">Copas-Skill</span>
           <span id="agentTokenMeter" class="agent-token-meter" title="Estimasi token percakapan dibanding context window model">-</span>
           <button id="btnChatInspector" type="button" class="btn btn-outline btn-sm chat-panel-toggle" aria-controls="chatInspector" aria-expanded="false">Panel</button>
@@ -440,13 +443,38 @@
           <button id="btnAgentStop" type="button" class="icon-btn icon-btn-danger" title="Hentikan agent" aria-label="Hentikan agent" style="display: none;"><svg class="lucide-icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2" /></svg></button>
           <button id="btnAgentClear" type="button" class="icon-btn" title="Hapus riwayat chat" aria-label="Hapus riwayat chat"><svg class="lucide-icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 11v6" /><path d="M14 11v6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg></button>
         </header>
-        <div id="agentGateArea" class="agent-gate-area" style="display: none;"></div>
-        <div id="agentChatHistory" class="agent-history chat-history" data-i18n-skip></div>
+        <div id="agentWorkspaceTabList" class="agent-workspace-tabs" role="tablist" aria-label="Percakapan Agent dan subagent">
+          <button id="agentMainWorkspaceTab" type="button" class="agent-workspace-tab is-active" role="tab" aria-selected="true" aria-controls="agentConversationPanel">Agent utama</button>
+        </div>
+        <div id="agentConversationPanel" class="agent-conversation-panel" role="tabpanel" aria-labelledby="agentMainWorkspaceTab">
+          <div id="agentGateArea" class="agent-gate-area" style="display: none;"></div>
+          <div id="agentChatHistory" class="agent-history chat-history" data-i18n-skip></div>
+          <section id="subagentConversation" class="subagent-conversation" aria-label="Transkrip subagent" hidden>
+            <header class="subagent-run-head">
+              <div class="subagent-run-heading">
+                <strong id="subagentRunModel">Model</strong>
+                <span id="subagentRunMeta">Menyiapkan run...</span>
+              </div>
+              <button id="btnSubagentCopy" type="button" class="btn btn-outline btn-sm">Salin transkrip</button>
+            </header>
+            <div id="subagentRunUsage" class="subagent-run-usage">Menunggu usage provider...</div>
+            <div id="subagentTranscript" data-i18n-skip-text class="subagent-transcript" tabindex="0" aria-label="Isi transkrip subagent"></div>
+            <button id="btnSubagentLatest" type="button" class="btn btn-outline btn-sm subagent-latest" hidden>Ikuti output terbaru</button>
+          </section>
+        </div>
+        <div id="subagentBoard" class="subagent-board" hidden>
+          <div class="subagent-board-head">
+            <span>Subagent</span>
+            <span id="subagentBoardSummary"></span>
+            <button id="btnSubagentClearFinished" type="button" class="btn btn-outline btn-xs">Bersihkan selesai</button>
+          </div>
+          <div id="subagentBoardList"></div>
+        </div>
         <div class="agent-input-area chat-composer">
           <label class="sr-only" for="agentInput">Pesan untuk Agent</label>
           <textarea id="agentInput" class="text-input " style="resize: none; min-height: 64px; font-family: inherit;" placeholder="Tulis tugas terjemahan atau QA di sini. Mode H, A, B, C cukup disebut di chat."></textarea>
           <div class="chat-composer-foot">
-            <span class="chat-composer-hint">Enter mengirim, Shift+Enter baris baru. Agent menjalankan subagent lewat chat.</span>
+            <span id="chatComposerHint" class="chat-composer-hint">Enter mengirim, Shift+Enter baris baru. Agent menjalankan subagent lewat chat.</span>
             <button id="btnAgentSend" type="button" class="btn btn-primary">Kirim</button>
           </div>
         </div>
@@ -689,7 +717,7 @@
             </div>
             <div class="flex-col grow">
               <label class="form-label" for="dsAgentMaxTurns">Agent Max Turns (0 = unlimited)</label>
-              <input id="dsAgentMaxTurns" type="number" class="text-input w-full" min="0" max="999" value="10" />
+              <input id="dsAgentMaxTurns" type="number" class="text-input w-full" min="0" max="999" value="0" />
             </div>
           </div>
         </div>
@@ -1045,7 +1073,7 @@
               </div>
               <div class="flex-col grow">
                 <label class="form-label" for="settingsAgentMaxTurns">Agent Max Turns (0 = unlimited)</label>
-                <input id="settingsAgentMaxTurns" type="number" class="text-input w-full" min="0" max="999" value="10" />
+                <input id="settingsAgentMaxTurns" type="number" class="text-input w-full" min="0" max="999" value="0" />
               </div>
             </div>
             <label class="checkbox-line mt-2" title="Istilah baru diekstrak sekalian saat menerjemah, dalam satu request yang sama. Batch berikutnya memakai istilah itu, jadi nama dan istilah konsisten tanpa menambah jumlah request.">
@@ -1297,6 +1325,27 @@
             <p class="hint-sm">Hanya tersedia di aplikasi desktop. Di Android MCP nonaktif. Toggle ini adalah flag izin: agent eksternal (Claude Code, Codex, OpenCode, dll.) meluncurkan server headless sendiri lewat <code>CopasTool --mcp</code> (tanpa jendela); bila izin mati, server menolak jalan dengan pesan di stderr.</p>
             <pre id="settingsMcpConfig" class="skill-mcp-config mono" data-i18n-skip="true"></pre>
             <p class="hint-sm">Log server headless dikirim ke stderr; stdout khusus JSON-RPC.</p>
+          </div>
+          <div id="remoteMcpPanel" class="settings-section" hidden>
+            <div class="settings-section-title">MCP jarak jauh</div>
+            <p class="hint-sm">Bagikan proyek ini selama terbuka. Siapa pun dengan URL dan token dapat membaca teks dan glosarium. Token baru dibuat setiap sesi.</p>
+            <label class="checkbox-line">
+              <input id="remoteMcpWrites" type="checkbox" autocomplete="off" />
+              <span>Izinkan agent mengubah atau menghapus terjemahan dan mengedit glosarium</span>
+            </label>
+            <div class="flex wrap gap-2 mt-2">
+              <button id="remoteMcpStart" type="button" class="btn btn-primary btn-sm">Mulai server HTTP</button>
+              <button id="remoteMcpStop" type="button" class="btn btn-danger-outline btn-sm" hidden>Hentikan berbagi</button>
+            </div>
+            <div id="remoteMcpDetails" hidden>
+              <pre id="remoteMcpUrl" class="skill-mcp-config mono" data-i18n-skip="true"></pre>
+              <p class="hint-sm mt-2">1. Untuk akses internet, jalankan perintah cloudflared di PowerShell atau terminal. Cloudflare akan meneruskan lalu lintas proyek. Tekan Ctrl+C untuk menutup tunnel.</p>
+              <pre id="remoteMcpCommand" class="skill-mcp-config mono" data-i18n-skip="true"></pre>
+              <button id="remoteMcpCopyCommand" type="button" class="btn btn-outline btn-sm mt-2">Salin perintah tunnel</button>
+              <p class="hint-sm mt-2">2. Di klien MCP, pilih Streamable HTTP. Tambahkan /mcp ke URL HTTPS dari Cloudflare. Gunakan token sebagai Bearer di header Authorization.</p>
+              <button id="remoteMcpCopyToken" type="button" class="btn btn-outline btn-sm">Salin token</button>
+            </div>
+            <p id="remoteMcpStatus" class="hint-sm mt-1" role="status"></p>
           </div>
         </div>
 
@@ -1573,13 +1622,16 @@
 
           <div class="mt-2">
             <label class="form-label" for="apiModelInput">Nama Model</label>
-            <div class="flex-center gap-2">
-              <select id="apiModelSelect" class="text-input grow" style="display:none;">
-                <option value="">-- Pilih model --</option>
-              </select>
+            <div class="flex-center gap-2 model-picker-row">
+              <select id="apiModelSelect" class="text-input grow" style="display:none;" aria-label="Model hasil fetch"></select>
               <input id="apiModelInput" class="text-input grow" type="text" placeholder="gpt-4o-mini / gemini-2.0-flash / deepseek-chat" />
-              <button id="btnFetchModels" class="btn btn-sm btn-outline" title="Ambil daftar model dari API">&#8635; Fetch</button>
+              <button id="btnFetchModels" class="btn btn-sm btn-outline" title="Ambil daftar model dan metadata dari API">&#8635; Fetch</button>
             </div>
+            <div id="apiModelSearchWrap" class="model-search-wrap">
+              <label class="sr-only" for="apiModelSearchInput">Cari model hasil fetch</label>
+              <input id="apiModelSearchInput" class="text-input w-full" type="search" placeholder="Filter nama, provider, atau kemampuan model..." autocomplete="off" style="display:none;" />
+            </div>
+            <div id="apiModelDetails" class="model-details" aria-live="polite" style="display:none;"></div>
             <div class="mt-2">
               <label class="form-label" for="apiContextWindowInput">Context Window (token, 0 = otomatis per model)</label>
               <input id="apiContextWindowInput" class="text-input w-full" type="number" min="0" step="1000" value="0" title="Override manual context window model. Kosongkan/0 untuk deteksi otomatis dari nama model. Penting untuk model lokal/unknown." />

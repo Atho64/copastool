@@ -1,6 +1,7 @@
 // @module project.ts: project management, OPFS persistence, dashboard, backup and restore
 
 import * as RenderModule from './render';
+import { stopRemoteMcp } from './mcp-remote';
 import { state, ui, setSaveTimeout, getSaveTimeout, getOpfsRoot } from './state';
 import {
   APP_VERSION, PROJECT_EXT, LEGACY_PROJECT_EXT,
@@ -26,9 +27,15 @@ import { prefillIncrement } from './increment';
 import { stringifyAsync, parseAsync } from './storage-worker';
 import { saveOrDownloadBlob } from './download-helper';
 import { isSaveAskEveryTime, setSaveAskEveryTime } from './native-save-folder';
+import { captureCheckpoint, hasWorkData, restoreWorkData } from './skill-work-backup';
 import { cstlPrompt, cstlConfirm } from './dialog';
 import { createEmptyHarnessState } from './harness-types';
 import { normalizeHarnessState } from './harness-state';
+import { forgetSubagentRuns, readSubagentRuns } from './agent-subagent-store';
+import { flushSubagentRunPersistence, releaseSubagentProject, reloadSubagentRuns } from './agent-subagent';
+import { deleteLegacySessions, legacyArchive } from './agent-sessions';
+import { activeArchive, archiveFields, archiveSaved, bindArchive, readArchive, releaseArchive, removeArchive } from './agent-history-store';
+import { isAgentRunning } from './agent-plan';
 
 export function isProjectFile(name: string): boolean {
   return name.endsWith(PROJECT_EXT) || name.endsWith(LEGACY_PROJECT_EXT);
@@ -191,7 +198,7 @@ export function getDefaultSettings(): Record<string, any> {
     aiCheckDeepMode: false,
     enableUncertainMarking: false,
     safeTagsForChatgpt: false,
-    agentMaxTurns: 10,
+    agentMaxTurns: 0,
     enableBackgroundChaining: false,
     epubTags: 'p',
     showEpubImages: true,
@@ -231,7 +238,7 @@ export function openDashboardSettings(): void {
   if (ui.dsEnableBackgroundChaining) (ui.dsEnableBackgroundChaining as HTMLInputElement).checked = !!d.enableBackgroundChaining;
   if (ui.dsEnableUncertainMarking) (ui.dsEnableUncertainMarking as HTMLInputElement).checked = !!d.enableUncertainMarking;
   if (ui.dsSafeTagsForChatgpt) (ui.dsSafeTagsForChatgpt as HTMLInputElement).checked = !!d.safeTagsForChatgpt;
-  if (ui.dsAgentMaxTurns) (ui.dsAgentMaxTurns as HTMLInputElement).value = String(Number.isFinite(d.agentMaxTurns) ? d.agentMaxTurns : 10);
+  if (ui.dsAgentMaxTurns) (ui.dsAgentMaxTurns as HTMLInputElement).value = String(Number.isFinite(d.agentMaxTurns) ? d.agentMaxTurns : 0);
   if (ui.dsEpubTags) (ui.dsEpubTags as HTMLInputElement).value = d.epubTags || 'p';
   const dsShowEpub = (document.getElementById('dsShowEpubImages') || ui.dsShowEpubImages) as HTMLInputElement | null;
   if (dsShowEpub) dsShowEpub.checked = d.showEpubImages !== false;
@@ -290,7 +297,7 @@ export function saveDashboardSettings(): void {
   if (ui.dsAgentMaxTurns) {
     // 0 = unlimited; otherwise 3–999. `|| 10` would turn 0 back into 10.
     const dsAmt = parseInt((ui.dsAgentMaxTurns as HTMLInputElement).value);
-    d.agentMaxTurns = (!isNaN(dsAmt) && (dsAmt === 0 || (dsAmt >= 3 && dsAmt <= 999))) ? dsAmt : 10;
+    d.agentMaxTurns = (!isNaN(dsAmt) && (dsAmt === 0 || (dsAmt >= 3 && dsAmt <= 999))) ? dsAmt : 0;
   }
   if (ui.dsEpubTags) d.epubTags = (ui.dsEpubTags as HTMLInputElement).value || 'p';
   const dsShowEpub = (document.getElementById('dsShowEpubImages') || ui.dsShowEpubImages) as HTMLInputElement | null;
@@ -922,7 +929,7 @@ export function buildProjectScaffold(
     use_dialogue_tags: d.useDialogueTags !== false,
     enable_uncertain_marking: !!d.enableUncertainMarking,
     safe_tags_for_chatgpt: !!d.safeTagsForChatgpt,
-    agent_max_turns: Number.isFinite(d.agentMaxTurns) ? d.agentMaxTurns : 10,
+    agent_max_turns: Number.isFinite(d.agentMaxTurns) ? d.agentMaxTurns : 0,
     enableBackgroundChaining: !!d.enableBackgroundChaining,
     summary_prompt: d.summaryPrompt !== undefined ? d.summaryPrompt : '',
     enable_ai_check_chaining: d.enableAiCheckChaining !== undefined ? !!d.enableAiCheckChaining : false,
@@ -1052,6 +1059,9 @@ export async function deleteProject(id: string, data: any): Promise<void> {
       await root.removeEntry(id + '.corrupt-bak');
     } catch (_) {}
     await root.removeEntry(id);
+    await removeArchive(id);
+    deleteLegacySessions(id);
+    forgetSubagentRuns(id);
     removeProjectMetaFromCache(id);
     loadDashboardProjects();
   } catch (e: any) {
@@ -1133,7 +1143,9 @@ export async function renameDashboardProject(id: string, oldName: string, data: 
  * and the original EPUB merged into one portable object.
  */
 export async function prepareProjectBackupData(data: any, id: string): Promise<Record<string, any>> {
-  const backupData = JSON.parse(JSON.stringify(data));
+  const backupData = await captureCheckpoint(id, () =>
+    state.currentProjectId === id ? buildCurrentProjectBackupData() : data);
+  Object.assign(backupData, archiveFields(await projectArchive(id, backupData)));
   if (backupData.projectType === 'epub' && backupData.epubSourceId) {
     try {
       backupData.epub_source = await readEpubSourceForBackup(backupData.epubSourceId);
@@ -1211,8 +1223,17 @@ function getProofreadSettings(): Record<string, any> {
   };
 }
 
+async function projectArchive(id: string, data: any) {
+  const archive = await readArchive(id, data);
+  if (archive) return archive;
+  const legacy = readSubagentRuns(id);
+  return legacyArchive(id, legacy && legacy !== '[]' ? legacy : data?.subagent_runs || '[]');
+}
+
 /** Build the complete project payload shared by autosave, close, and backup. */
-function buildProjectPersistenceData(): Record<string, any> {
+function buildProjectPersistenceData(includeHistory = true): Record<string, any> {
+  if (includeHistory) flushSubagentRunPersistence();
+  const archive = includeHistory && activeArchive(state.currentProjectId);
   return {
     version: APP_VERSION, projectName: state.projectName, projectType: state.projectType,
     source_lang: state.sourceLang, target_lang: state.targetLang,
@@ -1267,12 +1288,13 @@ function buildProjectPersistenceData(): Record<string, any> {
     increment_enabled: state.incrementEnabled === true,
     proofread_settings: getProofreadSettings(),
     harness: state.harness,
+    ...(archive ? archiveFields(archive) : {}),
   };
 }
 
-/** Complete project payload used when exporting the active project to Copas-Skill's workdir. */
+/** Translation tools do not need the private chat archive in their workdir. */
 export function buildProjectPersistenceSnapshot(): Record<string, any> {
-  return buildProjectPersistenceData();
+  return buildProjectPersistenceData(false);
 }
 
 function buildCurrentProjectBackupData(): Record<string, any> {
@@ -1436,6 +1458,7 @@ export async function saveProjectToOpfs(id: string, dataObj: any): Promise<void>
     await writable.write(serialized);
     await writable.close();
     syncProjectMetaCache(id, dataObj);
+    if (dataObj.agent_sessions?.version === 1) void archiveSaved(id, dataObj.agent_sessions.revision);
   } catch (err: any) {
     try { await writable.abort(); } catch (_) {}
     if (err?.name === 'QuotaExceededError') {
@@ -1594,6 +1617,10 @@ function releaseProjectLock(id: string | null): void {
 let activeAutoSavePromise: Promise<void> | null = null;
 let projectRevision = 0;
 let isClosingProject = false;
+
+export function projectIsClosing(): boolean {
+  return isClosingProject;
+}
 let projectLoadGeneration = 0;
 let activeCustomDataProjectId: string | null = null;
 let activeCustomDataLoad: Promise<void> = Promise.resolve();
@@ -1678,6 +1705,7 @@ export function flushAutoSaveNow(): void {
 }
 
 export async function openProject(id: string, data: any): Promise<void> {
+  if (isAgentRunning()) throw new Error('Hentikan agent sebelum berpindah proyek.');
   const openStartedAt = performance.now();
   // Must be acquired before any state mutation. A second window holding the
   // lock means this open is refused, not silently raced against its saves.
@@ -1688,6 +1716,13 @@ export async function openProject(id: string, data: any): Promise<void> {
   }
   const loadGeneration = ++projectLoadGeneration;
   const isCurrentLoad = () => state.currentProjectId === id && projectLoadGeneration === loadGeneration;
+  const archive = await projectArchive(id, data);
+  if (loadGeneration !== projectLoadGeneration || isAgentRunning()) {
+    releaseProjectLock(id);
+    return;
+  }
+  stopRemoteMcp();
+  bindArchive(id, archive, queueAutoSave);
   state.currentProjectId = id;
   state.projectName = data.projectName || 'Unknown Project';
   state.projectType = data.projectType || 'json';
@@ -1741,7 +1776,7 @@ export async function openProject(id: string, data: any): Promise<void> {
   if (ui.settingsIgnorePasteNames) (ui.settingsIgnorePasteNames as HTMLInputElement).checked = state.ignorePasteNames;
   state.enableUncertainMarking = !!data.enable_uncertain_marking;
   state.safeTagsForChatgpt = data.safe_tags_for_chatgpt !== undefined ? !!data.safe_tags_for_chatgpt : false;
-  state.agentMaxTurns = (typeof data.agent_max_turns === 'number' && (data.agent_max_turns === 0 || data.agent_max_turns >= 3)) ? data.agent_max_turns : 10;
+  state.agentMaxTurns = (typeof data.agent_max_turns === 'number' && (data.agent_max_turns === 0 || data.agent_max_turns >= 3)) ? data.agent_max_turns : 0;
   state.showFurigana = !!data.show_furigana;
   state.furiganaType = data.furigana_type || 'hiragana';
   if (state.showFurigana) {
@@ -1845,13 +1880,14 @@ export async function openProject(id: string, data: any): Promise<void> {
     return;
   }
 
-  import('./ai-agent').then(({ loadChatHistory, renderChatHistory, loadAllAgentMemories, updateTokenMeter, renderSessionsPanel }) => {
-    loadAllAgentMemories();
-    loadChatHistory();
-    renderChatHistory();
-    renderSessionsPanel();
-    updateTokenMeter();
-  });
+  const agent = await import('./ai-agent');
+  if (!isCurrentLoad()) return;
+  reloadSubagentRuns();
+  agent.loadAllAgentMemories();
+  agent.loadChatHistory();
+  agent.renderChatHistory();
+  agent.renderSessionsPanel();
+  void agent.updateTokenMeter();
   import('./harness-ui').then(m => m.onHarnessProjectOpened()).catch(() => {});
   (ui.projectNameDisplay as HTMLElement).textContent = state.projectName;
   (ui.dashboardView as HTMLElement).classList.remove('open');
@@ -1874,6 +1910,10 @@ export async function openProject(id: string, data: any): Promise<void> {
 }
 
 export async function closeProject(): Promise<void> {
+  if (isAgentRunning()) {
+    flashHint('Hentikan agent sebelum menutup proyek.');
+    return;
+  }
   const projectId = state.currentProjectId;
   if (!projectId) {
     finishClose();
@@ -1881,6 +1921,7 @@ export async function closeProject(): Promise<void> {
   }
   if (isClosingProject) return;
   isClosingProject = true;
+  stopRemoteMcp();
   if (getSaveTimeout()) clearTimeout(getSaveTimeout()!);
   setSaveTimeout(null);
   if (activeAutoSavePromise) {
@@ -1914,6 +1955,9 @@ export async function closeProject(): Promise<void> {
 }
 
 export function finishClose(): void {
+  stopRemoteMcp();
+  releaseSubagentProject();
+  releaseArchive(state.currentProjectId);
   try { (window as any).CSTL?.plugins?.onProjectClosed(); } catch (_) {}
   releaseProjectLock(state.currentProjectId);
   state.currentProjectId = null;
@@ -1998,6 +2042,7 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
     const safeData: Record<string, any> = typeof structuredClone === 'function'
       ? structuredClone(p)
       : JSON.parse(JSON.stringify(p));
+    delete safeData.skill_work_files;
     delete safeData.epub_source;
     delete safeData.customRawFiles;
     delete safeData.customRawBuffers;
@@ -2019,7 +2064,7 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
       use_dialogue_tags: p.use_dialogue_tags !== false,
       enable_uncertain_marking: !!p.enable_uncertain_marking,
       safe_tags_for_chatgpt: p.safe_tags_for_chatgpt !== undefined ? !!p.safe_tags_for_chatgpt : false,
-      agent_max_turns: (typeof p.agent_max_turns === 'number' && (p.agent_max_turns === 0 || p.agent_max_turns >= 3)) ? p.agent_max_turns : 10,
+      agent_max_turns: (typeof p.agent_max_turns === 'number' && (p.agent_max_turns === 0 || p.agent_max_turns >= 3)) ? p.agent_max_turns : 0,
       show_furigana: !!p.show_furigana,
       furigana_type: p.furigana_type || 'hiragana',
       font_size: typeof p.font_size === 'number' ? p.font_size : 14,
@@ -2047,6 +2092,7 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
       currentBackground: p.currentBackground || '', enable_logging: !!p.enable_logging,
       proofread_settings: p.proofread_settings || {},
     });
+    await restoreWorkData(id, p.skill_work_files);
     await saveProjectToOpfs(id, safeData);
     if ((p.customRawFiles && Object.keys(p.customRawFiles).length > 0)
       || (p.customRawBuffers && Object.keys(p.customRawBuffers).length > 0)) {
@@ -2063,6 +2109,10 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
     try {
       const root = await getOpfsRoot();
       if (restoreProjectId) {
+        try {
+          const workRoot = await root.getDirectoryHandle('_skill_work');
+          await workRoot.removeEntry(restoreProjectId, { recursive: true });
+        } catch (_) {}
         try { await root.removeEntry(restoreProjectId); } catch (_) {}
         try { await root.removeEntry(getProjectSidecarId(restoreProjectId, '_custom_src.json')); } catch (_) {}
       }

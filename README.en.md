@@ -2,7 +2,7 @@
 
 <div align="center">
 
-  ![Version](https://img.shields.io/badge/Version-v0.1.15-purple?style=for-the-badge)
+  ![Version](https://img.shields.io/badge/Version-v0.1.16-purple?style=for-the-badge)
   ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Android-blue?style=for-the-badge)
   ![Engine](https://img.shields.io/badge/Engine-Tauri%20v2-orange?style=for-the-badge)
 
@@ -103,7 +103,9 @@ Skill instructions for the model...
 - The extra `honorific-jp-id` example (JP→ID honorific conventions + Python `check_honorifics.py`) remains installed.
 - Installed skills can be **enabled/disabled per project** (enabled by default). Active skill instructions are injected into the Chat Agent system prompt; subagents receive a compact version and read references through `readSkillFile`.
 - Skill tools are called through native function calling. The first call of each tool requires user approval (permission card in Chat, logged to the decision log); subprocesses run with the project work folder as cwd (`<app-data>/storage/_skill_work/<projectId>`), a timeout, and an output size cap. Copas tools need Python 3.10+ on the desktop PATH with `PYTHONPATH` pointing at the skill's `scripts/`. Every call is recorded in the decision log.
-- On **Android** and in browser/PWA, code tools are disabled with a clear message; skill text instructions still apply.
+- **Android APK** includes Python 3.11 via Chaquopy. In **Settings → Skills & MCP → Install from folder**, select the directory containing `SKILL.md` and `scripts/`. Reinstall skills added with an older Android version to copy their scripts. Chat and subagents can call declared tools through `runSkillTool(skill, tool, input)`. Each project asks for approval again after a reinstall.
+- Use `python scripts/example.py` or `python -m package.module` with the module inside `scripts/`. Read JSON from stdin and print JSON to stdout (or declare `output: text`). The Android worker includes the standard library and supports bundled pure Python code. It does not install pip packages or provide a shell. Optional features requiring unavailable libraries remain unavailable. The browser and PWA use text instructions only.
+- Try the [word count example](examples/word-count/SKILL.md) by installing its folder and asking Chat to count words in a short passage. Only install trusted scripts. The worker runs with the app’s permissions.
 - **Security model, stated plainly**: skill code is code you installed yourself. The app restricts how it is launched (approval, cwd, timeout, output cap) — it is **not a full sandbox**; the process runs with the same OS user privileges as the app.
 - **`human_locked` cannot be overwritten by automated processes.** Lines selected/edited by the user are skipped/rejected by auto-translate, AI Agent, AI Check, MCP mutations, and skill tool sync, with the reason reported.
 
@@ -130,8 +132,30 @@ CopasTool provides a local MCP server (stdio) so external agents such as Claude 
 - MCP tools use the same core as the UI/chat agent (the hidden frontend executes the same TS handlers through events), not a second logic path. Large mutations (bulk apply, delete, glossary overwrite) go through the same diff-preview + user approval threshold as the internal AI Agent (**>10 lines**, `PREVIEW_THRESHOLD` in `src/agent-review.ts`), and `human_locked` lines are skipped/rejected and reported. On the headless server without an approval window, approval-required mutations are rejected with a clear message so clients split them into batches of at most 10 lines.
 - Protocol proof: `npm run test:mcp` runs `scripts/test-mcp-protocol.mjs` against the built binary (`cd src-tauri && cargo build` first): permission-off refusal, `initialize`, `tools/list`, `tools/call` (`get_project_info`, `get_harness_status`, unknown tool), pure JSON-RPC stdout, and stderr logging. MCP tool handlers are tested in `npm run test:harness`.
 
+#### Remote MCP on desktop
+
+1. Open a project and go to **Settings → Skills & MCP → Remote MCP**. Leave editing off for read-only access. Choose **Start HTTP server**. This starts a loopback listener for this project only. The local stdio permission is independent.
+2. To connect from another device, use [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/). Copy the tunnel command and run it in PowerShell on Windows or a terminal on macOS or Linux. Keep the terminal open. Cloudflare handles the HTTPS traffic, including project content and the authorization header. Only use this option for data you can share through Cloudflare.
+3. In the remote MCP client choose **Streamable HTTP**, append `/mcp` to the printed HTTPS address (for example, `https://example.trycloudflare.com/mcp`), and use **Copy token** to set `Authorization: Bearer <token>`. Keep tokens private. Clients must support custom headers and send requests without a browser Origin header.
+4. Choose **Stop sharing** or close the project to revoke access. Press Ctrl+C in the terminal to stop the tunnel. Each new session uses a fresh token and port.
+
+Remote agents can read the open project's lines, context, glossary and progress, search text and validate without changing the review queue. They cannot browse projects, change projects or read the decision log. Optional edits allow applying or clearing translations and updating the glossary. Small edits can take effect immediately. Review larger changes in Chat within 80 seconds. Locked lines stay protected.
+
 ### AI Agent
-Chat with an AI that has direct access to the project data. The agent can read, analyze, and change translations through conversation. It lives on the three-column **Chat** page (project/session rail, conversation, workflow inspector) with **Editor** / **Chat** toolbar buttons; conversation history is stored per project. The primary workflow uses Copas-Translate-Skill through `copas_translate`, `readSkillFile`, `readSkillWorkFile`, `writeSkillWorkFile`, and parallel subagents via `delegateAgents`.
+**Agent Max Turns** defaults to **0** (unlimited). Existing saved limits are preserved.
+Chat with an AI that has direct access to the project data. The agent can read, analyze, and change translations through conversation. It lives on the three-column **Chat** page (project/session rail, conversation, workflow inspector) with **Editor** / **Chat** toolbar buttons; conversation history is stored per project. The primary workflow uses Copas-Translate-Skill through `copas_translate`, `readSkillFile`, `readSkillWorkFile`, `editSkillWorkFile`, `writeSkillWorkFile`, and parallel subagents via `delegateAgents`.
+
+Use `editSkillWorkFile` to change one passage in an existing working note. The agent reads the note, quotes the exact passage in `old_text`, and supplies `new_text`. An empty replacement deletes the passage. If the passage has changed or occurs more than once, the edit stops. Set `replace_all` to `true` only for intentional global replacements. For long notes, pass the returned `next_offset` to `readSkillWorkFile` as `offset`.
+
+New project backups include supported UTF-8 working notes, decisions, glossary locks, progress and provenance. Restoring creates a separate copy for the new project. The generated `project.copas`, scripts and temporary locks stay out of the backup. See the [harness review](docs/HARNESS_REVIEW.md) for the concurrency and validation checks.
+
+#### Chat history and backups
+
+Each project saves its named sessions, selected session, and subagent transcripts. A project backup includes the conversation, displayed thinking, tool activity, and the agent's working context, which can contain file excerpts. Treat backups as private.
+
+When a conversation grows long, the agent summarizes older turns for the next model request. You can still read those turns in Chat. Reopening a session restores its current context, including completed tool exchanges. Interrupted calls are never run automatically. Wait for the agent to finish or stop it before switching sessions or projects.
+
+CopasTool imports existing local sessions when you open a project. Older releases may already have discarded tool results or shortened transcripts. A backup can only include the history still available.
 
 **Read tools:**
 
@@ -378,7 +402,7 @@ CopasTool runs the whole UI in the main window; the trust boundary is defined ex
 - **Writes to a user-chosen folder are guarded.** `native_write_file_to`, `native_read_file_from`, and `native_list_dir` only accept absolute folders that came from the native folder picker dialog. The `dialog:allow-open` permission is only granted to the `main` window. File names are sanitized against `..`, `:`, and absolute paths, and the resulting path must stay inside that folder.
 - **`csp: null` is kept on purpose.** A strict CSP would restrict inline styles and scripts, Web Workers, and connections to the AI API you choose. The real security boundary is the capability and the Rust guards above.
 - **Skill code tools are not a sandbox.** Skills are code the user installed; the native runner only restricts cwd, timeout, output size, and asks for first-call approval. The process runs with the same OS user privileges.
-- **MCP is off by default and launched by the client.** The Settings toggle only writes the permission flag; the headless `--mcp` process checks it on launch and refuses to run when off. The server opens no network port; stdout is JSON-RPC only and tool-call events are handled only by the hidden main window. MCP and skill code tools are disabled on Android.
+- **MCP is off by default.** The local `--mcp` server uses stdio and checks permission at launch. Remote MCP opens a token-protected loopback port only when you start sharing. MCP hosting remains desktop-only.
 
 ---
 

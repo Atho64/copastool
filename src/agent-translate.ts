@@ -320,7 +320,7 @@ export async function onAgentTranslate(): Promise<void> {
 
           const hasConflict = batch.some(line => {
             const current = state.lineByNum.get(line.line_num);
-            return !current || batchState.get(line.line_num) !== `${current.trans_name ?? ''}\u0000${current.trans_message ?? ''}\u0000${current.is_translated}`;
+            return !current || current.human_locked || batchState.get(line.line_num) !== `${current.trans_name ?? ''}\u0000${current.trans_message ?? ''}\u0000${current.is_translated}`;
           });
           if (hasConflict) {
             messages.push({ role: 'assistant', content: responseText });

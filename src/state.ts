@@ -44,7 +44,7 @@ export const state: AppState = {
   aiKeyStrategy: 'fallback',
   aiTranslateMode: 'auto',
   tavilyApiKey: '',
-  agentMaxTurns: 10,
+  agentMaxTurns: 0,
   currentProjectId: null,
   projectName: '',
   projectType: '',
@@ -212,7 +212,9 @@ export function normalizeLineDict(line: any): Line {
   if (line._glossary_extracted != null) normalized._glossary_extracted = Boolean(line._glossary_extracted);
   if (line._ai_checked != null) normalized._ai_checked = Boolean(line._ai_checked);
   if (line._ai_confirmed != null) normalized._ai_confirmed = Boolean(line._ai_confirmed);
-  if (line.human_locked != null) normalized.human_locked = Boolean(line.human_locked);
+  if (line.human_locked != null || line._human_locked != null) {
+    normalized.human_locked = Boolean(line.human_locked || line._human_locked);
+  }
   if (line.needs_review != null) normalized.needs_review = Boolean(line.needs_review);
   if (line.needs_review_reason != null) normalized.needs_review_reason = String(line.needs_review_reason);
   return normalized;

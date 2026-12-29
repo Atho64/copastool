@@ -1,5 +1,6 @@
 // Main rendering, virtual scroller callbacks, status bar, undo, flashHint.
 
+import { reviewChangedLines } from './harness-state';
 import * as ProjectModule from './project';
 import * as GlossaryModule from './glossary';
 import * as BookmarkModule from './bookmark';
@@ -839,6 +840,7 @@ function updateEditedLine(line: Line): void {
   // Manual line-editor save marks the line human_locked so harness/agent
   // automation will not overwrite the user's edit.
   line.human_locked = true;
+  reviewChangedLines([line.line_num]);
   const index = state.displayRows.findIndex(row => row.type === 'line' && row.line === line);
   if (index < 0) return;
   getMainScroller()?.refreshItem(index);

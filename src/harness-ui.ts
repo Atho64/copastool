@@ -2,6 +2,7 @@
 // inspector, decision log, and Editor/Chat navigation. Workflow modes live in
 // the conversation; this module only renders live project state.
 
+import { t, onLangChange } from './i18n';
 import { state, isIlustrasiLine, isTranslated } from './state';
 import { scrollPreviewToLine } from './selection';
 import { flashHint } from './render';
@@ -21,6 +22,8 @@ interface HarnessUiHooks {
 let currentPage: WorkspacePage = 'editor';
 let uiInitialized = false;
 let lastProgressAt = 0;
+let reviewLimit = 6;
+let reviewProject: string | null = null;
 
 function hooks(): HarnessUiHooks {
   return globalThis as unknown as HarnessUiHooks;
@@ -83,7 +86,7 @@ function updateAttentionBadge(): void {
 
 export function renderHarnessPanel(): void {
   const projectName = byId('chatProjectName');
-  if (projectName) projectName.textContent = state.currentProjectId ? state.projectName || 'Tanpa nama' : 'Belum ada proyek';
+  if (projectName) projectName.textContent = state.currentProjectId ? state.projectName || t('Tanpa nama') : t('Belum ada proyek');
 
   const pendingApprovals = getPendingSkillApprovalCount();
   const needsReview = unresolvedNeedsReviewCount();
@@ -96,7 +99,7 @@ export function renderHarnessPanel(): void {
     if (state.currentProjectId && needsReview > 0) { label = 'Perlu tinjau'; tone = 'warn'; }
     if (pendingApprovals > 0) { label = 'Menunggu izin'; tone = 'warn'; }
     if (working) { label = 'Bekerja'; tone = 'busy'; }
-    badge.textContent = label;
+    badge.textContent = t(label);
     badge.className = `workflow-state is-${tone}`;
   }
 
@@ -122,7 +125,7 @@ export function renderHarnessPanel(): void {
       `${activeSkills.length} skill aktif · ${state.harness.decisionLog.length} keputusan tercatat`,
     ];
     if (needsReview > 0) lines.push(`${needsReview} item perlu ditinjau`);
-    detail.textContent = lines.join('\n');
+    detail.textContent = lines.map(line => t(line)).join('\n');
   }
 
   const now = Date.now();
@@ -168,7 +171,11 @@ export function renderHarnessPanel(): void {
       nrEl.className = 'harness-needs-review inspector-empty';
     } else {
       nrEl.className = 'harness-needs-review';
-      for (const item of pending.slice(-6).reverse()) {
+      if (reviewProject !== state.currentProjectId) {
+        reviewProject = state.currentProjectId;
+        reviewLimit = 6;
+      }
+      for (const item of pending.slice(-reviewLimit).reverse()) {
         const row = document.createElement('div');
         row.className = 'harness-needs-review-row';
         if (item.line_num != null) {
@@ -180,14 +187,19 @@ export function renderHarnessPanel(): void {
           row.appendChild(btn);
         }
         const text = document.createElement('span');
-        text.textContent = `${item.kind}: ${item.detail}`;
+        text.textContent = `${item.kind}: ${t(item.detail)}`;
         row.appendChild(text);
         nrEl.appendChild(row);
       }
-      if (pending.length > 6) {
-        const more = document.createElement('p');
-        more.className = 'inspector-empty';
-        more.textContent = `+${pending.length - 6} item lain di log`;
+      if (pending.length > reviewLimit) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'btn btn-sm btn-outline';
+        more.textContent = 'Tampilkan lagi (' + (pending.length - reviewLimit) + ')';
+        more.addEventListener('click', () => {
+          reviewLimit += 25;
+          renderHarnessPanel();
+        });
         nrEl.appendChild(more);
       }
     }
@@ -203,7 +215,7 @@ export function renderDecisionLog(): void {
   if (!entries.length) {
     const empty = document.createElement('p');
     empty.className = 'inspector-empty';
-    empty.textContent = 'Belum ada keputusan tercatat.';
+    empty.textContent = t('Belum ada keputusan tercatat.');
     container.appendChild(empty);
     return;
   }
@@ -219,7 +231,7 @@ export function renderDecisionLog(): void {
     row.appendChild(head);
     const summary = document.createElement('div');
     summary.className = 'decision-summary';
-    summary.textContent = e.summary;
+    summary.textContent = t(e.summary);
     row.appendChild(summary);
     if (e.detail) {
       const details = document.createElement('details');
@@ -281,6 +293,7 @@ export function initHarnessUI(): void {
 
   const h = hooks();
   h.__cstlRefreshHarnessUI = refreshHarnessUI;
+  onLangChange(refreshHarnessUI);
   h.__cstlJumpToLine = jumpToEditorLine;
   h.__cstlOpenChatForGate = () => {
     if (currentPage !== 'chat') showWorkspacePage('chat');

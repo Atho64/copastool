@@ -3,6 +3,10 @@
 // work files under _skill_work/<project>, and mirrors safe changes back to the
 // open project (human_locked lines are never overwritten).
 
+import { withSkillWork } from './skill-work-queue';
+import { isAndroidPlatform } from './platform';
+import { requestApprovalCard } from './skill-approval';
+import { t } from './i18n';
 import { state } from './state';
 import type { Line } from './types';
 import { escapeStoredNewlines } from './string-utils';
@@ -22,10 +26,11 @@ import {
   nativeReadStorageText,
   nativeRunSkillTool,
   nativeWriteStorageText,
+  type NativeSkillMarkdownFile,
 } from './native-harness';
 import { buildProjectPersistenceSnapshot, queueAutoSave } from './project';
 import { flashHint, pushUndoSnapshot, refreshWorkspaceFast } from './render';
-import { logDecision } from './harness-state';
+import { logDecision, reviewChangedLines } from './harness-state';
 
 const WORK_ROOT = '_skill_work';
 const PROJECT_WORK_FILE = 'project.copas';
@@ -37,6 +42,7 @@ export interface CopasLineSnapshot {
   trans_message: string;
   trans_name: string | null;
   is_translated: boolean;
+  human_locked?: boolean;
 }
 
 export interface CopasProjectBefore {
@@ -49,9 +55,19 @@ export interface CopasSyncUpdate extends CopasLineSnapshot {}
 export interface CopasSyncResult {
   updates: CopasSyncUpdate[];
   glossaryText: string | null;
+  glossaryConflict: boolean;
   skippedLocked: number[];
   skippedConcurrent: number[];
 }
+
+export interface HarnessArtifact {
+  kind: 'markdown' | 'glossary';
+  name: string;
+  content: string;
+  edited?: boolean;
+}
+
+export type HarnessArtifactHandler = (artifact: HarnessArtifact) => void;
 
 function asStringArray(value: unknown, label: string): string[] {
   if (value === undefined || value === null) return [];
@@ -80,7 +96,8 @@ function workPath(rel: string): string {
 }
 
 function sanitizeWorkRelPath(rel: unknown): string {
-  const clean = String(rel || '').replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/^\/+/, '');
+  if (typeof rel !== 'string' || !rel.trim()) throw new Error('Path file kerja wajib berupa teks yang tidak kosong.');
+  const clean = rel.replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/^\/+/, '');
   const parts = clean.split('/').filter(p => p && p !== '.');
   if (!parts.length || parts.some(p => p === '..' || p.includes(':') || p.includes('\0'))) {
     throw new Error(`Path file kerja tidak valid: "${rel}".`);
@@ -133,7 +150,8 @@ export function computeCopasProjectSync(
     const nextTranslated = next.is_translated === undefined
       ? (!!nextMsg || !!state.disableEmptyLineValidation)
       : !!next.is_translated;
-    const changed = nextMsg !== prior.trans_message
+    const lock = !!(next.human_locked || next._human_locked) && !line.human_locked;
+    const changed = lock || nextMsg !== prior.trans_message
       || nextName !== prior.trans_name
       || nextTranslated !== prior.is_translated;
     if (!changed) continue;
@@ -152,13 +170,14 @@ export function computeCopasProjectSync(
       trans_message: nextMsg,
       trans_name: nextName,
       is_translated: nextTranslated,
+      ...(lock ? { human_locked: true } : {}),
     });
   }
   const afterGlossary = typeof after.glossary_text === 'string' ? after.glossary_text : null;
-  const glossaryText = afterGlossary !== null && afterGlossary !== before.glossaryText && afterGlossary !== appGlossary
-    ? afterGlossary
-    : null;
-  return { updates, glossaryText, skippedLocked, skippedConcurrent };
+  const changed = afterGlossary !== null && afterGlossary !== before.glossaryText && afterGlossary !== appGlossary;
+  const glossaryConflict = changed && appGlossary !== before.glossaryText;
+  const glossaryText = changed && !glossaryConflict ? afterGlossary : null;
+  return { updates, glossaryText, glossaryConflict, skippedLocked, skippedConcurrent };
 }
 
 function applyCopasSync(result: CopasSyncResult, moduleName: string): string {
@@ -171,6 +190,7 @@ function applyCopasSync(result: CopasSyncResult, moduleName: string): string {
       line.trans_message = u.trans_message;
       line.trans_name = u.trans_name;
       line.is_translated = u.is_translated;
+      if (u.human_locked) line.human_locked = true;
     }
     refreshWorkspaceFast();
     queueAutoSave();
@@ -192,6 +212,8 @@ function applyCopasSync(result: CopasSyncResult, moduleName: string): string {
       summary: `${moduleName}: glosarium diperbarui dari Copas-Skill.`,
     });
   }
+  reviewChangedLines(result.updates.map(u => u.num));
+  if (result.glossaryConflict) notes.push('glosarium berubah bersamaan, perubahan helper dilewati');
   if (result.skippedLocked.length) {
     notes.push(`${result.skippedLocked.length} baris human_locked dilewati (${result.skippedLocked.slice(0, 20).join(', ')})`);
   }
@@ -213,9 +235,10 @@ async function exportProjectToWorkdir(): Promise<CopasProjectBefore> {
   return before;
 }
 
-async function importProjectFromWorkdir(before: CopasProjectBefore, moduleName: string): Promise<string> {
+async function importProjectFromWorkdir(projectId: string, before: CopasProjectBefore, moduleName: string): Promise<string> {
   const text = await nativeReadStorageText(workPath(PROJECT_WORK_FILE));
-  if (!text) return '';
+  if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
+  if (!text) throw new Error('project.copas tidak ditemukan setelah helper selesai.');
   let after: Record<string, any>;
   try {
     after = JSON.parse(text);
@@ -247,12 +270,13 @@ function validateCopasInput(input: unknown, prefix: string): { module: string; a
 }
 
 async function runPythonCli(
+  projectId: string,
   skill: InstalledSkill,
   moduleName: string,
   args: string[],
   timeoutMs: number,
   maxOutputBytes: number,
-): Promise<{ exitCode: number | null; stdout: string; stderr: string; truncated: boolean; timedOut: boolean }> {
+): Promise<{ exitCode: number | null; stdout: string; stderr: string; truncated: boolean; timedOut: boolean; markdownFiles: NativeSkillMarkdownFile[] }> {
   const baseArgs = ['-m', moduleName, ...args];
   const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent || '');
   const attempts: Array<{ program: string; args: string[] }> = isWindows
@@ -270,7 +294,7 @@ async function runPythonCli(
     const current = attempts[attempt];
     try {
       const result = await nativeRunSkillTool({
-        projectId: workProjectId(),
+        projectId,
         skillId: skill.id,
         program: current.program,
         args: current.args,
@@ -285,9 +309,11 @@ async function runPythonCli(
         stderr: result.stderr || '',
         truncated: !!result.truncated,
         timedOut: !!result.timed_out,
+        markdownFiles: result.markdown_files || [],
       };
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
+      if (isAndroidPlatform()) throw new Error(`Android Python worker failed. ${lastError}`);
       // Retry only interpreter-not-found errors; runtime failures return immediately.
       if (!/Gagal menjalankan|not found|tidak ditemukan|os error 2/i.test(lastError)) break;
       try {
@@ -304,10 +330,16 @@ function clipOutput(text: string, limit = CLI_OUTPUT_CHARS): string {
   return `${s.slice(0, limit)}\n…(output terpotong, ${s.length - limit} karakter lagi)`;
 }
 
-export async function runCopasCliTool(toolName: string, input: unknown): Promise<string> {
+export async function runCopasCliTool(
+  toolName: string,
+  input: unknown,
+  onArtifact?: HarnessArtifactHandler,
+): Promise<string> {
   if (!skillCodeToolsAvailable()) {
-    return `Error: ${skillCodeToolsUnavailableReason() || 'Tool kode skill butuh aplikasi desktop.'}`;
+    return `Error: ${skillCodeToolsUnavailableReason()}`;
   }
+  const projectId = state.currentProjectId;
+  if (!projectId) return 'Error: Buka proyek terlebih dahulu.';
   let resolved: ReturnType<typeof resolveCopasTool>;
   try {
     resolved = resolveCopasTool(toolName);
@@ -330,20 +362,72 @@ export async function runCopasCliTool(toolName: string, input: unknown): Promise
   }
 
   try {
-    await ensureBuiltinSkillsInstalled();
-  } catch { /* native runner reports missing folder below */ }
-  let before: CopasProjectBefore;
-  try {
-    before = await exportProjectToWorkdir();
+    return await withSkillWork(projectId, async () => {
+      if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
+      await ensureBuiltinSkillsInstalled();
+      if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
+      return executeCopasCommand(projectId, skill, tool, parsed, onArtifact);
+    });
   } catch (err) {
-    return `Error: ${err instanceof Error ? err.message : String(err)}`;
+    return 'Error: ' + (err instanceof Error ? err.message : String(err));
   }
+}
 
-  let result: Awaited<ReturnType<typeof runPythonCli>>;
-  try {
-    result = await runPythonCli(skill, parsed.module, parsed.args, tool.timeoutMs, tool.maxOutputBytes);
-  } catch (err) {
-    return `Error: ${err instanceof Error ? err.message : String(err)}`;
+async function executeCopasCommand(
+  projectId: string,
+  skill: InstalledSkill,
+  tool: InstalledSkill['tools'][number],
+  parsed: { module: string; args: string[] },
+  onArtifact?: HarnessArtifactHandler,
+): Promise<string> {
+  const before = await exportProjectToWorkdir();
+  if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
+  const run = (args: string[]) => runPythonCli(projectId, skill, parsed.module, args, tool.timeoutMs, tool.maxOutputBytes);
+  let args = parsed.args;
+  if (parsed.module === 'cstl_translate.copilot' && args[0] === 'resolve'
+      && !args.includes('--dry-run') && !args.includes('--preview-json')) {
+    // A project's general Python permission never authorizes human decisions.
+    // The queue holds the worksheet stable while the user reviews the exact text.
+    const { currentAbortEpoch } = await import('./ai-client');
+    const epoch = currentAbortEpoch();
+    const preview = await run([...args, '--preview-json']);
+    if (preview.exitCode !== 0 || preview.timedOut || preview.truncated) {
+      return 'Error: ' + clipOutput(preview.stdout || preview.stderr || 'Copilot preview unavailable');
+    }
+    const plan = JSON.parse(preview.stdout) as {
+      preview_id: string;
+      preview: Array<{ line_num: number; before: string; after: string }>;
+      skipped: number;
+    };
+    if (!plan.preview.length) return `Copilot: applied=0, locked=0, skipped=${plan.skipped}`;
+    const stale = () => projectId !== state.currentProjectId || epoch !== currentAbortEpoch()
+      || plan.preview.some(row => {
+        const line = state.lineByNum.get(row.line_num);
+        const original = before.lines.get(row.line_num);
+        return !line || !original || !!line.human_locked || !!line._hidden
+          || escapeStoredNewlines(line.trans_message || '') !== original.trans_message
+          || (line.trans_name ?? null) !== original.trans_name || line.is_translated !== original.is_translated;
+      });
+    if (stale()) return 'Error: Copilot preview expired.';
+    const answer = await requestApprovalCard({
+      requireReview: true,
+      isCancelled: stale,
+      badge: 'Copilot',
+      title: t('Tinjau dan kunci {n} baris', { n: plan.preview.length }),
+      description: t('Periksa terjemahan akhir. Setelah disetujui, agent tidak dapat menimpa baris ini.'),
+      rows: plan.preview.map(row => [`#${row.line_num}`, row.before === row.after
+        ? row.after : `${row.before}\n→ ${row.after}`]),
+      confirmLabel: t('Terapkan dan kunci'),
+      denyLabel: t('Batal'),
+    });
+    if (!answer.approved || stale()) return 'Copilot cancelled. No changes or locks applied.';
+    args = [...args, '--expected-preview', plan.preview_id];
+  }
+  const result = await run(args);
+  if (projectId !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
+
+  for (const file of result.markdownFiles) {
+    onArtifact?.({ kind: 'markdown', name: file.path, content: file.content });
   }
 
   const parts: string[] = [];
@@ -355,8 +439,12 @@ export async function runCopasCliTool(toolName: string, input: unknown): Promise
   if (result.truncated) parts.push('Output melebihi batas dan dipotong.');
   parts.push(`exit_code: ${result.exitCode === null ? '-' : result.exitCode}`);
 
-  if (result.exitCode === 0) {
-    const syncNote = await importProjectFromWorkdir(before, parsed.module);
+  // The bundled batch helper reserves exit 3 for a committed mixed batch.
+  const partial = parsed.module === 'cstl_translate.batch' && ['apply', 'write'].includes(parsed.args[0])
+    && result.exitCode === 3 && /^applied [1-9]\d* of \d+; rejected [1-9]\d*\s*$/m.test(result.stdout);
+  if (!result.timedOut && (result.exitCode === 0 || partial)) {
+    if (partial) parts.push('Sebagian baris ditolak. Hanya baris yang diterima disinkronkan.');
+    const syncNote = await importProjectFromWorkdir(projectId, before, parsed.module);
     if (syncNote) parts.push(`sinkronisasi proyek: ${syncNote}`);
     else parts.push('sinkronisasi proyek: tidak ada perubahan pada project.copas');
   }
@@ -367,33 +455,96 @@ export async function readSkillFileForAgent(skillRef: string, relPath: string): 
   return readSkillFileText(String(skillRef || '').trim(), String(relPath || '').trim());
 }
 
-export async function readSkillWorkFile(relPath: unknown, maxChars: unknown = 12000): Promise<string> {
+export async function readSkillWorkFile(relPath: unknown, maxChars: unknown = 12000, offset: unknown = 0): Promise<string> {
   if (!skillCodeToolsAvailable()) throw new Error(skillCodeToolsUnavailableReason());
   const clean = sanitizeWorkRelPath(relPath);
-  const text = await nativeReadStorageText(workPath(clean));
-  if (text === null) throw new Error(`File kerja "${clean}" belum ada. Jalankan helper Copas dulu atau periksa path.`);
-  const limit = Math.max(500, Math.min(40000, Math.trunc(Number(maxChars)) || 12000));
-  return text.length > limit
-    ? `${text.slice(0, limit)}\n…(terpotong, ${text.length - limit} karakter lagi; baca dengan max_chars lebih besar atau pecah file)`
-    : text;
+  const project = state.currentProjectId;
+  if (!project) throw new Error('Buka proyek sebelum membaca file kerja.');
+  const path = workPath(clean);
+  const text = await withSkillWork(project, () => nativeReadStorageText(path));
+  if (project !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
+  if (text === null) throw new Error('File kerja belum ada: ' + clean);
+  const start = Number(offset);
+  if (!Number.isSafeInteger(start) || start < 0 || start > text.length) {
+    throw new Error('Offset harus berupa bilangan bulat antara 0 dan ' + text.length + '.');
+  }
+  const limit = Math.max(1, Math.min(40000, Math.trunc(Number(maxChars)) || 12000));
+  let end = Math.min(text.length, start + limit);
+  // Keep a surrogate pair together when paging through Japanese text.
+  if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end += limit === 1 ? 1 : -1;
+  const part = text.slice(start, end);
+  return end === text.length ? part : part + '\n…(next_offset=' + end + ', total=' + text.length + ')';
 }
 
-export async function writeSkillWorkFile(relPath: unknown, content: unknown): Promise<string> {
+async function changeWorkFile(
+  relPath: unknown,
+  change: (path: string) => Promise<{ text: string; count: number }>,
+  onArtifact?: HarnessArtifactHandler,
+): Promise<string> {
   if (!skillCodeToolsAvailable()) throw new Error(skillCodeToolsUnavailableReason());
+  const project = state.currentProjectId;
+  if (!project) throw new Error('Buka proyek sebelum mengubah file kerja.');
   const clean = sanitizeWorkRelPath(relPath);
-  if (clean === PROJECT_WORK_FILE) {
-    throw new Error(`Jangan menulis ${PROJECT_WORK_FILE} langsung; ubah lewat perintah copas_translate agar tersinkron aman.`);
+  if (clean.toLowerCase().replace(/[. ]+$/, '') === PROJECT_WORK_FILE) {
+    throw new Error('Jangan menulis project.copas langsung; gunakan copas_translate.');
   }
-  const text = String(content ?? '');
-  if (text.length > MAX_WORK_FILE_CHARS) {
-    throw new Error(`Isi file terlalu besar (${text.length} karakter, maks ${MAX_WORK_FILE_CHARS}).`);
-  }
-  const ok = await nativeWriteStorageText(workPath(clean), text);
-  if (!ok) throw new Error(`Gagal menulis file kerja "${clean}".`);
-  logDecision({
-    actor: 'skill',
-    type: 'skill_work_write',
-    summary: `Menulis file kerja ${clean} (${text.length} karakter).`,
+  const path = workPath(clean);
+  return withSkillWork(project, async () => {
+    if (project !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
+    const { text, count } = await change(path);
+    if (text.length > MAX_WORK_FILE_CHARS) throw new Error('Isi file terlalu besar (maks ' + MAX_WORK_FILE_CHARS + ' karakter).');
+    if (project !== state.currentProjectId) throw new Error('Proyek sudah berubah.');
+    if (!await nativeWriteStorageText(path, text)) throw new Error('Gagal menyimpan file kerja ' + clean);
+    if (project !== state.currentProjectId) throw new Error('Proyek berubah setelah file disimpan.');
+    const summary = count
+      ? 'File kerja "' + clean + '" diedit (' + count + ' penggantian, ' + text.length + ' karakter).'
+      : 'File kerja "' + clean + '" ditulis (' + text.length + ' karakter).';
+    logDecision({ actor: 'skill', type: count ? 'skill_work_edit' : 'skill_work_write', summary });
+    if (/\.md$/i.test(clean)) onArtifact?.({ kind: 'markdown', name: clean, content: text, edited: count > 0 });
+    return summary;
   });
-  return `File kerja "${clean}" ditulis (${text.length} karakter).`;
+}
+
+export async function writeSkillWorkFile(
+  relPath: unknown,
+  content: unknown,
+  onArtifact?: HarnessArtifactHandler,
+): Promise<string> {
+  return changeWorkFile(relPath, async () => ({ text: String(content ?? ''), count: 0 }), onArtifact);
+}
+
+export async function editSkillWorkFile(
+  relPath: unknown,
+  oldText: unknown,
+  newText: unknown,
+  replaceAll: unknown = false,
+  onArtifact?: HarnessArtifactHandler,
+): Promise<string> {
+  if (typeof oldText !== 'string' || !oldText.length || typeof newText !== 'string') {
+    throw new Error('old_text wajib berupa teks yang tidak kosong dan new_text wajib berupa teks.');
+  }
+  if (typeof replaceAll !== 'boolean') throw new Error('replace_all harus true atau false.');
+  return changeWorkFile(relPath, async path => {
+    const source = await nativeReadStorageText(path);
+    if (source === null) throw new Error('File belum ada. Gunakan writeSkillWorkFile untuk membuatnya.');
+    // Accept LF from the model for a Windows document. Leave unrelated bytes alone.
+    const newline = source.match(/\r?\n/)?.[0] ?? '\n';
+    const before = oldText.replace(/\r?\n/g, newline);
+    const after = newText.replace(/\r?\n/g, newline);
+    if (before === after) throw new Error('Teks pengganti sama dengan teks asal.');
+    const first = source.indexOf(before);
+    if (first < 0) throw new Error('old_text tidak ditemukan. Baca ulang file dengan readSkillWorkFile.');
+    if (!replaceAll && source.indexOf(before, first + 1) >= 0) {
+      throw new Error('old_text tidak unik. Sertakan konteks di sekitarnya atau gunakan replace_all=true.');
+    }
+    let count = 1;
+    if (replaceAll) {
+      for (let i = source.indexOf(before, first + before.length); i >= 0; i = source.indexOf(before, i + before.length)) count++;
+    }
+    if (source.length + count * (after.length - before.length) > MAX_WORK_FILE_CHARS) {
+      throw new Error('Hasil edit melebihi ' + MAX_WORK_FILE_CHARS + ' karakter.');
+    }
+    // Callback keeps $&, $1 and other replacement patterns literal.
+    return { text: source.replaceAll(before, () => after), count };
+  }, onArtifact);
 }

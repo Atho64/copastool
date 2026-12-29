@@ -14,6 +14,8 @@ Use this workflow when translating or polishing large VNs concurrently across in
 
 ## Iron Rule: Subagents Never Touch `project.copas`
 
+In Mode H, write each uncertain option as `{"translation":"<complete target line>","note":"<reason>"}`. Keep explanations outside the translation. Workers can suggest a key in `chosen`. Only the human reviewer can approve a line for locking.
+
 `batch write` / `polish write` / `batch apply` perform locked read-modify-write of `project.copas`. Parallel workers only write their assigned `trans_<N>.jsonl` (or `polished_<N>.jsonl`) + `newterms_<N>.txt`. The coordinator validates and writes serially.
 
 ```

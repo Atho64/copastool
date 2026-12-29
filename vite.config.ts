@@ -1,13 +1,42 @@
 import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
-import { readFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
+import { createHash } from 'crypto';
 
 // Single source of truth for the app version: package.json.
 // `npm run version:check` (also enforced in CI) keeps tauri.conf.json, Cargo.toml
 // and the README badge in sync with it.
 const pkg = JSON.parse(readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf-8')) as { version: string };
 const APP_VERSION = `v${pkg.version}`;
+
+function sourceFiles(relativeDir: string): string[] {
+  const absoluteDir = path.resolve(import.meta.dirname, relativeDir);
+  return readdirSync(absoluteDir, { withFileTypes: true }).flatMap(entry => {
+    const relative = `${relativeDir}/${entry.name}`;
+    return entry.isDirectory() ? sourceFiles(relative) : entry.isFile() ? [relative] : [];
+  });
+}
+
+const APP_BUILD_ID = (() => {
+  const files = [
+    'index.html',
+    'styles.css',
+    'package.json',
+    'package-lock.json',
+    'vite.config.ts',
+    'src-tauri/Cargo.toml',
+    ...sourceFiles('src'),
+    ...sourceFiles('src-tauri/src'),
+    ...sourceFiles('builtin-skills'),
+  ].sort();
+  const hash = createHash('sha256');
+  for (const file of files) {
+    hash.update(file);
+    hash.update(readFileSync(path.resolve(import.meta.dirname, file)));
+  }
+  return hash.digest('hex').slice(0, 16);
+})();
 
 /** Replaces the __APP_VERSION__ placeholder in index.html (hero badge). */
 function htmlAppVersion(): Plugin {
@@ -24,6 +53,7 @@ export default defineConfig(() => ({
   clearScreen: false,
   define: {
     __APP_VERSION__: JSON.stringify(APP_VERSION),
+    __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
   },
   server: {
     port: 5173,

@@ -23,6 +23,38 @@ if (!existsSync(genDir)) {
 const pkgDir = join(genDir, 'app', 'src', 'main', 'java', 'com', 'copastool', 'app');
 mkdirSync(pkgDir, { recursive: true });
 
+// Keep the interpreter in the APK so installed skills work offline. Python
+// 3.11 also provides 32-bit ARM builds for the existing Android targets.
+function patchOnce(file, marker, pattern, replacement) {
+  const path = join(genDir, file);
+  const source = readFileSync(path, 'utf8');
+  if (source.includes(marker)) return;
+  const updated = source.replace(pattern, replacement);
+  if (updated === source) throw new Error(`Missing Android build hook in ${file}: ${marker}`);
+  writeFileSync(path, updated);
+}
+patchOnce('build.gradle.kts', 'com.chaquo.python:gradle:', /dependencies\s*\{/,
+  '$&\n        classpath("com.chaquo.python:gradle:16.1.0")');
+patchOnce('app/build.gradle.kts', 'id("com.chaquo.python")', /id\("com.android.application"\)/,
+  '$&\n    id("com.chaquo.python")');
+patchOnce('app/build.gradle.kts', 'chaquopy {', /\nandroid\s*\{/, `
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+        pyc { src = false }
+    }
+}
+android {`);
+// Tauri already supplies ABI filters per flavor. Adding them in defaultConfig
+// would package interpreters for CPUs without a matching Rust library.
+patchOnce('app/src/main/AndroidManifest.xml', '.SkillPythonProvider', /<\/application>/,
+  '    <provider android:name=".SkillPythonProvider" android:authorities="${applicationId}.skillpython" android:exported="false" android:process=":skills" />\n    </application>');
+const pyDir = join(genDir, 'app', 'src', 'main', 'python');
+mkdirSync(pyDir, { recursive: true });
+for (const [file, dir] of [['SkillPython.kt', pkgDir], ['copas_runner.py', pyDir]]) {
+  copyFileSync(join(root, 'src-tauri', 'android', file), join(dir, file));
+}
+
 // Clean legacy AiOverlay.kt if present in gen
 const legacyPath = join(pkgDir, 'AiOverlay.kt');
 if (existsSync(legacyPath)) {

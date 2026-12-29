@@ -23,6 +23,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
+#[cfg(desktop)]
+#[path = "mcp_remote.rs"]
+pub mod remote;
+
 type PendingSender = mpsc::Sender<Result<Value, String>>;
 
 static TOOLS: LazyLock<Mutex<Vec<Value>>> = LazyLock::new(|| Mutex::new(Vec::new()));
@@ -112,6 +116,9 @@ pub async fn mcp_bridge_status(window: WebviewWindow) -> Result<Value, String> {
 #[tauri::command]
 pub async fn mcp_bridge_register_tools(window: WebviewWindow, tools: Vec<Value>) -> Result<(), String> {
     crate::ensure_main_window(&window)?;
+    // A reloaded webview has lost the in-memory project sharing session.
+    #[cfg(desktop)]
+    remote::stop(None);
     let mut list = TOOLS.lock().map_err(|e| e.to_string())?;
     *list = tools;
     {
@@ -146,8 +153,18 @@ pub async fn mcp_bridge_respond(
     Ok(())
 }
 
-fn call_frontend(app: &AppHandle, name: &str, arguments: Value) -> Result<Value, String> {
+fn call_frontend(
+    app: &AppHandle,
+    name: &str,
+    arguments: Value,
+    remote_id: Option<&str>,
+) -> Result<Value, String> {
     let id = make_request_id();
+    // An event queued while the webview is suspended must not grant a new
+    // approval period after the HTTP request has already timed out.
+    let deadline = remote_id.map(|_| {
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64 + 80_000
+    });
     let (tx, rx) = mpsc::channel::<Result<Value, String>>();
     {
         let mut map = PENDING.lock().map_err(|e| e.to_string())?;
@@ -155,7 +172,10 @@ fn call_frontend(app: &AppHandle, name: &str, arguments: Value) -> Result<Value,
     }
     let emitted = app.emit(
         "mcp-tool-call",
-        json!({ "id": id, "name": name, "args": arguments }),
+        json!({
+            "id": id, "name": name, "args": arguments,
+            "remoteId": remote_id, "deadline": deadline
+        }),
     );
     if let Err(err) = emitted {
         if let Ok(mut map) = PENDING.lock() {
@@ -163,7 +183,8 @@ fn call_frontend(app: &AppHandle, name: &str, arguments: Value) -> Result<Value,
         }
         return Err(format!("Gagal mengirim event ke UI CopasTool: {}", err));
     }
-    match rx.recv_timeout(Duration::from_secs(300)) {
+    let timeout = if remote_id.is_some() { 90 } else { 300 };
+    match rx.recv_timeout(Duration::from_secs(timeout)) {
         Ok(result) => result,
         Err(_) => {
             if let Ok(mut map) = PENDING.lock() {
@@ -326,7 +347,7 @@ pub fn start_headless(app: AppHandle) {
             }
             let tools = tools_snapshot();
             let mut call_tool = |name: &str, arguments: Value| -> Result<Value, String> {
-                call_frontend(&app, name, arguments)
+                call_frontend(&app, name, arguments, None)
             };
             if let Some(resp) = handle_rpc_message(&msg, &tools, &mut call_tool) {
                 write_response(&mut writer, &resp);

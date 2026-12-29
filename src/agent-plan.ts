@@ -3,6 +3,7 @@
 // completePlan, and it renders as a live checklist. Steering queues user messages
 // typed mid-run and injects them after the current turn.
 
+import { t } from './i18n';
 import { ui } from './state';
 
 // Side-channel so ai-agent's buildSystemPrompt can include the plan section
@@ -24,6 +25,14 @@ export function isAgentRunning(): boolean {
 
 export function setAgentRunning(running: boolean): void {
   agentRunning = running;
+  if (typeof document === 'undefined') return;
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    '#btnAgentNewSession, #btnAgentClear, #btnBackToDashboard, #agentSessionsList button',
+  )) {
+    button.disabled = running;
+  }
+  const hint = document.getElementById('agentSessionLock');
+  if (hint) hint.hidden = !running;
 }
 
 export interface PlanStep {
@@ -63,7 +72,8 @@ function renderPlan(): void {
   el.innerHTML = '';
   const title = document.createElement('div');
   title.className = 'agent-plan-title';
-  title.textContent = 'Rencana';
+  title.dataset.chatLabel = 'Rencana';
+  title.textContent = t('Rencana');
   el.appendChild(title);
   const list = document.createElement('div');
   list.className = 'agent-plan-steps';
@@ -131,11 +141,16 @@ export function toolCompletePlan(): string {
 /** Current plan as compact text for the system prompt (keeps the model aware across turns). */
 export function getPlanPromptSection(): string {
   if (!plan || plan.settled) return '';
+  return '\n\n## RENCANA AKTIF (update dengan updatePlanStep tiap ganti langkah)\n' + planTranscript();
+}
+
+export function planTranscript(): string {
+  if (!plan) return '';
   const lines = plan.steps.map((s, i) => {
     const mark = s.status === 'done' ? '[x]' : s.status === 'active' ? '[~]' : '[ ]';
     return `${mark} ${i + 1}. ${s.text}`;
   });
-  return `\n\n## RENCANA AKTIF (update dengan updatePlanStep tiap ganti langkah)\n${lines.join('\n')}`;
+  return lines.join('\n');
 }
 
 interface SteeringEntry {

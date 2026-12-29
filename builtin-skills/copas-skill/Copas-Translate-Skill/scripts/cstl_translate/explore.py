@@ -27,6 +27,10 @@ from .helpers import has_cjk, latin_boundary_search, normalize_apostrophes
 _TAGS = re.compile(r"<[^<>\r\n]*>|\[[^\]\r\n]*\]|\{[^{}\r\n]+\}")
 _MYSTERY_RE = re.compile(r"^[?？・…\s]+$|^(?:謎の|見知らぬ|？？？)|^(?:少年|少女|男|女|男子生徒|女子生徒|声|アナウンス|教師|店員)$")
 
+def _table_cell(value: object) -> str:
+    return str(value or "").replace("|", "\\|")
+
+
 # Japanese 1st / 2nd person & register heuristics
 _JP_1P_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("俺様", re.compile(r"俺様")),
@@ -571,7 +575,7 @@ def format_scan_markdown(rep: dict) -> str:
         for cb in rep["callbacks"][:15]:
             nums = ", ".join(f"#{n}" for n in cb["line_nums"][:6])
             fs = ", ".join(f"`{f}`" for f in cb["files"][:4])
-            out.append(f"| {nums} | {fs} | {cb['quote'].replace('|', '\\|')} |")
+            out.append(f"| {nums} | {fs} | {_table_cell(cb['quote'])} |")
 
     amb = rep["ambiguities"]
     if any(amb.values()):
@@ -1097,7 +1101,7 @@ def merge_exploration(
         voice_txt = "; ".join(c["voices"][:2])
         if c["pronouns_src"]:
             voice_txt = (voice_txt + f" (`{', '.join(sorted(c['pronouns_src']))}`)").strip()
-        md.append(f"| {nm} | **{c['render']}** | {c['gender'] or '—'} | {role_txt.replace('|', '\\|') or '—'} | {voice_txt.replace('|', '\\|') or '—'} |")
+        md.append(f"| {nm} | **{c['render']}** | {c['gender'] or '—'} | {_table_cell(role_txt) or '—'} | {_table_cell(voice_txt) or '—'} |")
 
     md += [
         "",
@@ -1129,7 +1133,7 @@ def merge_exploration(
         ]
         for src, tm in all_terms.items():
             dst = f"`{src}` (keep source)" if tm.get("keep_source") else str(tm.get("dst") or "")
-            md.append(f"| `{src}` | {dst} | {tm.get('category', 'term')} | {str(tm.get('note') or '').replace('|', '\\|')} |")
+            md.append(f"| `{src}` | {dst} | {tm.get('category', 'term')} | {_table_cell(tm.get('note'))} |")
 
     if callback_index:
         md += [
@@ -1140,7 +1144,7 @@ def merge_exploration(
         ]
         for cb in callback_index[:25]:
             lns = ", ".join(f"#{n}" for n in (cb.get("line_nums") or [])[:8])
-            md.append(f"| {lns} | {str(cb.get('quote') or '').replace('|', '\\|')[:90]} | {str(cb.get('note') or '').replace('|', '\\|')} |")
+            md.append(f"| {lns} | {_table_cell(cb.get('quote'))[:90]} | {_table_cell(cb.get('note'))} |")
 
     md += [
         "",

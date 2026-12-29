@@ -1,6 +1,6 @@
 // Android Storage Access Framework helpers exposed by the native WebView bridge.
 
-type AndroidTreeFile = { name: string; relativePath: string; documentId: string };
+type AndroidTreeFile = { name: string; relativePath: string; documentId: string; size?: number };
 type PendingFolderIo = { resolve: (result: string) => void; reject: (error: Error) => void; timeout: number };
 
 function androidBridge(): any | null {
@@ -164,6 +164,7 @@ export async function readAndroidTreeFile(uri: string, documentId: string): Prom
 export async function pickAndroidFolderFiles(
   extensions?: readonly string[],
   onProgress?: (current: number, total: number) => void,
+  maxFileBytes?: number,
 ): Promise<File[] | null> {
   if (!isAndroidNativeApp()) return null;
   const treeUri = await pickAndroidFolder('import');
@@ -176,6 +177,9 @@ export async function pickAndroidFolderFiles(
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     onProgress?.(i + 1, entries.length);
+    if (maxFileBytes && entry.size && entry.size > maxFileBytes) {
+      throw new Error(`${entry.relativePath} exceeds the skill file size limit.`);
+    }
     const bytes = base64ToBytes(await readAndroidTreeFile(treeUri, entry.documentId));
     const file = new File([bytes], entry.name);
     Object.defineProperty(file, 'webkitRelativePath', { value: entry.relativePath });

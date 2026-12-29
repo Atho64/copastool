@@ -120,9 +120,14 @@ def human_locked(d: dict, data: dict | None = None) -> set[int]:
     out = {int(k) for k in (d.get("human_locked") or {})}
     if data:
         for ln in data.get("lines", []):
-            if ln.get("_human_locked") and "line_num" in ln:
+            if (ln.get("human_locked") or ln.get("_human_locked")) and "line_num" in ln:
                 out.add(int(ln["line_num"]))
     return out
+
+
+def project_locks(project: str, d: dict) -> set[int]:
+    from .cstl_io import load_cstl
+    return human_locked(d, load_cstl(project) if os.path.isfile(project) else None)
 
 
 def lock_human_lines(project: str, line_nums: list[int] | set[int], *, note: str = "human-authored", unlock: bool = False) -> int:
@@ -341,7 +346,7 @@ def card(project: str, lo: int | None = None, hi: int | None = None) -> str:
         for lk in ("max_line_chars", "max_lines_per_box", "max_cp932_bytes", "cp932_safe"):
             if lk in lim and lim[lk] is not None and lim[lk] is not False:
                 L.append(f"- `{lk}`: {lim[lk]}")
-    hl_in = sorted(n for n in human_locked(d) if inr(n))
+    hl_in = sorted(n for n in project_locks(project, d) if inr(n))
     if hl_in:
         preview_hl = ", ".join(f"#{n}" for n in hl_in[:25]) + (" ..." if len(hl_in) > 25 else "")
         L.append(f"## Human-Locked Lines (do NOT alter or overwrite: {len(hl_in)} line(s))")
@@ -421,7 +426,7 @@ def main(argv=None):
         if cv.get("mode"):
             c_str += f"(mode={cv['mode']}" + (f",by={cv['approved_by']}" if cv.get("approved_by") else "") + (",100%" if cv.get("explored_100pct") else "") + ")"
         lim_str = f", limits {lim}" if lim else ""
-        hl_cnt = len(human_locked(d))
+        hl_cnt = len(project_locks(a.project, d))
         hl_str = f", human_locked {hl_cnt}" if hl_cnt else ""
         print(f"conventions {c_str}{lim_str}{hl_str}, settled {len(d['settled'])}, errata {len(d['errata'])}, token_exceptions "
               f"{len(token_exceptions(d))}, lint {len(d['lint'])}, provenance lines {len(history(a.project))}")

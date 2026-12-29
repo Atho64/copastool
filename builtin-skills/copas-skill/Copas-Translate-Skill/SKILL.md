@@ -169,8 +169,12 @@ See [references/parallel_translation.md](references/parallel_translation.md). `b
 <PFX> -m cstl_translate.copilot checkpoint work/project.copas --par-dir work/par_w1 --out work/WAVE_1.md
 # After user sign-off in Mode H (or directly after dry-run conflict check in Mode A/C):
 <PFX> -m cstl_translate.glossary merge-newterms --locked work/glossary.locked.json work/par_w1/newterms_*.txt --apply --inject work/project.copas
+# Mode H only. Resolve only explicit human decisions after reviewing the final wording.
+<PFX> -m cstl_translate.copilot resolve work/project.copas work/HUMAN_QUESTIONS.md --dry-run
 <PFX> -m cstl_translate.copilot resolve work/project.copas work/HUMAN_QUESTIONS.md
 ```
+For human review, each option must contain the complete target line in `translation`. Put reasoning in `note`. A worker's `chosen` value is advisory. Leave every **Decision** pending until the user explicitly selects a translation. Approval to continue a wave does not approve individual lines. See [human review](references/human_copilot.md).
+
 Use a fresh `--out-dir` / `--par-dir` per wave (`work/par_w1`, `work/par_w2`, ...) so previous waves' `newterms_*.txt` do not re-appear in later checkpoints. Watch live worker progress anytime with `progress work/project.copas --once | --watch | --line | --serve 8765 --open`.
 
 ---

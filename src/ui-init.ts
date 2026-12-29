@@ -48,6 +48,8 @@ import {
 import { isFolderBackupSupported, backupAllToFolder, openFolderRestorePicker } from './folder-backup';
 import { getStandardPromptHeaderForFormat } from './ai-format';
 import { initHarnessUI } from './harness-ui';
+import { getFocusedSubagentRunId, initAgentWorkspaceUI } from './agent-workspace-ui';
+import { abortSubagentRun, steerSubagentRun } from './agent-subagent';
 
 function standardPrompt(template: string, format: string): string {
   const english = template === 'english' || template === 'english-kagikakko';
@@ -443,7 +445,10 @@ export function bindEvents(): void {
     select.addEventListener('change', () => setLang(select.value as UiLang));
   }
   syncLangSelects();
-  onLangChange(syncLangSelects);
+  onLangChange(() => {
+    syncLangSelects();
+    if (state.currentProjectId) void import('./ai-agent').then(m => m.refreshChatLanguage());
+  });
 
   const paletteSel = document.getElementById('paletteSelect');
   if (paletteSel) {
@@ -1270,7 +1275,7 @@ if (ui.settingsCheckSimilarity) {
   }
 
   ui.btnAgentClear?.addEventListener('click', async () => {
-    if (!await cstlConfirm('Hapus semua riwayat chat untuk proyek ini?', { danger: true, title: 'Hapus Riwayat Chat' })) return;
+    if (!await cstlConfirm('Hapus sesi ini beserta riwayat subagent?', { danger: true, title: 'Hapus Riwayat Chat' })) return;
     const { clearChatHistory } = await import('./ai-agent');
     clearChatHistory();
   });
@@ -1372,12 +1377,22 @@ if (ui.settingsCheckSimilarity) {
     const text = input.value.trim();
     if (!text) return;
 
-    // Lazy session: the run needs a named session slot.
-    import('./ai-agent').then(m => m.ensureActiveSession()).catch(() => {});
-
-    // A subagent question is waiting: forward the typed text as the answer, ahead
-    // of steering (the agent is explicitly blocked on it).
     const subagentMod = await import('./agent-subagent');
+    const focusedRunId = getFocusedSubagentRunId();
+    if (focusedRunId) {
+      const run = subagentMod.listSubagentRuns().find(item => item.id === focusedRunId);
+      const question = run?.entries.find(entry => entry.questionId && !entry.answer);
+      if (question?.questionId) {
+        input.value = '';
+        subagentMod.resolveSubagentQuestion(question.questionId, text);
+      } else if (steerSubagentRun(focusedRunId, text)) {
+        input.value = '';
+      }
+      return;
+    }
+
+    // A main-agent question is waiting: forward the typed text as the answer, ahead
+    // of steering (the agent is explicitly blocked on it).
     if (subagentMod.hasPendingSubagentQuestion()) {
       const card = ui.agentChatHistory?.querySelector('.agent-question-card:not([data-answered])') as HTMLElement | null;
       input.value = '';
@@ -1399,6 +1414,7 @@ if (ui.settingsCheckSimilarity) {
     if (steerMod.isAgentRunning()) {
       input.value = '';
       if (steerMod.queueSteerMessage(text)) {
+        (await import('./ai-agent')).recordSteering(text);
         const historyEl = ui.agentChatHistory as HTMLElement;
         const steerDiv = document.createElement('div');
         steerDiv.className = 'agent-msg user agent-steer';
@@ -1412,19 +1428,22 @@ if (ui.settingsCheckSimilarity) {
     input.value = '';
 
     const historyEl = ui.agentChatHistory as HTMLElement;
+    historyEl.querySelector('.agent-welcome')?.remove();
     const userDiv = document.createElement('div');
     userDiv.className = 'agent-msg user';
     userDiv.textContent = text;
     historyEl.appendChild(userDiv);
     historyEl.scrollTop = historyEl.scrollHeight;
 
-    const respDiv = document.createElement('div');
+    let respDiv = document.createElement('div');
     respDiv.className = 'agent-msg system';
     respDiv.textContent = 'Agent is thinking...';
     historyEl.appendChild(respDiv);
     historyEl.scrollTop = historyEl.scrollHeight;
 
-    const sendAgentMessage = (await import('./ai-agent')).sendAgentMessage;
+    const agentMod = await import('./ai-agent');
+    agentMod.ensureActiveSession();
+    const sendAgentMessage = agentMod.sendAgentMessage;
     const { setAgentMessageHtml, createStreamThrottle } = await import('./ai-agent');
 
     // The input stays ENABLED while the agent runs: typing mid-run queues a
@@ -1436,12 +1455,63 @@ if (ui.settingsCheckSimilarity) {
     import('./harness-ui').then(m => m.renderHarnessPanel()).catch(() => {});
 
     const paint = createStreamThrottle();
+    const thinkingPaint = createStreamThrottle();
+    let thinkingBody: HTMLElement | null = null;
+    let latestThinking = '';
+    const finishThinking = () => {
+      thinkingPaint.cancel();
+      if (thinkingBody) thinkingBody.textContent = latestThinking;
+      thinkingBody = null;
+      latestThinking = '';
+    };
 
     try {
       await sendAgentMessage(text, (msg, role, meta) => {
+        // A tool may have appended a plan or question after the status placeholder.
+        if (respDiv.parentNode === historyEl && respDiv.nextElementSibling && respDiv.classList.contains('system')) {
+          historyEl.appendChild(respDiv);
+        }
+        if (meta?.thinking) {
+          latestThinking = msg;
+          if (!thinkingBody) {
+            const { details, body } = agentMod.createThinkingPanel();
+            details.open = false;
+            thinkingBody = body;
+            historyEl.insertBefore(details, respDiv);
+          }
+          thinkingPaint(() => {
+            if (thinkingBody) thinkingBody.textContent = latestThinking;
+            historyEl.scrollTop = historyEl.scrollHeight;
+          });
+          return;
+        }
+        // Commit this entry before the next status or model turn reuses the live bubble.
+        if (meta?.artifact || meta?.comment || meta?.toolActivity) {
+          paint.cancel();
+          finishThinking();
+          if (meta.toolActivity) {
+            respDiv.className = 'agent-msg system agent-tool-activity';
+            respDiv.textContent = msg;
+          } else {
+            respDiv.className = `agent-msg ${role}`;
+            setAgentMessageHtml(respDiv, msg, false, meta.artifact);
+          }
+          respDiv = document.createElement('div');
+          respDiv.className = 'agent-msg system';
+          respDiv.textContent = 'Memproses...';
+          historyEl.appendChild(respDiv);
+          historyEl.scrollTop = historyEl.scrollHeight;
+          return;
+        }
         respDiv.className = `agent-msg ${role}`;
+        if (!meta?.streaming) {
+          paint.cancel();
+          setAgentMessageHtml(respDiv, msg, false);
+          historyEl.scrollTop = historyEl.scrollHeight;
+          return;
+        }
         paint(() => {
-          setAgentMessageHtml(respDiv, msg, !!meta?.streaming);
+          setAgentMessageHtml(respDiv, msg, true);
           historyEl.scrollTop = historyEl.scrollHeight;
         });
       });
@@ -1455,6 +1525,8 @@ if (ui.settingsCheckSimilarity) {
         ? 'Dibatalkan.'
         : `Error: ${e.message}`;
     } finally {
+      paint.cancel();
+      finishThinking();
       if (sendBtn) sendBtn.disabled = false;
       if (stopBtn) stopBtn.style.display = 'none';
       input.focus();
@@ -1462,6 +1534,8 @@ if (ui.settingsCheckSimilarity) {
       import('./harness-ui').then(m => m.renderHarnessPanel()).catch(() => {});
     }
   };
+
+  initAgentWorkspaceUI();
 
   // Clickable [line N] references in agent messages jump to the preview line.
   if (ui.agentChatHistory) {
@@ -1479,6 +1553,8 @@ if (ui.settingsCheckSimilarity) {
   // Stop aborts every in-flight AI request and cancels RPM/backoff waits; the
   // catch above turns that into a "Dibatalkan" notice and restores input.
   ui.btnAgentStop?.addEventListener('click', () => {
+    const focusedRunId = getFocusedSubagentRunId();
+    if (focusedRunId && abortSubagentRun(focusedRunId)) return;
     import('./ai-client').then(m => m.abortActiveRequests());
   });
   ui.agentInput?.addEventListener('keydown', (e: Event) => {

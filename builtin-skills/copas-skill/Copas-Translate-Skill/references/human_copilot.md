@@ -24,15 +24,29 @@ After the user confirms or adjusts the wave's new terms and answers `HUMAN_QUEST
 
 ## 2. Wordplay, lyric, and nuance triage (`questions` -> `resolve`)
 
-Parallel `bundle_<N>.md` packets instruct workers to log puns, cultural jokes, song lyrics, or ambiguous lines to `uncertain_<N>.jsonl` with 2-3 target options (`A`, `B`, `C`).
+Workers log uncertain lines in `uncertain_<N>.jsonl`. Give each option a complete, ready-to-use translation with all dialogue, punctuation and control tags intact. Keep reasoning in `note` or `question`.
+
+```json
+{"line_num":114,"question":"Which greeting fits?","options":{"A":{"translation":"Selamat pagi!","note":"Formal"},"B":{"translation":"Pagi!","note":"Casual"}},"chosen":"A"}
+```
+
+`chosen` records a recommendation. All decisions start as `pending`. Leave them pending until the user explicitly reviews a line. Approval to proceed with a wave or merge glossary terms does not authorize locking any lines.
+
+- Use a **Translation** key such as `B` to apply the complete wording. Plain string options from older workers are notes only.
+- Use `keep` to lock the current translation or `text: Selamat pagi!` to supply the complete final line.
+- Use `pending` or `skip` to leave a line editable. Never paste rationale into the translation field.
+- Regenerate older prefilled or stale worksheets from the wave's uncertain files and review again. If validation fails, correct the reported rows before retrying. Never work around a lock with a different tool.
 
 ```bash
 # Compile uncertain_*.jsonl into one Markdown file with neighbor context
 <PFX> -m cstl_translate.copilot questions work/project.copas --out work/HUMAN_QUESTIONS.md
 
-# Edit `- **Decision**:` in HUMAN_QUESTIONS.md (pick `B`, or write your own line directly), then apply:
+# Set only the decisions the user explicitly approved. Validate before applying.
+<PFX> -m cstl_translate.copilot resolve work/project.copas work/HUMAN_QUESTIONS.md --dry-run
 <PFX> -m cstl_translate.copilot resolve work/project.copas work/HUMAN_QUESTIONS.md
 ```
+
+In CopasTool, check the exact text in Chat and choose **Apply and lock**. Cancel to leave the project unchanged. The standalone CLI applies explicit decisions directly.
 
 ## 3. Markdown scene worksheets (`export-sheet` -> `import-sheet`)
 

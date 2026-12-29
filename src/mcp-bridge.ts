@@ -14,6 +14,7 @@ import {
   type NativeMcpRuntimeInfo,
 } from './native-harness';
 import { MCP_TOOL_SCHEMAS, executeMcpTool } from './mcp-tools';
+import { remoteAccess } from './mcp-remote';
 import { logDecision } from './harness-state';
 
 const MCP_ENABLED_KEY = 'cstl_mcp_enabled';
@@ -63,7 +64,7 @@ async function ensureToolCallListener(): Promise<void> {
   // at runtime so the browser/PWA bundle remains loadable.
   listenerPromise = (async () => {
     const eventMod = await import('@tauri-apps/api/event');
-    type ToolCallPayload = { id?: unknown; name?: unknown; args?: unknown };
+    type ToolCallPayload = { id?: unknown; name?: unknown; args?: unknown; remoteId?: unknown; deadline?: unknown };
     await eventMod.listen<ToolCallPayload>('mcp-tool-call', (event) => {
       void (async () => {
         const payload = event.payload || {};
@@ -71,7 +72,9 @@ async function ensureToolCallListener(): Promise<void> {
         const name = typeof payload.name === 'string' ? payload.name : '';
         if (!id || !name) return;
         try {
-          const result = await executeMcpTool(name, payload.args);
+          const remote = payload.remoteId == null ? undefined : remoteAccess(payload.remoteId, payload.deadline);
+          const result = await executeMcpTool(name, payload.args, remote);
+          if (remote?.cancelled()) throw new Error('Sharing stopped or request expired.');
           await nativeMcpRespond(id, true, result, null);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);

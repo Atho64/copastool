@@ -18,6 +18,8 @@ import { escapeStoredNewlines } from './string-utils';
 import { appendProjectLog, updateStreamingLog, finishStreamingLog } from './logging';
 import { chatCompletionText, abortActiveRequests } from './ai-client';
 import { getDisplayOrderedLines } from './selection';
+import { fetchModelCatalog } from './model-catalog';
+import type { ModelInfo } from './model-catalog';
 
 const API_STORAGE_KEY = 'cstl_api_settings';
 
@@ -114,6 +116,16 @@ export function onOpenApiSettings(): void {
   if (ui.apiModelSelect) (ui.apiModelSelect as HTMLSelectElement).style.display = 'none';
   if (ui.apiModelInput) (ui.apiModelInput as HTMLInputElement).style.display = '';
   if (ui.apiModelFetchStatus) (ui.apiModelFetchStatus as HTMLElement).style.display = 'none';
+  const modelSearch = document.getElementById('apiModelSearchInput') as HTMLInputElement | null;
+  if (modelSearch) {
+    modelSearch.value = '';
+    modelSearch.style.display = 'none';
+  }
+  const modelDetails = document.getElementById('apiModelDetails');
+  if (modelDetails) {
+    modelDetails.textContent = '';
+    modelDetails.style.display = 'none';
+  }
   if (ui.apiTemperatureInput) (ui.apiTemperatureInput as HTMLInputElement).value = String(state.aiTemperature ?? 1.0);
   if (ui.apiTopPInput) (ui.apiTopPInput as HTMLInputElement).value = String(state.aiTopP ?? 1.0);
   if (ui.apiMaxTokensInput) (ui.apiMaxTokensInput as HTMLInputElement).value = String(state.aiMaxTokens ?? 8192);
@@ -288,28 +300,94 @@ export function onDeleteProfile(): void {
   flashHint(`Profil "${name}" dihapus.`);
 }
 
-function appendQueryParams(rawUrl: string, values: Record<string, string>, overwrite = false): string {
-  const hashIndex = rawUrl.indexOf('#');
-  const hash = hashIndex >= 0 ? rawUrl.slice(hashIndex) : '';
-  const withoutHash = hashIndex >= 0 ? rawUrl.slice(0, hashIndex) : rawUrl;
-  const queryIndex = withoutHash.indexOf('?');
-  const base = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
-  const params = new URLSearchParams(queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : '');
-  for (const [key, value] of Object.entries(values)) {
-    if (overwrite || !params.has(key)) params.set(key, value);
+let fetchedModels: ModelInfo[] = [];
+
+function formatTokenCount(value: number): string {
+  if (value >= 1_000_000) return (value / 1_000_000).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + 'M';
+  if (value >= 1_000) return (value / 1_000).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + 'K';
+  return String(value);
+}
+
+function renderModelDetails(model: ModelInfo | null): void {
+  const details = document.getElementById('apiModelDetails');
+  if (!details) return;
+  if (!model) {
+    details.textContent = '';
+    details.style.display = 'none';
+    return;
   }
-  const query = params.toString();
-  return base + (query ? `?${query}` : '') + hash;
+  const lines = [model.name, 'ID: ' + model.id];
+  if (model.description) lines.push(model.description);
+  lines.push('Provider: ' + model.provider);
+  if (model.ownedBy) lines.push('Pemilik: ' + model.ownedBy);
+  if (model.created !== null) lines.push('Dibuat: ' + new Date(model.created * 1000).toISOString().slice(0, 10));
+  if (model.contextWindow !== null) lines.push('Konteks: ' + model.contextWindow.toLocaleString('id-ID') + ' token');
+  if (model.maxOutputTokens !== null) lines.push('Output maksimum: ' + model.maxOutputTokens.toLocaleString('id-ID') + ' token');
+  if (model.inputModalities.length) lines.push('Input: ' + model.inputModalities.join(', '));
+  if (model.outputModalities.length) lines.push('Output: ' + model.outputModalities.join(', '));
+  lines.push('Reasoning: ' + (model.reasoning === null ? 'tidak diketahui' : model.reasoning ? 'ya' : 'tidak'));
+  if (model.supportedMethods.length) lines.push('Metode: ' + model.supportedMethods.join(', '));
+  if (model.pricing) {
+    const input = model.pricing.inputPerMillion === null ? 'tidak diketahui' : model.pricing.inputPerMillion.toLocaleString('id-ID', { maximumFractionDigits: 4 });
+    const output = model.pricing.outputPerMillion === null ? 'tidak diketahui' : model.pricing.outputPerMillion.toLocaleString('id-ID', { maximumFractionDigits: 4 });
+    lines.push('Harga per 1M token (' + model.pricing.currency + '): input ' + input + ', output ' + output);
+  }
+  details.textContent = lines.join('\n');
+  details.style.display = 'block';
+}
+
+function renderFetchedModels(): void {
+  const select = ui.apiModelSelect as HTMLSelectElement;
+  const modelInput = ui.apiModelInput as HTMLInputElement;
+  const statusEl = ui.apiModelFetchStatus as HTMLElement;
+  const search = document.getElementById('apiModelSearchInput') as HTMLInputElement | null;
+  const query = search?.value.trim().toLowerCase() || '';
+  const models = query
+    ? fetchedModels.filter(model => [
+      model.id,
+      model.name,
+      model.description,
+      model.provider,
+      model.ownedBy,
+      model.reasoning === null ? '' : model.reasoning ? 'reasoning thinking' : 'non-reasoning',
+      ...model.inputModalities,
+      ...model.outputModalities,
+      ...model.supportedMethods,
+    ].some(value => value?.toLowerCase().includes(query)))
+    : fetchedModels;
+  const selectedBeforeFilter = select.value || modelInput.value || state.aiModel;
+  select.textContent = '';
+  const manualOption = document.createElement('option');
+  manualOption.value = '';
+  manualOption.textContent = '-- Input model manual --';
+  select.appendChild(manualOption);
+  for (const model of models) {
+    const option = document.createElement('option');
+    option.value = model.id;
+    const facts = [];
+    if (model.contextWindow !== null) facts.push(formatTokenCount(model.contextWindow) + ' konteks');
+    if (model.maxOutputTokens !== null) facts.push(formatTokenCount(model.maxOutputTokens) + ' output');
+    option.textContent = model.name + (facts.length ? ' · ' + facts.join(' · ') : '');
+    select.appendChild(option);
+  }
+  select.value = models.some(model => model.id === selectedBeforeFilter) ? selectedBeforeFilter : '';
+  select.style.display = '';
+  modelInput.style.display = select.value ? 'none' : '';
+  renderModelDetails(fetchedModels.find(model => model.id === select.value) || null);
+  statusEl.textContent = query
+    ? models.length + ' dari ' + fetchedModels.length + ' model cocok.' + (models.length ? '' : ' Coba kata kunci lain atau input manual.')
+    : fetchedModels.length + ' model ditemukan.';
 }
 
 export async function onFetchModels(): Promise<void> {
-  const apiType = (ui.apiTypeSelect as HTMLSelectElement)?.value || state.aiApiType || 'openai';
+  const apiType = ((ui.apiTypeSelect as HTMLSelectElement)?.value || state.aiApiType || 'openai') as 'openai' | 'gemini' | 'anthropic';
   const apiKey = (ui.apiKeyInput as HTMLInputElement)?.value?.trim() || state.aiApiKey;
   const apiUrl = (ui.apiUrlInput as HTMLInputElement)?.value?.trim() || state.aiApiUrl;
   const btn = ui.btnFetchModels as HTMLButtonElement;
   const select = ui.apiModelSelect as HTMLSelectElement;
   const statusEl = ui.apiModelFetchStatus as HTMLElement;
   const modelInput = ui.apiModelInput as HTMLInputElement;
+  const search = document.getElementById('apiModelSearchInput') as HTMLInputElement | null;
 
   if (!apiKey) {
     statusEl.style.display = 'block';
@@ -320,85 +398,31 @@ export async function onFetchModels(): Promise<void> {
   btn.disabled = true;
   statusEl.style.display = 'block';
   statusEl.textContent = 'Mengambil daftar model...';
+  select.style.display = 'none';
+  modelInput.style.display = '';
+  if (search) search.style.display = 'none';
+  renderModelDetails(null);
 
   try {
-    let models: string[] = [];
-
-    if (apiType === 'gemini') {
-      const baseUrl = apiUrl || 'https://generativelanguage.googleapis.com/v1beta/models';
-      const url = appendQueryParams(baseUrl, { key: apiKey }, true);
-      const res = await fetch(url);
-      if (!res.ok) {
-        const detail = await res.text().catch(() => '');
-        throw new Error('Gemini API error ' + res.status + (detail ? ': ' + detail.slice(0, 200) : ''));
-      }
-      const data = await res.json();
-      const rawModels = Array.isArray(data.models) ? data.models : [];
-      models = rawModels
-        .filter((m: any) => m.supportedGenerationMethods?.includes('generateContent'))
-        .map((m: any) => (m.name?.replace('models/', '') || m.name))
-        .filter(Boolean)
-        .sort();
-    } else {
-      // OpenAI and Anthropic-compatible gateways usually expose GET /v1/models.
-      let url = apiUrl || 'https://api.openai.com/v1/models';
-      url = url.replace(/\/chat\/completions\/?$/, '');
-      url = url.replace(/\/messages\/?$/, '');
-      if (!url.endsWith('/models')) {
-        if (!url.endsWith('/')) url += '/';
-        url += 'models';
-      }
-      const res = await fetch(url, {
-        headers: {
-          'Authorization': 'Bearer ' + apiKey,
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-      });
-      if (!res.ok) {
-        const detail = await res.text().catch(() => '');
-        throw new Error('API error ' + res.status + (detail ? ': ' + detail.slice(0, 200) : ''));
-      }
-      const data = await res.json();
-      const rawModels = Array.isArray(data.data) ? data.data : [];
-      models = rawModels
-        .map((m: any) => (m.id || m.name))
-        .filter(Boolean)
-        .sort();
-    }
-
-    if (!models.length) {
-      statusEl.textContent = 'Tidak ada model yang ditemukan.';
-      select.style.display = 'none';
-      modelInput.style.display = '';
+    fetchedModels = await fetchModelCatalog({ apiType, apiKey, apiUrl });
+    if (!fetchedModels.length) {
+      statusEl.textContent = 'Tidak ada model yang ditemukan. Masukkan ID model secara manual.';
       return;
     }
-
-    select.textContent = '';
-    const defaultOpt = document.createElement('option');
-    defaultOpt.value = '';
-    defaultOpt.textContent = '-- Pilih model --';
-    select.appendChild(defaultOpt);
-    for (const m of models) {
-      const opt = document.createElement('option');
-      opt.value = m;
-      opt.textContent = m;
-      if (m === (modelInput.value || state.aiModel)) opt.selected = true;
-      select.appendChild(opt);
+    if (search) {
+      search.style.display = '';
+      search.oninput = renderFetchedModels;
     }
-
-    select.style.display = '';
-    modelInput.style.display = 'none';
-
     select.onchange = () => {
-      modelInput.value = select.value;
+      const selected = fetchedModels.find(model => model.id === select.value) || null;
+      if (selected) modelInput.value = selected.id;
+      modelInput.style.display = selected ? 'none' : '';
+      renderModelDetails(selected);
     };
-
-    statusEl.textContent = String(models.length) + ' model ditemukan.';
-  } catch (err: any) {
-    statusEl.textContent = 'Gagal: ' + err.message;
-    select.style.display = 'none';
-    modelInput.style.display = '';
+    renderFetchedModels();
+  } catch (err) {
+    statusEl.textContent = 'Gagal mengambil model: ' + (err instanceof Error ? err.message : String(err)) + '. Masukkan ID model secara manual.';
+    fetchedModels = [];
   } finally {
     btn.disabled = false;
   }

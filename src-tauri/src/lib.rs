@@ -328,7 +328,10 @@ pub fn run_mcp() {
 
 fn run_app(headless_mcp: bool) {
     mcp_bridge::set_headless_mode(headless_mcp);
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(skills::python_plugin());
+    builder
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -343,11 +346,16 @@ fn run_app(headless_mcp: bool) {
             native_list_dir,
             get_build_stamp,
             clear_webview_browsing_data,
+            skills::native_list_skill_work_files,
             skills::native_run_skill_tool,
             mcp_bridge::mcp_set_permission,
             mcp_bridge::mcp_bridge_status,
             mcp_bridge::mcp_bridge_register_tools,
-            mcp_bridge::mcp_bridge_respond
+            mcp_bridge::mcp_bridge_respond,
+            #[cfg(desktop)]
+            mcp_bridge::remote::remote_mcp_start,
+            #[cfg(desktop)]
+            mcp_bridge::remote::remote_mcp_stop
         ])
         .setup(move |app| {
             if headless_mcp {
@@ -380,5 +388,10 @@ fn run_app(headless_mcp: bool) {
         })
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
-        .run(|_, _| {});
+        .run(|_, _event| {
+            #[cfg(desktop)]
+            if matches!(_event, tauri::RunEvent::Exit) {
+                mcp_bridge::remote::stop(None);
+            }
+        });
 }

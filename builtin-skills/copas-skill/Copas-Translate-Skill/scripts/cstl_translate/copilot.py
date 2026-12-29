@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import collections
 import glob
+import hashlib
 import json
 import os
 import re
@@ -53,18 +54,33 @@ def load_uncertain_rows(paths: list[str]) -> list[dict]:
     return [by_line[k] for k in sorted(by_line)]
 
 
-def build_questions_md(cstl_path: str, uncertain_paths: list[str], out_md: str) -> dict:
+def _inline(value: object) -> str:
+    # Worker notes and project dialogue cannot introduce worksheet directives.
+    return str(value).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\n")
+
+
+def _revision(line: dict) -> str:
+    fields = [line.get(k) for k in ("line_num", "file", "name", "message", "trans_name",
+                                    "trans_message", "is_translated")]
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()[:20]
+
+
+def build_questions_md(cstl_path: str, uncertain_paths: list[str], out_md: str, *, rng=None) -> dict:
     data = cstl_io.ensure_cstl(cstl_io.load_cstl(cstl_path))
     ordered = [ln for ln in cstl_io.ordered_lines(data) if not ln.get("_hidden")]
     by_num = {int(ln["line_num"]): ln for ln in ordered}
     pos_by_num = {int(ln["line_num"]): i for i, ln in enumerate(ordered)}
     rows = load_uncertain_rows(uncertain_paths)
+    if rng:
+        rows = [r for r in rows if rng[0] <= int(r["line_num"]) <= rng[1]]
 
     md = [
-        f"# HUMAN QUESTIONS & NUANCE TRIAGE — {data.get('projectName') or Path(cstl_path).stem}",
+        f"# HUMAN QUESTIONS & NUANCE TRIAGE — {_inline(data.get('projectName') or Path(cstl_path).stem)}",
         "",
         "Review AI-escalated lines below (puns, lyrics, ambiguous tone, cultural idioms).",
-        "- Set `- **Decision**:` to an option key (`A`, `B`, `C`), OR write your own exact translation directly (e.g. `- **Decision**: Kalimat versiku sendiri.`), OR `skip` to leave untouched.",
+        "- Only change **Decision** after human review. Choose a full Translation key (`A`, `B`), "
+        "`keep` to approve the current line, or `text: <complete translation>`. "
+        "`pending` and `skip` leave the line untouched. Notes and suggestions never count as decisions.",
         f"- Apply rulings with: `python -m cstl_translate.copilot resolve \"{cstl_path}\" \"{out_md}\"` (all resolved lines become `human_locked`).",
         "",
     ]
@@ -78,7 +94,7 @@ def build_questions_md(cstl_path: str, uncertain_paths: list[str], out_md: str) 
         tspk = ln.get("trans_name") or ""
         spk_disp = f"{spk} -> {tspk}" if (ln.get("name") and tspk) else spk
         kind = r.get("kind") or "nuance"
-        chosen = str(r.get("chosen") or "A").strip()
+        chosen = _inline(r.get("chosen") or "").strip()
 
         pos = pos_by_num.get(num)
         ctx_bits = []
@@ -92,22 +108,29 @@ def build_questions_md(cstl_path: str, uncertain_paths: list[str], out_md: str) 
 
         opts = r.get("options") or {}
         if isinstance(opts, list):
-            opts = {chr(ord("A") + i): str(v) for i, v in enumerate(opts)}
+            opts = {chr(ord("A") + i): v for i, v in enumerate(opts)}
 
-        md.append(f"### Q{idx} — Line #{num} (`{fn}` · Speaker: {spk_disp}) [{kind}]")
+        md.append(_inline(f"### Q{idx} — Line #{num} (`{fn}` · Speaker: {spk_disp}) [{kind}]"))
+        md.append(f"<!-- revision: {_revision(ln)} -->")
         if ctx_bits:
-            md.append("- **Context**: " + " | ".join(ctx_bits))
-        md.append(f"- **Source (`#{num}`)**: `{ln.get('message') or r.get('message') or ''}`")
+            md.append("- **Context**: " + _inline(" | ".join(ctx_bits)))
+        md.append(f"- **Source (`#{num}`)**: `{_inline(ln.get('message') or r.get('message') or '')}`")
         if ln.get("trans_message"):
-            md.append(f"- **Current in Project**: `{ln['trans_message']}`")
-        md.append(f"- **Why AI Asked**: {r.get('question') or r.get('note') or 'Multiple valid localization choices'}")
-        if opts:
-            md.append("- **Options**:")
+            md.append(f"- **Current in Project**: `{_inline(ln['trans_message'])}`")
+        md.append("- **Why AI Asked**: " + _inline(r.get('question') or r.get('note') or 'Multiple valid localization choices'))
+        if chosen:
+            md.append(f"- **Worker suggestion**: `{chosen}`")
+        if isinstance(opts, dict):
             for k, val in opts.items():
-                val_s = str(val).replace("\n", "\\n")
-                fence = "``" if "`" in val_s else "`"
-                md.append(f"  - `{k}`: {fence}{val_s}{fence}")
-        md.append(f"- **Decision**: `{chosen}`")
+                # Old workers put fragments and instructions in option strings.
+                # Only an explicit translation field can supply a replacement.
+                target = val.get("translation") if isinstance(val, dict) else None
+                note = val.get("note") if isinstance(val, dict) else val
+                if isinstance(target, str) and target.strip() and re.fullmatch("[A-Z]", str(k)):
+                    md.append(f"- **Translation {k}**: `{_inline(target)}`")
+                if note:
+                    md.append(f"- **Note {_inline(k)}**: {_inline(note)}")
+        md.append("- **Decision**: `pending`")
         md.append("")
 
     os.makedirs(os.path.dirname(os.path.abspath(out_md)) or ".", exist_ok=True)
@@ -117,7 +140,7 @@ def build_questions_md(cstl_path: str, uncertain_paths: list[str], out_md: str) 
 
 
 _Q_HEADER_RE = re.compile(r"^###\s+Q\d+\s+[—\-]+\s+Line\s+#(\d+)\b", re.M)
-_OPT_LINE_RE = re.compile(r"^\s*-\s*`([A-Za-z0-9_]+)`:\s*(.+?)\s*$")
+_OPT_LINE_RE = re.compile(r"^- \*\*Translation ([A-Z])\*\*: `(.*)`$")
 _DECISION_RE = re.compile(r"^\s*-\s*\*\*Decision\*\*:\s*(.*?)\s*$")
 
 
@@ -130,7 +153,8 @@ def _unwrap_backticks(raw: str) -> str:
     return s.replace("\\n", "\n")
 
 
-def resolve_questions_md(cstl_path: str, questions_md: str, *, dry_run: bool = False) -> dict:
+def resolve_questions_md(cstl_path: str, questions_md: str, *, dry_run: bool = False,
+                         expected_preview: str | None = None) -> dict:
     with open(questions_md, encoding="utf-8-sig") as f:
         text = f.read()
     data = cstl_io.ensure_cstl(cstl_io.load_cstl(cstl_path))
@@ -138,66 +162,89 @@ def resolve_questions_md(cstl_path: str, questions_md: str, *, dry_run: bool = F
 
     headers = list(_Q_HEADER_RE.finditer(text))
     updates: list[dict] = []
-    confirmed_locks: list[int] = []
+    protected = state.human_locked(state.load(cstl_path), data)
+    rejected: list[dict] = []
+    seen: set[int] = set()
     skipped = 0
 
     for i, m in enumerate(headers):
         num = int(m.group(1))
         chunk = text[m.end(): headers[i + 1].start() if i + 1 < len(headers) else len(text)]
         opts: dict[str, str] = {}
-        dec_raw = None
+        decisions = []
+        duplicate_option = False
         for line in chunk.splitlines():
             om = _OPT_LINE_RE.match(line)
             if om:
                 key, val_s = om.group(1), om.group(2)
-                opts[key] = _unwrap_backticks(val_s)
+                duplicate_option |= key in opts
+                opts[key] = batch.normalize_message(val_s)
                 continue
             dm = _DECISION_RE.match(line)
             if dm:
-                dec_raw = dm.group(1)
+                decisions.append(dm.group(1))
 
-        if dec_raw is None:
+        if not decisions:
             skipped += 1
             continue
-        cleaned = _unwrap_backticks(dec_raw).strip()
+        if len(decisions) != 1 or duplicate_option or num in seen:
+            rejected.append({"line_num": num, "reason": "duplicate question, option or decision"})
+            continue
+        seen.add(num)
+        cleaned = _unwrap_backticks(decisions[0]).strip()
         if not cleaned or cleaned.lower() in ("skip", "later", "pending"):
             skipped += 1
             continue
 
-        if cleaned in opts:
-            chosen_text = opts[cleaned]
-            reason = f"human selected option {cleaned} in {os.path.basename(questions_md)}"
-        else:
-            chosen_text = cleaned
-            reason = f"human custom wording in {os.path.basename(questions_md)}"
-
         cur_ln = by_num.get(num)
-        if cur_ln is None:
+        if not cur_ln or cur_ln.get("_hidden"):
+            rejected.append({"line_num": num, "reason": "line unavailable"})
+            continue
+        if num in protected:
             skipped += 1
             continue
-        confirmed_locks.append(num)
-        if (cur_ln.get("trans_message") or "") != chosen_text or not cur_ln.get("is_translated"):
-            row: dict = {"line_num": num, "trans_message": chosen_text, "reason": reason}
-            if (cur_ln.get("name") or "").strip() and not (cur_ln.get("trans_name") or "").strip():
-                row["trans_name"] = cur_ln["name"]
-            updates.append(row)
+        if f"<!-- revision: {_revision(cur_ln)} -->" not in chunk.splitlines():
+            rejected.append({"line_num": num, "reason": "legacy or stale worksheet; regenerate questions and review"})
+            continue
+        if cleaned.upper() in opts:
+            chosen_text = opts[cleaned.upper()]
+            reason = f"selected option {cleaned.upper()}"
+        elif cleaned.lower() == "keep":
+            chosen_text = cur_ln.get("trans_message") or ""
+            reason = "confirmed current translation"
+        elif cleaned.lower().startswith("text:"):
+            chosen_text = batch.normalize_message(cleaned[5:].strip())
+            reason = "custom wording"
+        else:
+            rejected.append({"line_num": num, "reason": "choose a Translation key, keep, or text: <complete line>; notes cannot be applied"})
+            continue
+        if not chosen_text.strip():
+            rejected.append({"line_num": num, "reason": "empty translation"})
+            continue
+        updates.append({"line_num": num, "trans_message": chosen_text,
+                        "reason": f"human {reason} in {os.path.basename(questions_md)}"})
 
-    applied = 0
-    rejected: list[dict] = []
-    if not dry_run:
-        if updates:
-            res = batch.apply_rows(cstl_path, updates, source="user", reason="copilot resolve")
+    preview = [{"line_num": row["line_num"], "before": by_num[row["line_num"]].get("trans_message") or "",
+                "after": row["trans_message"]} for row in updates]
+    preview_id = hashlib.sha256(json.dumps(preview).encode()).hexdigest()
+    if expected_preview is not None and preview_id != expected_preview:
+        rejected.append({"line_num": None, "reason": "preview changed; review again"})
+    applied = locked_count = 0
+    if updates and not rejected:
+        res = batch.apply_rows(cstl_path, updates, source="user", reason="copilot resolve",
+                               atomic=True, dry_run=dry_run)
+        rejected = res["rejected"]
+        if not dry_run and not rejected:
             applied = len(res["changes"])
-            rejected = res["rejected"]
-        rejected_nums = {r["line_num"] for r in rejected}
-        lock_ok = [n for n in confirmed_locks if n not in rejected_nums]
-        if lock_ok:
-            state.lock_human_lines(cstl_path, lock_ok, note="confirmed in HUMAN_QUESTIONS.md")
+            locked_count = state.lock_human_lines(cstl_path, [u["line_num"] for u in updates],
+                                                  note="confirmed in HUMAN_QUESTIONS.md")
     return {
         "questions_found": len(headers),
         "updates_queued": len(updates),
         "applied": applied,
-        "locked": len(confirmed_locks) if not dry_run else 0,
+        "locked": locked_count,
+        "preview": preview,
+        "preview_id": preview_id,
         "rejected": rejected,
         "skipped": skipped,
     }
@@ -336,7 +383,7 @@ def build_checkpoint(
     par_dir = par_dir or os.path.join(cdir, "par")
 
     audit_rep = audit.audit_project(cstl_path)
-    uncertain_files = _discover_uncertain_files(cstl_path, sorted(glob.glob(os.path.join(glob.escape(par_dir), "uncertain_*.jsonl"))) or None)
+    uncertain_files = sorted(glob.glob(os.path.join(glob.escape(par_dir), "uncertain_*.jsonl")))
     uncertain_rows = load_uncertain_rows(uncertain_files)
     if rng:
         uncertain_rows = [r for r in uncertain_rows if rng[0] <= int(r["line_num"]) <= rng[1]]
@@ -364,7 +411,7 @@ def build_checkpoint(
     questions_path = None
     if uncertain_rows:
         questions_path = os.path.join(os.path.dirname(os.path.abspath(out_md)) or cdir, "HUMAN_QUESTIONS.md")
-        build_questions_md(cstl_path, uncertain_files, questions_path)
+        build_questions_md(cstl_path, uncertain_files, questions_path, rng=rng)
 
     pct = round(100.0 * st["translated"] / max(1, st["workable"]), 1)
     md = [
@@ -396,13 +443,15 @@ def build_checkpoint(
     if uncertain_rows:
         md += [
             "## 2. Escalated Uncertain / Wordplay Lines (Preview)",
-            "| Line | Kind | Question | Chosen Default |",
+            "| Line | Kind | Question | Worker suggestion (pending) |",
             "|---|---|---|---|",
         ]
         for r in uncertain_rows[:20]:
             opts = r.get("options") or {}
-            ch = str(r.get("chosen") or "A")
+            ch = str(r.get("chosen") or "")
             ch_txt = opts.get(ch, ch) if isinstance(opts, dict) else ch
+            if isinstance(ch_txt, dict):
+                ch_txt = ch_txt.get("translation") or ch_txt.get("note") or ch
             md.append(f"| #{r['line_num']} | {r.get('kind', 'nuance')} | {str(r.get('question') or '')[:70]} | `{str(ch_txt)[:70]}` |")
         md.append("")
 
@@ -444,6 +493,8 @@ def main(argv=None):
     rs.add_argument("cstl_path")
     rs.add_argument("questions_md")
     rs.add_argument("--dry-run", action="store_true")
+    rs.add_argument("--preview-json", action="store_true", help="Validate and print proposed lines without saving")
+    rs.add_argument("--expected-preview", help="Only commit the reviewed preview ID")
 
     ex = sub.add_parser("export-sheet", help="Export lines into a clean Markdown worksheet for human editing")
     ex.add_argument("cstl_path")
@@ -475,11 +526,17 @@ def main(argv=None):
         return 0
 
     if a.cmd == "resolve":
-        res = resolve_questions_md(a.cstl_path, a.questions_md, dry_run=a.dry_run)
+        res = resolve_questions_md(a.cstl_path, a.questions_md, dry_run=a.dry_run or a.preview_json,
+                                   expected_preview=a.expected_preview)
+        if a.preview_json and not res["rejected"]:
+            print(json.dumps(res))
+            return 0
         print(
-            f"resolved {res['questions_found']} item(s): applied={res['applied']}, "
+            f"questions={res['questions_found']}, queued={res['updates_queued']}, applied={res['applied']}, "
             f"locked={res['locked']}, rejected={len(res['rejected'])}, skipped={res['skipped']}"
         )
+        for issue in res["rejected"][:20]:
+            print(f"rejected #{issue['line_num']}: {issue['reason']}")
         return 1 if res["rejected"] else 0
 
     if a.cmd == "export-sheet":

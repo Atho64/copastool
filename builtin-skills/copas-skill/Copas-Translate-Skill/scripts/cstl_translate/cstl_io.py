@@ -278,7 +278,7 @@ def build_minimal_cstl(
         "ignore_paste_names": False,
         "enable_uncertain_marking": False,
         "safe_tags_for_chatgpt": False,
-        "agent_max_turns": 10,
+        "agent_max_turns": 0,
         "show_furigana": False,
         "furigana_type": "hiragana",
         "font_size": 14,

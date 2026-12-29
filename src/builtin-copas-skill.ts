@@ -2,7 +2,7 @@
 // demand so the chat agent uses the real runtime files instead of a reimplementation.
 
 export const COPAS_TRANSLATE_SKILL_ID = 'builtin-copas-translate';
-export const COPAS_SKILL_VERSION = 'dcf092a';
+export const COPAS_SKILL_VERSION = 'dcf092a.5';
 
 export interface CopasBuiltinBundle {
   id: string;

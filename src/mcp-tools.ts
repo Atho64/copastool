@@ -14,14 +14,15 @@ import {
 } from './project';
 import type { DashboardProject } from './types';
 import { getOpfsRoot } from './state';
-import { logDecision } from './harness-state';
-import { validateExistingTranslations, type ValidationIssue } from './harness-validation';
+import { logDecision, validateForReview } from './harness-state';
+import type { ValidationIssue } from './harness-validation';
 import {
   getDisplayOrderedLines,
 } from './selection';
+import { prepareMutation, translationFields, type TranslationUpdate } from './agent-mutations';
 import { applyAgentTranslations, clearAgentTranslations } from './translate';
 import { parseGlossaryToMap, serializeGlossaryMap, mergeGlossaryEntries, renderGlossaryPreview } from './glossary';
-import { unescapeStoredNewlines, escapeStoredNewlines } from './string-utils';
+import { unescapeStoredNewlines } from './string-utils';
 import { requestApprovalCard } from './skill-approval';
 import { isPrimaryBuiltinSkill, isSkillEnabled, listInstalledSkills } from './skills';
 
@@ -267,22 +268,6 @@ function buildProjectInfo(): Record<string, unknown> {
   };
 }
 
-function validationOptionsForMcp(): {
-  glossaryText: string;
-  exceptions: typeof state.harness.exceptions;
-  disableEmptyLineValidation: boolean;
-  lengthRatioThreshold: number;
-  useDialogueTags: boolean;
-} {
-  return {
-    glossaryText: state.glossaryText,
-    exceptions: state.harness.exceptions,
-    disableEmptyLineValidation: state.disableEmptyLineValidation,
-    lengthRatioThreshold: state.lengthRatioThreshold,
-    useDialogueTags: state.useDialogueTags,
-  };
-}
-
 function summarizeIssues(issues: ValidationIssue[]): Array<Record<string, unknown>> {
   return issues.map(i => ({
     line_num: i.line_num,
@@ -292,8 +277,11 @@ function summarizeIssues(issues: ValidationIssue[]): Array<Record<string, unknow
   }));
 }
 
-async function handleUpdateGlossary(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function handleUpdateGlossary(args: Record<string, unknown>, cancelled?: () => boolean): Promise<Record<string, unknown>> {
   ensureProject();
+  const project = state.currentProjectId;
+  const original = state.glossaryText;
+  const stale = () => !!cancelled?.() || project !== state.currentProjectId || state.glossaryText !== original;
   const mode = asString(args.mode, 'merge') === 'replace' ? 'replace' : 'merge';
   const text = asString(args.text);
   const entriesRaw = Array.isArray(args.entries) ? args.entries : [];
@@ -334,7 +322,9 @@ async function handleUpdateGlossary(args: Record<string, unknown>): Promise<Reco
         changed: 0,
       };
     }
+    if (stale()) return { ok: false, cancelled: true, changed: 0 };
     const decision = await requestApprovalCard({
+      isCancelled: stale,
       badge: 'MCP',
       title: 'Ubah glosarium lewat MCP',
       description: `Mode ${mode}: ${changed} entri berubah, ${removed} dihapus, total ${nextMap.size} entri.`,
@@ -348,6 +338,7 @@ async function handleUpdateGlossary(args: Record<string, unknown>): Promise<Reco
       confirmLabel: 'Terapkan perubahan',
       denyLabel: 'Tolak',
     });
+    if (stale()) return { ok: false, cancelled: true, changed: 0 };
     if (!decision.approved) {
       logDecision({ actor: 'mcp', type: 'mcp_glossary_rejected', summary: 'Perubahan glosarium MCP ditolak pengguna.' });
       return { ok: false, cancelled: true, changed: 0 };
@@ -370,31 +361,22 @@ async function handleUpdateGlossary(args: Record<string, unknown>): Promise<Reco
   return { ok: true, changed: true, entries: nextMap.size, removed, modified_or_added: changed };
 }
 
-async function handleApplyTranslations(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function handleApplyTranslations(args: Record<string, unknown>, cancelled?: () => boolean): Promise<Record<string, unknown>> {
   ensureProject();
   const list = Array.isArray(args.translations) ? args.translations : [];
-  const updates: Array<{ num: number; trans_message: string; trans_name?: string }> = [];
-  const skippedLocked: number[] = [];
-  const skippedMissing: number[] = [];
-  const previewItems: Array<{ num: number; oldText: string; newText: string }> = [];
+  const updates: TranslationUpdate[] = [];
   for (const raw of list) {
     const rec = asRecord(raw);
     if (!rec) continue;
     const num = Math.trunc(asNumber(rec.line_num ?? rec.num, NaN));
     if (!Number.isFinite(num)) continue;
-    const line = state.lineByNum.get(num);
-    if (!line) { skippedMissing.push(num); continue; }
-    if (line.human_locked) { skippedLocked.push(num); continue; }
-    const text = asString(rec.trans_message ?? rec.text);
+    const text = rec.trans_message ?? rec.text;
     const name = rec.trans_name == null ? undefined : asString(rec.trans_name);
-    const nextStored = escapeStoredNewlines(text);
-    previewItems.push({
-      num,
-      oldText: unescapeStoredNewlines(line.trans_message || ''),
-      newText: unescapeStoredNewlines(nextStored),
-    });
-    updates.push({ num, trans_message: text, ...(name !== undefined ? { trans_name: name } : {}) });
+    if (text == null && !name) continue;
+    updates.push({ num, ...(text != null ? { trans_message: asString(text) } : {}), ...(name !== undefined ? { trans_name: name } : {}) });
   }
+  const plan = prepareMutation(updates, u => u.num, translationFields);
+  const { items: previewItems, locked: skippedLocked, missing: skippedMissing } = plan;
   if (!updates.length) {
     return { ok: true, applied: 0, skipped_locked: skippedLocked, skipped_missing: skippedMissing };
   }
@@ -409,36 +391,28 @@ async function handleApplyTranslations(args: Record<string, unknown>): Promise<R
   }
   // Same diff-preview gate & threshold (>10) as the internal AI Agent.
   const { gateMutation } = await import('./agent-review');
-  const approved = await gateMutation('MCP applyTranslations', previewItems, { isCancelled: () => false });
+  const approved = await gateMutation('MCP applyTranslations', previewItems, { isCancelled: () => plan.projectChanged() || !!cancelled?.() });
+  if (cancelled?.()) return { ok: false, cancelled: true, applied: 0 };
   if (!approved) {
-    logDecision({ actor: 'user', type: 'mcp_mutation_rejected', summary: `MCP applyTranslations (${previewItems.length} baris) ditolak pengguna.` });
+    if (!plan.projectChanged()) logDecision({ actor: 'user', type: 'mcp_mutation_rejected', summary: `MCP applyTranslations (${previewItems.length} baris) ditolak pengguna.` });
     return { ok: false, cancelled: true, applied: 0, skipped_locked: skippedLocked, skipped_missing: skippedMissing };
   }
-  const applied = applyAgentTranslations(updates);
-  logDecision({
+  const applied = applyAgentTranslations(plan.ready());
+  if (!plan.projectChanged()) logDecision({
     actor: 'mcp',
     type: 'mcp_apply_translations',
     summary: `MCP menerapkan terjemahan ke ${applied} baris.`,
     detail: skippedLocked.length ? `Dilewati human_locked: ${skippedLocked.slice(0, 40).join(', ')}` : undefined,
   });
-  return { ok: true, applied, skipped_locked: skippedLocked, skipped_missing: skippedMissing };
+  return { ok: true, applied, skipped_concurrent: plan.conflicts, skipped_locked: skippedLocked, skipped_missing: skippedMissing };
 }
 
-async function handleClearTranslations(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function handleClearTranslations(args: Record<string, unknown>, cancelled?: () => boolean): Promise<Record<string, unknown>> {
   ensureProject();
   const nums = Array.isArray(args.line_nums) ? args.line_nums.map(n => Math.trunc(asNumber(n, NaN))).filter(Number.isFinite) : [];
-  const clearable: number[] = [];
-  const skippedLocked: number[] = [];
-  const skippedMissing: number[] = [];
-  const previewItems: Array<{ num: number; oldText: string; newText: string }> = [];
-  for (const num of nums) {
-    const line = state.lineByNum.get(num);
-    if (!line) { skippedMissing.push(num); continue; }
-    if (line.human_locked) { skippedLocked.push(num); continue; }
-    clearable.push(num);
-    previewItems.push({ num, oldText: unescapeStoredNewlines(line.trans_message || ''), newText: '' });
-  }
-  if (!clearable.length) return { ok: true, cleared: 0, skipped_locked: skippedLocked, skipped_missing: skippedMissing };
+  const plan = prepareMutation(nums, num => num, () => ({ trans_message: '', trans_name: null, is_translated: false }));
+  const { items: previewItems, locked: skippedLocked, missing: skippedMissing } = plan;
+  if (!nums.length) return { ok: true, cleared: 0, skipped_locked: skippedLocked, skipped_missing: skippedMissing };
   if (previewItems.length > 10 && await isHeadlessMcpRuntime()) {
     return {
       ok: false,
@@ -449,28 +423,30 @@ async function handleClearTranslations(args: Record<string, unknown>): Promise<R
     };
   }
   const { gateMutation } = await import('./agent-review');
-  const approved = await gateMutation('MCP clearTranslations', previewItems, { isCancelled: () => false });
+  const approved = await gateMutation('MCP clearTranslations', previewItems, { isCancelled: () => plan.projectChanged() || !!cancelled?.() });
+  if (cancelled?.()) return { ok: false, cancelled: true, cleared: 0 };
   if (!approved) {
-    logDecision({ actor: 'user', type: 'mcp_mutation_rejected', summary: `MCP clearTranslations (${previewItems.length} baris) ditolak pengguna.` });
+    if (!plan.projectChanged()) logDecision({ actor: 'user', type: 'mcp_mutation_rejected', summary: `MCP clearTranslations (${previewItems.length} baris) ditolak pengguna.` });
     return { ok: false, cancelled: true, cleared: 0, skipped_locked: skippedLocked, skipped_missing: skippedMissing };
   }
-  const cleared = clearAgentTranslations(clearable);
-  logDecision({ actor: 'mcp', type: 'mcp_clear_translations', summary: `MCP menghapus terjemahan ${cleared} baris.` });
-  return { ok: true, cleared, skipped_locked: skippedLocked, skipped_missing: skippedMissing };
+  const cleared = clearAgentTranslations(plan.ready());
+  if (!plan.projectChanged()) logDecision({ actor: 'mcp', type: 'mcp_clear_translations', summary: `MCP menghapus terjemahan ${cleared} baris.` });
+  return { ok: true, cleared, skipped_concurrent: plan.conflicts, skipped_locked: skippedLocked, skipped_missing: skippedMissing };
 }
 
-function handleRunValidation(args: Record<string, unknown>): Record<string, unknown> {
+function handleRunValidation(args: Record<string, unknown>, dryRun: boolean): Record<string, unknown> {
   ensureProject();
   const numsFilter = Array.isArray(args.line_nums) ? new Set(args.line_nums.map(n => Math.trunc(asNumber(n, NaN))).filter(Number.isFinite)) : null;
   const fileFilter = asString(args.file).trim();
-  const selected = orderedLinesForMcp().filter(l => {
+  const scope = orderedLinesForMcp().filter(l => {
     if (l._hidden || l.epub_img_src) return false;
     if (numsFilter && !numsFilter.has(l.line_num)) return false;
     if (fileFilter && l.file !== fileFilter) return false;
-    return l.is_translated || !!l.trans_message;
+    return true;
   });
-  const issues = validateExistingTranslations(selected, validationOptionsForMcp());
-  logDecision({
+  const selected = scope.filter(l => l.is_translated || !!l.trans_message);
+  const issues = validateForReview(scope, dryRun);
+  if (!dryRun) logDecision({
     actor: 'mcp',
     type: 'mcp_validation',
     summary: `MCP menjalankan validasi mekanis pada ${selected.length} baris: ${issues.length} temuan.`,
@@ -493,7 +469,17 @@ function orderedLinesForMcp(): Line[] {
   }
 }
 
-export async function executeMcpTool(name: string, rawArgs: unknown): Promise<unknown> {
+export async function executeMcpTool(name: string, rawArgs: unknown, remote?: {
+  writes: boolean;
+  cancelled: () => boolean;
+}): Promise<unknown> {
+  if (remote) {
+    const read = ['get_project_info', 'get_lines', 'get_context', 'search_lines', 'get_glossary', 'get_harness_status', 'run_validation'];
+    const write = ['apply_translations', 'clear_translations', 'update_glossary'];
+    if (remote.cancelled() || !state.currentProjectId || !(read.includes(name) || (remote.writes && write.includes(name)))) {
+      throw new Error('Tool unavailable for this share.');
+    }
+  }
   const args = asRecord(rawArgs) || {};
   switch (name) {
     case 'list_projects': {
@@ -568,10 +554,10 @@ export async function executeMcpTool(name: string, rawArgs: unknown): Promise<un
       ensureProject();
       return { ok: true, glossary_text: state.glossaryText, entries: parseGlossaryToMap(state.glossaryText).size };
     }
-    case 'update_glossary': return handleUpdateGlossary(args);
-    case 'run_validation': return handleRunValidation(args);
-    case 'apply_translations': return handleApplyTranslations(args);
-    case 'clear_translations': return handleClearTranslations(args);
+    case 'update_glossary': return handleUpdateGlossary(args, remote?.cancelled);
+    case 'run_validation': return handleRunValidation(args, !!remote);
+    case 'apply_translations': return handleApplyTranslations(args, remote?.cancelled);
+    case 'clear_translations': return handleClearTranslations(args, remote?.cancelled);
     case 'get_harness_status': {
       if (!state.currentProjectId) return { ok: true, open: false };
       const h = state.harness;

@@ -29,7 +29,7 @@ export interface InstalledSkill extends ParsedSkillDoc {
   id: string;
   source: 'builtin' | 'installed';
   installedAt: number;
-  /** Relative file paths written under _skills/<id>/ on desktop. */
+  /** Relative file paths written under _skills/<id>/ in the native app. */
   files?: string[];
   version?: string;
 }
@@ -61,17 +61,14 @@ function storage(): Storage | null {
   }
 }
 
-/** Skill code tools need a desktop Tauri shell; Android & browser/PWA do not have one. */
+/** Native Android ships CPython. Desktop uses a local interpreter. */
 export function skillCodeToolsAvailable(): boolean {
-  return isTauri() && !isAndroidPlatform();
+  return isTauri();
 }
 
 export function skillCodeToolsUnavailableReason(): string {
-  if (isAndroidPlatform()) {
-    return 'Tool kode skill nonaktif di Android. Instruksi teks skill tetap dipakai.';
-  }
   if (!isTauri()) {
-    return 'Tool kode skill hanya tersedia di aplikasi desktop Tauri; di browser/PWA instruksi teks tetap dipakai.';
+    return 'Di browser/PWA tool kode tidak bisa dijalankan; hanya instruksi teks skill yang aktif.';
   }
   return '';
 }
@@ -153,9 +150,11 @@ async function writeSkillFilesToDisk(skill: InstalledSkill, files: Record<string
   if (!skillCodeToolsAvailable()) return;
   const manifest = readDiskManifest();
   const signature = `r2:${skill.version || 'v1'}:${Object.keys(files).length}`;
-  if (manifest[skill.id] === signature) return;
+  if (skill.source === 'builtin' && manifest[skill.id] === signature) return;
   // Remove any previous version first so dropped files (or stale caches) never linger.
-  await nativeDeleteStorageEntry(`${SKILLS_DIR}/${skill.id}`);
+  if (!await nativeDeleteStorageEntry(`${SKILLS_DIR}/${skill.id}`)) {
+    throw new Error(`Could not replace the files for ${skill.name}.`);
+  }
   let allOk = true;
   for (const [rel, content] of Object.entries(files)) {
     const clean = sanitizeSkillRelPath(rel);
@@ -167,7 +166,8 @@ async function writeSkillFilesToDisk(skill: InstalledSkill, files: Record<string
       console.warn(`[Skills] Gagal menulis ${skill.id}/${clean}:`, err);
     }
   }
-  if (allOk) {
+  if (!allOk) throw new Error(`Failed to install all files for ${skill.name}.`);
+  if (skill.source === 'builtin') {
     manifest[skill.id] = signature;
     writeDiskManifest(manifest);
   }
@@ -293,6 +293,8 @@ export async function ensureBuiltinSkillInstalled(): Promise<InstalledSkill> {
   return all[0];
 }
 
+const updatingSkills = new Set<string>();
+
 export async function installSkillFromFiles(inputFiles: SkillFileInput[]): Promise<InstalledSkill> {
   const files = inputFiles
     .map(f => ({ relativePath: String(f.relativePath || '').replace(/\\/g, '/'), text: String(f.text ?? '') }))
@@ -308,7 +310,7 @@ export async function installSkillFromFiles(inputFiles: SkillFileInput[]): Promi
   const folderName = rootPrefix.split('/').filter(Boolean).pop() || 'skill';
   const doc = parseSkillMarkdown(mdEntry.text, { fallbackName: folderName });
   const id = `skill_${skillSlug(doc.name)}`;
-  const fileMap: Record<string, string> = {};
+  const fileMap: Record<string, string> = Object.create(null);
   const relList: string[] = [];
   for (const f of files) {
     if (!f.relativePath.startsWith(rootPrefix)) continue;
@@ -323,15 +325,34 @@ export async function installSkillFromFiles(inputFiles: SkillFileInput[]): Promi
       /* skip unsafe path */
     }
   }
+  const previous = listInstalledSkills().find(s => s.id === id);
   const skill: InstalledSkill = {
     ...doc,
     id,
     source: 'installed',
-    installedAt: Date.now(),
+    installedAt: Math.max(Date.now(), (previous?.installedAt || 0) + 1),
     files: relList.sort(),
   };
-  await writeSkillFilesToDisk(skill, fileMap);
-  upsertInstalledSkill(skill);
+  if (isAndroidPlatform() && skillCodeToolsAvailable()) {
+    for (const tool of skill.tools) {
+      if (!isPythonSkillTool(skill, tool)) throw new Error(`${tool.name}: Android requires python scripts/tool.py or python -m module inside scripts/.`);
+    }
+  }
+  if (updatingSkills.has(id)) throw new Error('This skill is already being installed.');
+  updatingSkills.add(id);
+  try {
+    // Withdraw the old tool declarations before replacing any scripts. Even
+    // an interrupted installation must not reuse the previous approval.
+    if (previous?.tools.length && skillCodeToolsAvailable()) {
+      upsertInstalledSkill({ ...previous, tools: [] });
+      if (findInstalledSkill(id)?.tools.length) throw new Error('Could not disable the previous skill.');
+    }
+    await writeSkillFilesToDisk(skill, fileMap);
+    upsertInstalledSkill(skill);
+    if (findInstalledSkill(id)?.installedAt !== skill.installedAt) throw new Error('Could not save the skill.');
+  } finally {
+    updatingSkills.delete(id);
+  }
   enableSkillForCurrentProject(id, true);
   logDecision({
     actor: 'user',
@@ -343,6 +364,7 @@ export async function installSkillFromFiles(inputFiles: SkillFileInput[]): Promi
 }
 
 export async function uninstallSkill(skillId: string): Promise<void> {
+  if (updatingSkills.has(skillId)) throw new Error('This skill is being installed.');
   const list = listInstalledSkills();
   const target = list.find(s => s.id === skillId);
   if (!target) return;
@@ -427,7 +449,7 @@ export function buildAgentSkillPromptSection(opts: AgentSkillPromptOptions = {})
   const activeIds = active.map(s => s.id);
   const hasCopas = activeIds.includes(COPAS_TRANSLATE_SKILL_ID);
   const out: string[] = [];
-  if (hasCopas) {
+  if (hasCopas && skillCodeToolsAvailable()) {
     out.push(`## WORKFLOW UTAMA: COPAS-TRANSLATE-SKILL
 
 Copas-Skill terpasang native dan menjadi workflow utama proyek ini. Jangan membuat pipeline tandingan bila helper Copas-Skill bisa dipakai.
@@ -436,10 +458,20 @@ Copas-Skill terpasang native dan menjadi workflow utama proyek ini. Jangan membu
 - Tidak ada mode copy-paste. Jangan meminta pengguna menyalin prompt ke AI lain. Bila API key belum ada, minta pengguna mengisi Pengaturan API.
 - Proyek aktif sudah diekspor ke \`project.copas\` di folder kerja tool (cwd sama untuk setiap perintah). Sidecar Copas (\`project.copas.decisions.json\`, \`.provenance.jsonl\`, \`glossary.locked.json\`, \`work/\`) tersimpan di folder itu.
 - Jalankan helper lewat tool \`copas_translate\` dengan \`module\` + \`args\`; jangan menulis perintah shell \`PYTHONPATH=...\` sendiri.
-- Untuk tahap paralel (explore chunk, batch terjemahan, review), panggil \`delegateAgents\` agar subagent bekerja bersamaan. Subagent membaca file kerja dengan \`readSkillWorkFile\` dan menulis hasil dengan \`writeSkillWorkFile\` atau \`copas_translate\`.
+- Jika batch apply/write mengembalikan exit_code 3, baris yang diterima sudah disimpan. Tinjau laporan sinkronisasi dan perbaiki hanya baris yang ditolak. Jangan ulangi seluruh batch.
+- Untuk tahap paralel (explore chunk, batch terjemahan, review), panggil \`delegateAgents\` agar subagent bekerja bersamaan. Subagent membaca file kerja dengan \`readSkillWorkFile\` dan menulis hasil dengan \`writeSkillWorkFile\` atau \`copas_translate\`. Untuk revisi catatan yang sudah ada, gunakan \`editSkillWorkFile(path, old_text, new_text, replace_all?)\`. Baca bagian yang akan direvisi terlebih dahulu.
 - Baca referensi skill dengan \`readSkillFile(skill, path)\` bila instruksi menyuruh membaca file \`references/...\`.
 - Setelah perintah yang mengubah \`project.copas\`, perubahan terjemahan/glosarium disinkronkan otomatis ke proyek aplikasi. Baris \`human_locked\` tidak boleh ditimpa.
-- Cek kesiapan tool: butuh aplikasi desktop dengan Python 3.10+; di browser/PWA/Android tool kode nonaktif dan beri tahu pengguna dengan jelas.`);
+- ${isAndroidPlatform() ? 'Android menyediakan Python 3.11 bawaan. Gunakan copas_translate tanpa shell atau pip.' : 'Desktop memerlukan Python 3.10+.'}`);
+  }
+  if (skillCodeToolsAvailable()) {
+    for (const skill of active) {
+      for (const tool of skill.tools.filter(tool => isPythonSkillTool(skill, tool))) {
+        out.push(`runSkillTool(skill="${skill.id}", tool="${tool.name}", input): ${tool.description || tool.name}. JSON input: ${JSON.stringify(tool.schema)}`);
+      }
+    }
+  } else {
+    out.push('Browser/PWA: use skill text only. Python and work-file tools are unavailable.');
   }
   out.push('');
   if (opts.compact) {
@@ -524,6 +556,39 @@ function splitCommandLine(command: string): string[] {
   return tokens;
 }
 
+/** Only the installed manifest supplies the command. Chat supplies JSON stdin. */
+function isPythonSkillTool(skill: InstalledSkill, tool: SkillToolDecl): boolean {
+  let tokens: string[];
+  try { tokens = splitCommandLine(tool.command); } catch { return false; }
+  const program = tokens.shift();
+  if (!program || !['py', 'python', 'python3'].includes(program)) return false;
+  if (program === 'py' && tokens[0] === '-3') tokens.shift();
+  if (tokens[0] === '-m') {
+    if (!/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(tokens[1] || '')) return false;
+    const stem = 'scripts/' + tokens[1].replace(/\./g, '/');
+    return !!skill.files?.some(f => f === stem + '.py' || f === stem + '/__main__.py');
+  }
+  const script = tokens[0] || '';
+  return /^scripts\/.+\.py$/.test(script) && !!skill.files?.includes(script);
+}
+
+export async function runAgentSkillTool(ref: string, name: string, input: unknown): Promise<string> {
+  const skill = findInstalledSkill(ref);
+  const tool = skill?.tools.find(t => t.name === name);
+  if (!skill || !tool || !isPythonSkillTool(skill, tool)) throw new Error('Unknown Python skill tool.');
+  const project = state.currentProjectId;
+  if (!project) throw new Error('Open a project first.');
+  const { withSkillWork } = await import('./skill-work-queue');
+  return withSkillWork(project, async () => {
+    if (project !== state.currentProjectId || findInstalledSkill(skill.id)?.installedAt !== skill.installedAt) {
+      throw new Error('Project or skill changed.');
+    }
+    const result = await runSkillTool(skill.id, tool.name, input);
+    if (!result.ok) throw new Error(result.error);
+    return typeof result.result === 'string' ? result.result : JSON.stringify(result.result ?? {});
+  });
+}
+
 function validateSimpleSchema(schema: Record<string, unknown>, input: unknown): string | null {
   if (!schema || typeof schema !== 'object') return null;
   const req = schema.required;
@@ -569,9 +634,12 @@ export async function approveSkillToolUse(
   tool: SkillToolDecl,
   input: unknown,
 ): Promise<SkillToolRunResult | null> {
-  const approvalKey = `${skill.id}:${tool.name}`;
+  const project = state.currentProjectId;
+  const approvalKey = skill.source === 'installed'
+    ? `${skill.id}:${skill.installedAt}:${tool.name}` : `${skill.id}:${tool.name}`;
   if (state.harness.skillToolApprovals[approvalKey] === 'approved') return null;
   const decision = await requestSkillApproval({
+    requireReview: skill.source === 'installed',
     skillId: skill.id,
     skillName: skill.name,
     toolName: tool.name,
@@ -579,6 +647,11 @@ export async function approveSkillToolUse(
     description: tool.description,
     detail: JSON.stringify(input ?? {}).slice(0, 400),
   });
+  const current = findInstalledSkill(skill.id);
+  if (project !== state.currentProjectId || !isSkillEnabled(skill.id)
+    || current?.installedAt !== skill.installedAt || !current?.tools.some(t => t.name === tool.name)) {
+    return { ok: false, error: 'Project or skill changed.' };
+  }
   if (!decision.approved) {
     logDecision({
       actor: 'user',
@@ -657,6 +730,9 @@ export async function runSkillTool(
   const args = tokens.slice(1);
   const stdin = JSON.stringify(input ?? {});
   const nativeResult = await executeNativeTool(skill, tool.name, program, args, stdin, tool.timeoutMs, tool.maxOutputBytes);
+  if (!nativeResult) {
+    return { ok: false, error: skillCodeToolsUnavailableReason() || 'Native runner tidak tersedia.' };
+  }
   if ('__error' in nativeResult) {
     const msg = nativeResult.__error;
     logDecision({
@@ -666,9 +742,6 @@ export async function runSkillTool(
       detail: msg,
     });
     return { ok: false, error: `Gagal menjalankan tool skill: ${msg}` };
-  }
-  if (!nativeResult) {
-    return { ok: false, error: skillCodeToolsUnavailableReason() || 'Native runner tidak tersedia.' };
   }
   const rawOut = String(nativeResult.stdout || '').trim();
   const rawErr = String(nativeResult.stderr || '').trim();

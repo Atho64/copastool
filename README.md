@@ -2,7 +2,7 @@
 
 <div align="center">
 
-  ![Version](https://img.shields.io/badge/Version-v0.1.15-purple?style=for-the-badge)
+  ![Version](https://img.shields.io/badge/Version-v0.1.16-purple?style=for-the-badge)
   ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Android-blue?style=for-the-badge)
   ![Engine](https://img.shields.io/badge/Engine-Tauri%20v2-orange?style=for-the-badge)
 
@@ -103,7 +103,9 @@ Instruksi skill untuk model...
 - Skill contoh tambahan `honorific-jp-id` (konvensi honorifik JP→ID + skrip Python `check_honorifics.py`) tetap tersedia.
 - Skill terpasang bisa **diaktifkan/dinonaktifkan per proyek** (default aktif). Instruksi skill aktif disuntikkan ke system prompt Agent Chat; subagent menerima versi ringkas dan membaca referensi lewat `readSkillFile`.
 - Tool skill dipanggil lewat native function calling. Panggilan pertama tiap tool butuh persetujuan pengguna (kartu izin di Chat, keputusan dicatat); subprocess berjalan dengan working directory folder kerja proyek (`<app-data>/storage/_skill_work/<projectId>`), timeout dan batas ukuran output. Tool Copas memakai Python 3.10+ di PATH desktop dengan `PYTHONPATH` ke `scripts/` skill. Setiap pemanggilan dicatat di decision log.
-- Di **Android** dan browser/PWA tool kode nonaktif dengan pesan jelas; instruksi teks skill tetap dipakai.
+- **APK Android** menyertakan Python 3.11 melalui Chaquopy. Di **Pengaturan → Skill & MCP → Pasang skill dari folder**, pilih folder berisi `SKILL.md` dan `scripts/`. Pasang ulang skill dari APK lama agar skrip ikut tersalin. Agent dan subagent dapat memakai `runSkillTool(skill, tool, input)`. Setelah pemasangan ulang, setiap proyek akan meminta izin lagi.
+- Gunakan `python scripts/example.py` atau `python -m package.module` dengan modul di dalam `scripts/`. Baca JSON dari stdin dan cetak JSON ke stdout (atau nyatakan `output: text`). Android menyediakan pustaka standar dan mendukung kode Python murni yang disertakan dalam folder. Pemasangan paket pip dan shell tidak tersedia. Fitur dengan dependensi tambahan mungkin tidak tersedia. Browser/PWA hanya memakai instruksi teks.
+- Coba [contoh penghitung kata](examples/word-count/SKILL.md) dengan memasang foldernya dan meminta Chat menghitung kata dalam kalimat. Pasang hanya skrip tepercaya karena skrip mendapat hak akses aplikasi.
 - **Model keamanan apa adanya**: kode skill adalah kode yang pengguna pasang sendiri. Aplikasi membatasi cara menjalankannya (approval, cwd, timeout, batas output) — **bukan sandbox penuh**; proses berjalan dengan hak akses user yang sama seperti aplikasi.
 - **`human_locked` tidak bisa ditimpa proses otomatis.** Baris yang dipilih/diedit pengguna dilewati/ditolak oleh auto-translate, AI Agent, AI Check, mutasi MCP, dan sinkronisasi tool skill, dan alasannya dilaporkan.
 
@@ -130,8 +132,30 @@ CopasTool menyediakan MCP server lokal (stdio) agar agent eksternal seperti Clau
 - Tool MCP memakai inti yang sama dengan UI/chat agent (frontend tersembunyi mengeksekusi handler TS yang sama lewat event), bukan jalur logika kedua. Mutasi besar (terapkan banyak baris, hapus, timpa glosarium) melewati diff-preview + persetujuan pengguna dengan ambang yang sama seperti AI Agent internal (**>10 baris**, `PREVIEW_THRESHOLD` di `src/agent-review.ts`), dan baris `human_locked` dilewati/ditolak serta dilaporkan. Pada server headless tanpa jendela persetujuan, mutasi yang mewajibkan approval ditolak dengan pesan jelas agar klien memecah batch ≤10 baris.
 - Bukti protokol: `npm run test:mcp` menjalankan `scripts/test-mcp-protocol.mjs` terhadap biner hasil build (`cd src-tauri && cargo build` lebih dulu): memeriksa penolakan saat izin mati, `initialize`, `tools/list`, `tools/call` (`get_project_info`, `get_harness_status`, tool tak dikenal), stdout murni JSON-RPC, dan log stderr. Logika handler tool MCP diuji di `npm run test:harness`.
 
+#### MCP jarak jauh di desktop
+
+1. Buka proyek, lalu pilih **Pengaturan → Skill & MCP → MCP jarak jauh**. Biarkan izin edit nonaktif untuk akses baca saja. Pilih **Mulai server HTTP**. Server hanya mendengarkan di alamat lokal untuk proyek ini. Izin stdio terpisah.
+2. Untuk akses dari perangkat lain, gunakan [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/). Salin perintah tunnel dan jalankan di PowerShell pada Windows atau terminal pada macOS dan Linux. Biarkan terminal tetap terbuka. Cloudflare menangani lalu lintas HTTPS, termasuk isi proyek dan header otorisasi. Gunakan hanya untuk data yang boleh dibagikan melalui Cloudflare.
+3. Di klien MCP jarak jauh, pilih **Streamable HTTP**, tambahkan `/mcp` ke alamat HTTPS yang muncul (misalnya `https://example.trycloudflare.com/mcp`), lalu gunakan **Salin token** untuk mengatur `Authorization: Bearer <token>`. Rahasiakan token. Klien harus mendukung header khusus dan mengirim permintaan tanpa header Origin dari browser.
+4. Pilih **Hentikan berbagi** atau tutup proyek untuk mencabut akses. Tekan Ctrl+C di terminal untuk menutup tunnel. Setiap sesi baru memakai token dan port baru.
+
+Agent jarak jauh dapat membaca baris, konteks, glosarium dan progres proyek terbuka, mencari teks dan melakukan validasi tanpa mengubah antrean tinjauan. Agent tidak dapat melihat daftar proyek, berpindah proyek atau membaca decision log. Izin edit memungkinkan agent menerapkan atau menghapus terjemahan dan mengubah glosarium. Perubahan kecil bisa langsung diterapkan. Tinjau perubahan besar di Chat dalam 80 detik. Baris terkunci tetap dilindungi.
+
 ### AI Agent
-Chat dengan AI yang punya akses langsung ke data proyek. Agent bisa membaca, menganalisis, dan mengubah terjemahan lewat percakapan. Permukaannya adalah halaman **Chat** tiga kolom (rail proyek/sesi, percakapan, inspector workflow) dengan tombol **Editor** / **Chat** di toolbar; riwayat percakapan disimpan per proyek. Workflow utama memakai Copas-Translate-Skill lewat tool `copas_translate`, `readSkillFile`, `readSkillWorkFile`, `writeSkillWorkFile`, dan subagent paralel `delegateAgents`.
+Nilai bawaan **Agent Max Turns** adalah **0** (tanpa batas). Batas yang sudah disimpan tetap dipakai.
+Chat dengan AI yang punya akses langsung ke data proyek. Agent bisa membaca, menganalisis, dan mengubah terjemahan lewat percakapan. Permukaannya adalah halaman **Chat** tiga kolom (rail proyek/sesi, percakapan, inspector workflow) dengan tombol **Editor** / **Chat** di toolbar; riwayat percakapan disimpan per proyek. Workflow utama memakai Copas-Translate-Skill lewat tool `copas_translate`, `readSkillFile`, `readSkillWorkFile`, `editSkillWorkFile`, `writeSkillWorkFile`, dan subagent paralel `delegateAgents`.
+
+Gunakan `editSkillWorkFile` untuk merevisi bagian tertentu dari catatan kerja. Agent membaca catatan, mengutip bagian tersebut persis di `old_text`, lalu mengisi `new_text`. Teks pengganti kosong akan menghapus bagian tersebut. Edit dibatalkan jika kutipan sudah berubah atau muncul beberapa kali. Gunakan `replace_all=true` hanya untuk mengganti semua kemunculan. Untuk catatan panjang, teruskan nilai `next_offset` sebagai `offset` di `readSkillWorkFile`.
+
+Backup proyek baru menyertakan catatan kerja UTF-8 yang didukung, keputusan, kunci glosarium, progres, dan riwayat perubahan. Pemulihan membuat salinan terpisah untuk proyek baru. Backup melewati `project.copas` yang dibuat otomatis, skrip, dan file penguncian sementara. Lihat [tinjauan harness](docs/HARNESS_REVIEW.md) untuk pemeriksaan konkurensi dan validasi.
+
+#### Riwayat chat dan backup
+
+Setiap proyek menyimpan daftar sesi, sesi aktif, dan transkrip subagent. Backup proyek mencakup percakapan, bagian Thinking yang tampil, aktivitas tool, dan konteks kerja agent yang bisa memuat potongan isi file. Jaga kerahasiaan backup.
+
+Saat percakapan makin panjang, agent merangkum giliran lama untuk permintaan berikutnya ke model. Pesan lama tetap bisa dibaca di Chat. Membuka kembali sesi akan memulihkan konteks terakhir, termasuk panggilan tool yang sudah selesai beserta hasilnya. Panggilan yang terputus tidak dijalankan ulang secara otomatis. Tunggu agent selesai atau hentikan dulu sebelum berpindah sesi atau proyek.
+
+CopasTool mengimpor sesi lokal saat proyek dibuka. Backup hanya mencakup riwayat yang masih tersedia. Hasil tool yang sudah dibuang atau bagian transkrip yang sudah dipangkas oleh versi lama tidak dapat dipulihkan.
 
 **Tool baca:**
 
@@ -378,7 +402,7 @@ CopasTool menjalankan seluruh UI di jendela utama; batas kepercayaannya diatur e
 - **Penulisan ke folder pilihan user dijaga.** `native_write_file_to`, `native_read_file_from`, dan `native_list_dir` hanya menerima folder absolut yang berasal dari dialog pemilih folder native. Izin `dialog:allow-open` hanya diberikan ke jendela `main`. Nama file disanitasi terhadap `..`, `:`, dan path absolut, dan path hasil harus tetap di dalam folder tersebut.
 - **`csp: null` dipertahankan dengan sengaja.** CSP ketat akan membatasi inline style dan script, Web Worker, serta koneksi ke API AI pilihanmu. Batas keamanan sebenarnya ada pada capability dan guard Rust di atas.
 - **Tool kode skill bukan sandbox.** Skill adalah kode yang dipasang pengguna sendiri; runner native hanya membatasi cwd, timeout, batas output, dan meminta persetujuan panggilan pertama. Proses berjalan dengan hak akses user yang sama.
-- **MCP dimatikan secara bawaan dan dijalankan klien.** Toggle pengaturan hanya menulis flag izin; proses headless `--mcp` memeriksa flag itu saat diluncurkan dan menolak jalan bila mati. Server tidak membuka port jaringan; stdout hanya JSON-RPC dan event tool-call hanya dilayani jendela utama yang tersembunyi. Di Android MCP dan tool kode skill nonaktif.
+- **MCP dimatikan secara bawaan.** Server lokal `--mcp` memakai stdio dan memeriksa izin saat diluncurkan. MCP jarak jauh membuka port lokal dengan perlindungan token hanya saat Anda mulai berbagi. Server MCP hanya tersedia di desktop.
 
 ---
 
