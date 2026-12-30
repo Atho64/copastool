@@ -1,20 +1,36 @@
 package com.copastool.app
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.database.Cursor
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
 import android.util.Log
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
@@ -22,6 +38,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
 /**
@@ -29,6 +47,7 @@ import org.json.JSONObject
  * - Storage Access Framework (SAF) folder picker and file operations
  * - Downloads directory file saver
  * - System file share intent
+ * - Manual semi-auto clipboard bubble
  */
 object AndroidBridge {
     private const val INTERFACE_NAME = "AndroidBridge"
@@ -46,31 +65,607 @@ object AndroidBridge {
     @Volatile private var pendingFileCreateCallId = -1
     @Volatile private var pendingFileCreateBase64: String? = null
 
+    @Volatile private var backgroundWork = false
+    @Volatile private var activityPaused = false
+
+    private var windowManager: WindowManager? = null
+    @Volatile private var bubbleView: View? = null
+    private var bubbleParams: WindowManager.LayoutParams? = null
+    private var badgeTextView: TextView? = null
+    private var titleTextView: TextView? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var currentBatchBadge = "B1"
+    private var bubbleState = State.NORMAL
+
+    private val safetyFocusRestoreRunnable = Runnable {
+        try {
+            val bv = bubbleView ?: return@Runnable
+            val lp = bubbleParams ?: return@Runnable
+            val wm = windowManager ?: return@Runnable
+            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            wm.updateViewLayout(bv, lp)
+            updateBubbleState(currentBatchBadge, State.ERROR)
+            log("safety focus restore executed")
+        } catch (_: Throwable) {}
+    }
+
+    private val revertVisualRunnable = Runnable {
+        updateBubbleState(currentBatchBadge, State.NORMAL)
+    }
+
+    private val captureClipboardRunnable = Runnable {
+        val act = activity ?: return@Runnable
+        if (!backgroundWork || bubbleView == null || bubbleState != State.PROCESSING) return@Runnable
+        val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clipText = try {
+            val clip = cm?.primaryClip
+            if (clip != null && clip.itemCount > 0) clip.getItemAt(0)?.text?.toString() ?: "" else ""
+        } catch (t: Throwable) {
+            log("read clipboard error: ${t.message}")
+            ""
+        }
+        onClipboardCaptured(clipText)
+    }
+
+    private enum class State {
+        NORMAL,
+        PROCESSING,
+        SUCCESS,
+        ERROR
+    }
+
     internal fun log(message: String) {
         Log.i(TAG, message)
+    }
+
+    private fun onMainThread(action: () -> String): String {
+        if (Looper.myLooper() == Looper.getMainLooper()) return action()
+        val task = FutureTask<String> { action() }
+        mainHandler.post(task)
+        return try {
+            task.get(5, TimeUnit.SECONDS)
+        } catch (t: Throwable) {
+            task.cancel(false)
+            "__CSTL_ERROR__ " + (t.message ?: "Android UI did not respond")
+        }
+    }
+
+    private fun dp(dp: Float): Int {
+        val density = activity?.resources?.displayMetrics?.density ?: 1f
+        return (dp * density + 0.5f).toInt()
+    }
+
+    private fun vibrateBrief(millis: Long = 25) {
+        try {
+            val act = activity ?: return
+            val v = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = act.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager
+                vm?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                act.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                v?.vibrate(VibrationEffect.createOneShot(millis, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                v?.vibrate(millis)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun vibrateSuccess() {
+        try {
+            val act = activity ?: return
+            val v = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = act.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager
+                vm?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                act.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val timings = longArrayOf(0, 30, 50, 40)
+                val amplitudes = intArrayOf(0, 180, 0, 255)
+                v?.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                v?.vibrate(longArrayOf(0, 30, 50, 40), -1)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun vibrateError() {
+        vibrateBrief(90)
     }
 
     /** Attach the JS bridge to the main, trusted webview. Called once. */
     @JvmStatic
     fun attach(mainActivity: AppCompatActivity, mainWebView: WebView) {
         activity = mainActivity
+        activityPaused = false
         this.mainWebView = mainWebView
         val bridge = Bridge()
         mainWebView.addJavascriptInterface(bridge, INTERFACE_NAME)
         log("bridge attached")
     }
 
+    /** Keeps webview timers alive when backgrounded during Semi-Auto work. */
     @JvmStatic
-    fun onActivityPaused() {}
+    fun setBackgroundWork(active: Boolean): String {
+        backgroundWork = active
+        val act = activity ?: return "__CSTL_ERROR__ Activity not attached"
+        return onMainThread {
+            try {
+                if (active) {
+                    act.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    if (activityPaused && bubbleView != null) {
+                        mainWebView?.onResume()
+                        mainWebView?.resumeTimers()
+                    }
+                } else {
+                    act.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    if (activityPaused) {
+                        mainWebView?.onPause()
+                        mainWebView?.pauseTimers()
+                    }
+                }
+                "ok"
+            } catch (t: Throwable) {
+                log("setBackgroundWork error: ${t.message}")
+                "__CSTL_ERROR__ " + (t.message ?: "Background work failed")
+            }
+        }
+    }
 
     @JvmStatic
-    fun onActivityResumed() {}
+    fun onActivityPaused() {
+        activityPaused = true
+        if (!backgroundWork || bubbleView == null) return
+        val mw = mainWebView ?: return
+        val act = activity ?: return
+        act.runOnUiThread {
+            try {
+                mw.onResume()
+                mw.resumeTimers()
+                log("main webview timers kept active for background work")
+            } catch (t: Throwable) {
+                log("onActivityPaused resume failed: ${t.message}")
+            }
+        }
+    }
 
     @JvmStatic
-    fun onDestroy() {}
+    fun onActivityResumed() {
+        activityPaused = false
+        try {
+            mainWebView?.onResume()
+            mainWebView?.resumeTimers()
+        } catch (t: Throwable) {
+            log("onActivityResumed failed: ${t.message}")
+        }
+    }
+
+    @JvmStatic
+    fun onDestroy() {
+        setBackgroundWork(false)
+        hideFloatingBubble()
+        mainWebView = null
+        activity = null
+    }
+
+    @JvmStatic
+    fun canDrawOverlays(): Boolean {
+        val act = activity ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(act)
+        } else {
+            true
+        }
+    }
+
+    @JvmStatic
+    fun requestOverlayPermission(): String {
+        val act = activity ?: return "__CSTL_ERROR__ Activity not attached"
+        return onMainThread {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(act)) {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:${act.packageName}")
+                    ).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    act.startActivity(intent)
+                    "permission_requested"
+                } else {
+                    "already_granted"
+                }
+            } catch (t: Throwable) {
+                "__CSTL_ERROR__ ${t.message ?: "Failed to request permission"}"
+            }
+        }
+    }
+
+    @JvmStatic
+    fun isFloatingBubbleVisible(): Boolean = bubbleView != null
+
+    @JvmStatic
+    fun isAppInForeground(): Boolean = !activityPaused && activity != null
+
+    @JvmStatic
+    fun showFloatingBubble(badgeText: String): String {
+        val act = activity ?: return "__CSTL_ERROR__ Activity not attached"
+        if (!canDrawOverlays()) return "__CSTL_ERROR__ Overlay permission not granted"
+
+        return onMainThread {
+            try {
+                if (bubbleView != null) {
+                    if (badgeText.isNotBlank()) {
+                        currentBatchBadge = badgeText
+                        badgeTextView?.text = currentBatchBadge
+                    }
+                    return@onMainThread "ok"
+                }
+
+                val wm = act.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                    ?: return@onMainThread "__CSTL_ERROR__ Window manager unavailable"
+                windowManager = wm
+
+                val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WindowManager.LayoutParams.TYPE_PHONE
+                }
+
+                val size = dp(56f)
+                val params = WindowManager.LayoutParams(
+                    size,
+                    size,
+                    layoutType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = dp(16f)
+                    y = dp(160f)
+                }
+                bubbleParams = params
+
+                val circularBubble = LinearLayout(act).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    elevation = dp(4f).toFloat()
+                    contentDescription = "Semi-auto. Ketuk untuk terapkan jawaban dan salin batch berikutnya. Tahan untuk salin ulang prompt."
+
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#1d1b19"))
+                        setStroke(dp(2f), Color.parseColor("#c84e18"))
+                    }
+                }
+                circularBubble.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(view: View) {}
+                    override fun onViewDetachedFromWindow(view: View) {
+                        mainHandler.removeCallbacks(safetyFocusRestoreRunnable)
+                        mainHandler.removeCallbacks(revertVisualRunnable)
+                        mainHandler.removeCallbacks(captureClipboardRunnable)
+                        bubbleView = null
+                        bubbleParams = null
+                        badgeTextView = null
+                        titleTextView = null
+                        windowManager = null
+                        bubbleState = State.NORMAL
+                        setBackgroundWork(false)
+                        try {
+                            mainWebView?.evaluateJavascript("window.__cstlOnBubbleClosed && window.__cstlOnBubbleClosed();", null)
+                        } catch (t: Throwable) {
+                            log("bubble closed callback failed: ${t.message}")
+                        }
+                    }
+                })
+
+                val titleView = TextView(act).apply {
+                    text = "COPAS"
+                    textSize = 8.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#f0ece4"))
+                    gravity = Gravity.CENTER
+                }
+                titleTextView = titleView
+
+                currentBatchBadge = if (badgeText.isNotBlank()) badgeText else "B1"
+                val badgeView = TextView(act).apply {
+                    text = currentBatchBadge
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                }
+                badgeTextView = badgeView
+
+                circularBubble.addView(titleView)
+                circularBubble.addView(badgeView)
+                circularBubble.setOnClickListener { handleBubbleTap() }
+                circularBubble.setOnLongClickListener {
+                    if (bubbleState != State.PROCESSING) {
+                        vibrateBrief(40)
+                        updateBubbleState(currentBatchBadge, State.PROCESSING)
+                        triggerBubbleRecopy()
+                    }
+                    true
+                }
+
+                var initialX = 0
+                var initialY = 0
+                var initialTouchX = 0f
+                var initialTouchY = 0f
+                var isDragging = false
+                var touchDownTime = 0L
+                val touchSlop = dp(8f)
+
+                circularBubble.setOnTouchListener { _, event ->
+                    when (event.action) {
+                        MotionEvent.ACTION_DOWN -> {
+                            initialX = params.x
+                            initialY = params.y
+                            initialTouchX = event.rawX
+                            initialTouchY = event.rawY
+                            isDragging = false
+                            touchDownTime = System.currentTimeMillis()
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = (event.rawX - initialTouchX).toInt()
+                            val dy = (event.rawY - initialTouchY).toInt()
+                            if (!isDragging && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
+                                isDragging = true
+                            }
+                            if (isDragging) {
+                                val metrics = act.resources.displayMetrics
+                                params.x = (initialX + dx).coerceIn(0, (metrics.widthPixels - size).coerceAtLeast(0))
+                                params.y = (initialY + dy).coerceIn(0, (metrics.heightPixels - size).coerceAtLeast(0))
+                                try {
+                                    wm.updateViewLayout(circularBubble, params)
+                                } catch (_: Throwable) {}
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            if (!isDragging) {
+                                val duration = System.currentTimeMillis() - touchDownTime
+                                if (duration > 650) {
+                                    circularBubble.performLongClick()
+                                } else {
+                                    circularBubble.performClick()
+                                }
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+
+                wm.addView(circularBubble, params)
+                bubbleView = circularBubble
+                bubbleState = State.NORMAL
+                log("circular floating bubble shown")
+                "ok"
+            } catch (t: Throwable) {
+                log("showFloatingBubble error: ${t.message}")
+                bubbleView = null
+                bubbleParams = null
+                badgeTextView = null
+                titleTextView = null
+                "__CSTL_ERROR__ " + (t.message ?: "Unable to show bubble")
+            }
+        }
+    }
+
+    @JvmStatic
+    fun hideFloatingBubble(): String {
+        return onMainThread {
+            try {
+                mainHandler.removeCallbacks(safetyFocusRestoreRunnable)
+                mainHandler.removeCallbacks(revertVisualRunnable)
+                mainHandler.removeCallbacks(captureClipboardRunnable)
+                val bv = bubbleView
+                if (bv != null) {
+                    windowManager?.removeView(bv)
+                    log("circular floating bubble hidden")
+                }
+                "ok"
+            } catch (t: Throwable) {
+                log("hideFloatingBubble error: ${t.message}")
+                "__CSTL_ERROR__ " + (t.message ?: "Unable to close bubble")
+            } finally {
+                bubbleView = null
+                bubbleParams = null
+                badgeTextView = null
+                titleTextView = null
+                windowManager = null
+                bubbleState = State.NORMAL
+            }
+        }
+    }
+
+    private fun updateBubbleState(badge: String, state: State) {
+        val act = activity ?: return
+        val bv = bubbleView ?: return
+        act.runOnUiThread {
+            try {
+                mainHandler.removeCallbacks(revertVisualRunnable)
+                bubbleState = state
+                badgeTextView?.text = badge
+                titleTextView?.text = when (state) {
+                    State.NORMAL -> "COPAS"
+                    State.PROCESSING -> "TUNGGU"
+                    State.SUCCESS -> "SIAP"
+                    State.ERROR -> "ULANG"
+                }
+                val bg = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    when (state) {
+                        State.SUCCESS -> {
+                            setColor(Color.parseColor("#1d1b19"))
+                            setStroke(dp(2f), Color.parseColor("#2d7d5f"))
+                        }
+                        State.ERROR -> {
+                            setColor(Color.parseColor("#1d1b19"))
+                            setStroke(dp(2f), Color.parseColor("#c82a3a"))
+                        }
+                        State.PROCESSING -> {
+                            setColor(Color.parseColor("#26231f"))
+                            setStroke(dp(2f), Color.parseColor("#b9975b"))
+                        }
+                        State.NORMAL -> {
+                            setColor(Color.parseColor("#1d1b19"))
+                            setStroke(dp(2f), Color.parseColor("#c84e18"))
+                        }
+                    }
+                }
+                bv.background = bg
+
+                if (state == State.SUCCESS || state == State.ERROR) {
+                    mainHandler.postDelayed(revertVisualRunnable, 2000)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun handleBubbleTap() {
+        if (!backgroundWork || bubbleState == State.PROCESSING) return
+        val wm = windowManager ?: return
+        val bv = bubbleView ?: return
+        val lp = bubbleParams ?: return
+
+        vibrateBrief(25)
+        updateBubbleState(currentBatchBadge, State.PROCESSING)
+
+        // 1. Temporarily remove FLAG_NOT_FOCUSABLE to gain window focus without opening any Activity
+        try {
+            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            wm.updateViewLayout(bv, lp)
+            bv.isFocusable = true
+            bv.isFocusableInTouchMode = true
+            bv.requestFocus()
+        } catch (t: Throwable) {
+            log("grab focus error: ${t.message}")
+        }
+
+        // 2. Wait 80ms for focus to settle, then read clipboard
+        mainHandler.removeCallbacks(safetyFocusRestoreRunnable)
+        mainHandler.postDelayed(captureClipboardRunnable, 80)
+
+        mainHandler.postDelayed(safetyFocusRestoreRunnable, 800)
+    }
+
+    @JvmStatic
+    fun onClipboardCaptured(text: String) {
+        val mw = mainWebView
+        if (mw != null) {
+            val quoted = JSONObject.quote(text)
+            mw.post {
+                try {
+                    mw.evaluateJavascript(
+                        "window.__cstlOnBubbleTriggered && window.__cstlOnBubbleTriggered($quoted);",
+                        null
+                    )
+                } catch (t: Throwable) {
+                    log("evaluateJavascript error: ${t.message}")
+                    cancelOverlayFocus(currentBatchBadge)
+                }
+            }
+        } else {
+            cancelOverlayFocus(currentBatchBadge)
+        }
+    }
+
+    private fun triggerBubbleRecopy() {
+        val mw = mainWebView ?: run {
+            cancelOverlayFocus(currentBatchBadge)
+            return
+        }
+        mainHandler.removeCallbacks(safetyFocusRestoreRunnable)
+        mainHandler.postDelayed(safetyFocusRestoreRunnable, 800)
+        mw.post {
+            try {
+                mw.evaluateJavascript("window.__cstlOnBubbleRecopy && window.__cstlOnBubbleRecopy();", null)
+            } catch (_: Throwable) {
+                cancelOverlayFocus(currentBatchBadge)
+            }
+        }
+    }
+
+    @JvmStatic
+    fun writeClipboardAndRestoreOverlay(nextPrompt: String, newBadgeText: String): String {
+        val act = activity ?: return "__CSTL_ERROR__ Activity not attached"
+        return onMainThread {
+            val wm = windowManager ?: return@onMainThread "__CSTL_ERROR__ Window manager unavailable"
+            val bv = bubbleView ?: return@onMainThread "__CSTL_ERROR__ Bubble closed"
+            val lp = bubbleParams ?: return@onMainThread "__CSTL_ERROR__ Bubble parameters unavailable"
+            mainHandler.removeCallbacks(safetyFocusRestoreRunnable)
+            try {
+                if (nextPrompt.isNotEmpty()) {
+                    val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        ?: return@onMainThread "__CSTL_ERROR__ Clipboard unavailable"
+                    cm.setPrimaryClip(ClipData.newPlainText("CopasTool", nextPrompt))
+                }
+                vibrateSuccess()
+                currentBatchBadge = if (newBadgeText.isNotBlank()) newBadgeText else currentBatchBadge
+                updateBubbleState(currentBatchBadge, State.SUCCESS)
+                "ok"
+            } catch (t: Throwable) {
+                log("write clipboard error: ${t.message}")
+                updateBubbleState(currentBatchBadge, State.ERROR)
+                "__CSTL_ERROR__ " + (t.message ?: "Clipboard write failed")
+            } finally {
+                try {
+                    lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    wm.updateViewLayout(bv, lp)
+                } catch (t: Throwable) {
+                    log("restore flags error: ${t.message}")
+                }
+            }
+        }
+    }
+
+    @JvmStatic
+    fun cancelOverlayFocus(fallbackBadge: String): String {
+        return onMainThread {
+            val wm = windowManager ?: return@onMainThread "__CSTL_ERROR__ Window manager unavailable"
+            val bv = bubbleView ?: return@onMainThread "__CSTL_ERROR__ Bubble closed"
+            val lp = bubbleParams ?: return@onMainThread "__CSTL_ERROR__ Bubble parameters unavailable"
+            mainHandler.removeCallbacks(safetyFocusRestoreRunnable)
+            vibrateError()
+            currentBatchBadge = if (fallbackBadge.isNotBlank()) fallbackBadge else currentBatchBadge
+            updateBubbleState(currentBatchBadge, State.ERROR)
+            try {
+                lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                wm.updateViewLayout(bv, lp)
+            } catch (t: Throwable) {
+                log("restore flags error: ${t.message}")
+                return@onMainThread "__CSTL_ERROR__ " + (t.message ?: "Focus restore failed")
+            }
+            "ok"
+        }
+    }
 
     class Bridge {
         @JavascriptInterface fun resumeMainWebView(): String = "ok"
+        @JavascriptInterface fun setBackgroundWork(active: Boolean): String = try { AndroidBridge.setBackgroundWork(active) } catch (t: Throwable) { "__CSTL_ERROR__ " + (t.message ?: "error") }
+
+        @JavascriptInterface fun canDrawOverlays(): Boolean = try { AndroidBridge.canDrawOverlays() } catch (_: Throwable) { false }
+        @JavascriptInterface fun requestOverlayPermission(): String = try { AndroidBridge.requestOverlayPermission() } catch (t: Throwable) { "__CSTL_ERROR__ " + (t.message ?: "error") }
+        @JavascriptInterface fun showFloatingBubble(badgeText: String): String = try { AndroidBridge.showFloatingBubble(badgeText) } catch (t: Throwable) { "__CSTL_ERROR__ " + (t.message ?: "error") }
+        @JavascriptInterface fun hideFloatingBubble(): String = try { AndroidBridge.hideFloatingBubble() } catch (t: Throwable) { "__CSTL_ERROR__ " + (t.message ?: "error") }
+        @JavascriptInterface fun isFloatingBubbleVisible(): Boolean = try { AndroidBridge.isFloatingBubbleVisible() } catch (_: Throwable) { false }
+        @JavascriptInterface fun isAppInForeground(): Boolean = AndroidBridge.isAppInForeground()
+        @JavascriptInterface fun writeClipboardAndRestoreOverlay(nextPrompt: String, newBadgeText: String): String =
+            try { AndroidBridge.writeClipboardAndRestoreOverlay(nextPrompt, newBadgeText) } catch (t: Throwable) { "__CSTL_ERROR__ " + (t.message ?: "error") }
+        @JavascriptInterface fun cancelOverlayFocus(fallbackBadge: String): String =
+            try { AndroidBridge.cancelOverlayFocus(fallbackBadge) } catch (t: Throwable) { "__CSTL_ERROR__ " + (t.message ?: "error") }
 
         @JavascriptInterface fun pickFolder(purpose: String): String = try { AndroidBridge.pickFolder(purpose) } catch (t: Throwable) { "__CSTL_ERROR__ " + (t.message ?: "error") }
         @JavascriptInterface fun listTreeFiles(treeUri: String): String = try { AndroidBridge.listTreeFiles(treeUri) } catch (t: Throwable) { "__CSTL_ERROR__ " + (t.message ?: "error") }

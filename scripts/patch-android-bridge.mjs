@@ -55,10 +55,9 @@ for (const [file, dir] of [['SkillPython.kt', pkgDir], ['copas_runner.py', pyDir
   copyFileSync(join(root, 'src-tauri', 'android', file), join(dir, file));
 }
 
-// Clean legacy AiOverlay.kt if present in gen
-const legacyPath = join(pkgDir, 'AiOverlay.kt');
-if (existsSync(legacyPath)) {
-  try { rmSync(legacyPath); } catch (_) {}
+for (const legacyFile of ['AiOverlay.kt', 'AutoCopasActivity.kt']) {
+  const legacyPath = join(pkgDir, legacyFile);
+  if (existsSync(legacyPath)) rmSync(legacyPath);
 }
 
 copyFileSync(join(root, 'src-tauri', 'android', 'AndroidBridge.kt'), join(pkgDir, 'AndroidBridge.kt'));
@@ -233,6 +232,21 @@ if (existsSync(manifestPath)) {
     manifest = manifest.replace(activityTag, match[0].replace(/>$/, ' android:windowSoftInputMode="adjustResize">'));
     manifestChanged = true;
     console.log('[patch-android-bridge] MainActivity soft-input resize ter-patch.');
+  }
+  for (const permission of ['SYSTEM_ALERT_WINDOW', 'VIBRATE']) {
+    if (manifest.includes(`android.permission.${permission}`)) continue;
+    const updated = manifest.replace(/<manifest\b[^>]*>/s, `$&\n    <uses-permission android:name="android.permission.${permission}" />`);
+    if (updated === manifest) throw new Error(`Missing manifest root for ${permission}`);
+    manifest = updated;
+    manifestChanged = true;
+  }
+  const withoutAutoCopas = manifest.replace(
+    /\s*<activity\b(?=[^>]*android:name="(?:\.AutoCopasActivity|com\.copastool\.app\.AutoCopasActivity)")[^>]*(?:\/>|>[\s\S]*?<\/activity>)/g,
+    ''
+  );
+  if (withoutAutoCopas !== manifest) {
+    manifest = withoutAutoCopas;
+    manifestChanged = true;
   }
   if (manifestChanged) {
     writeFileSync(manifestPath, manifest);
