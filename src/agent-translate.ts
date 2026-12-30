@@ -17,6 +17,10 @@ import type { Line } from './types';
 import { checkJapaneseResidue } from './stream-rules';
 
 let isAgentTranslating = false;
+
+export function isAgentTranslateRunning(): boolean {
+  return isAgentTranslating;
+}
 let rollingContext = '';
 let fileNotes = new Map<string, string>();
 let glossarySuggestions: { source: string; target: string; note: string; type: string }[] = [];
@@ -157,6 +161,7 @@ export async function onAgentTranslate(): Promise<void> {
   }
 
   isAgentTranslating = true;
+  document.dispatchEvent(new Event('cstl:translation-start'));
   btn.classList.remove('btn-success');
   btn.classList.add('btn-danger');
   btn.textContent = 'Hentikan Agent Translate';

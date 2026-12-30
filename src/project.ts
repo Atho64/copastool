@@ -1817,6 +1817,7 @@ export function flushAutoSaveNow(): void {
 
 export async function openProject(id: string, data: any): Promise<void> {
   if (isAgentRunning()) throw new Error('Hentikan agent sebelum berpindah proyek.');
+  document.dispatchEvent(new Event('cstl:project-change'));
   const openStartedAt = performance.now();
   // Must be acquired before any state mutation. A second window holding the
   // lock means this open is refused, not silently raced against its saves.
@@ -2026,6 +2027,7 @@ export async function closeProject(): Promise<void> {
     flashHint('Hentikan agent sebelum menutup proyek.');
     return;
   }
+  document.dispatchEvent(new Event('cstl:project-change'));
   const projectId = state.currentProjectId;
   if (!projectId) {
     finishClose();

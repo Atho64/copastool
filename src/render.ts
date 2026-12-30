@@ -763,6 +763,7 @@ function _runUpdateButtonStates(): void {
   let translatedSelectionCount = 0;
   let glossarySelectionCount = 0;
   let untranslatedCount = 0;
+  let semiAutoEligibleCount = 0;
   let unextractedCount = 0;
   let uncheckedCount = 0;
 
@@ -785,7 +786,10 @@ function _runUpdateButtonStates(): void {
     }
 
     if (!isIlus) {
-      if (!tl) untranslatedCount++;
+      if (!tl) {
+        untranslatedCount++;
+        if (!l.human_locked) semiAutoEligibleCount++;
+      }
       if (!l._glossary_extracted) unextractedCount++;
       if (tl && !l._ai_checked && !l._ai_confirmed) uncheckedCount++;
 
@@ -810,6 +814,13 @@ function _runUpdateButtonStates(): void {
   setDisabled('btnClearSelection', !hasSelection);
   setDisabled('btnCopyForAi', untranslatedSelectionCount === 0);
   setDisabled('btnAutoTranslate', untranslatedCount === 0);
+  const semiAutoActive = ui.btnSemiAutoCopas?.getAttribute('aria-pressed') === 'true';
+  setDisabled('btnSemiAutoCopas', !semiAutoActive && (!state.currentProjectId || semiAutoEligibleCount === 0));
+  setDisabled('btnToggleFloatingBubble', !semiAutoActive && (!state.currentProjectId || semiAutoEligibleCount === 0));
+  if (semiAutoActive) {
+    setDisabled('btnAutoTranslate', true);
+    setDisabled('btnCopyForAi', true);
+  }
   setDisabled('btnCopyNamesForAi', !hasCharacterNames);
   setDisabled('btnResetNameTranslations', translatedNameCount === 0);
   setDisabled('btnCopyForGlossaryAi', glossarySelectionCount === 0);
@@ -820,7 +831,7 @@ function _runUpdateButtonStates(): void {
   setDisabled('pasteArea', !hasData);
   setDisabled('pasteNameArea', !hasCharacterNames);
   setDisabled('pasteGlossaryArea', !hasData);
-  setDisabled('btnApply', !hasData);
+  setDisabled('btnApply', !hasData || semiAutoActive);
   setDisabled('btnApplyNameTranslations', !hasCharacterNames || !(ui.pasteNameArea as HTMLTextAreaElement)?.value.trim());
   setDisabled('btnSaveGlossary', !hasData);
   setDisabled('btnParseAiCheck', !hasData);

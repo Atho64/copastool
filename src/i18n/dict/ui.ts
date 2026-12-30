@@ -5,6 +5,10 @@
 // omitted: the runtime leaves unmatched strings untouched.
 
 export const UI_EN: Record<string, string> = {
+  'Mulai Semi-Auto': 'Start Semi-Auto',
+  'Tempel prompt ke AI, lalu salin balasannya': 'Paste the prompt into the AI, then copy its reply',
+  'Buka bubble untuk memeriksa clipboard dengan satu ketukan di Android':
+    'Open the bubble to check the clipboard with one tap on Android',
   'Gunakan tag [D]/[N] pada format nomor': 'Use [D]/[N] tags in numbered format',
   'Jika dimatikan, format nomor memakai Nama: dialog atau teks narasi tanpa tag.':
     'When off, numbered lines use Name: dialogue or narration without tags.',

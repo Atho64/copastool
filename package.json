@@ -26,7 +26,8 @@
     "test:harness": "node scripts/test-harness.mjs && node scripts/test-harness-polish.mjs && node scripts/test-model-roles.mjs && node scripts/test-agent-memory.mjs && node scripts/test-stream-rules.mjs && node scripts/test-advisor-review.mjs",
     "test:native-parity": "node scripts/test-native-parity.mjs",
     "test:android-python": "python -B scripts/test-android-python.py",
-    "test:mcp": "node scripts/test-mcp-protocol.mjs"
+    "test:mcp": "node scripts/test-mcp-protocol.mjs",
+    "test:semi-auto": "node scripts/test-semi-auto-copas.mjs && node scripts/test-semi-auto-android.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",

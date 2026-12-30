@@ -558,6 +558,10 @@ function getRepeatDelayMs(): number {
 
 let isAutoTranslating = false;
 
+export function isAutoTranslateRunning(): boolean {
+  return isAutoTranslating;
+}
+
 export async function onAutoTranslate(): Promise<void> {
   if (state.aiTranslateMode === 'agent') {
     const { onAgentTranslate } = await import('./agent-translate');
@@ -585,6 +589,7 @@ export async function onAutoTranslate(): Promise<void> {
   }
 
   isAutoTranslating = true;
+  document.dispatchEvent(new Event('cstl:translation-start'));
   btn.classList.remove('btn-success');
   btn.classList.add('btn-danger');
   btn.textContent = 'Hentikan Terjemahan';

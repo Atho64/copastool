@@ -284,6 +284,14 @@
           <div class="flex gap-2"><select id="aiTranslateModeSelect" class="text-input" style="width: auto;"><option value="auto">Otomatis</option><option value="agent">Agent</option></select><button id="btnAutoTranslate" class="btn btn-success grow" disabled>Terjemahkan Otomatis</button></div>
             <label class="checkbox-line mt-1" title="Jika gagal, ulangi batch yang sama terus sampai dihentikan (jeda pakai RPM)"><input id="checkAutoRepeatOnFailure" type="checkbox" /> Ulangi jika gagal</label>
           </div>
+          <section class="card-box semi-auto-copas mb-2" aria-labelledby="semiAutoCopasHeading">
+            <h3 id="semiAutoCopasHeading" class="section-label mt-0">Semi-auto copas</h3>
+            <div class="semi-auto-actions mt-2">
+              <button id="btnSemiAutoCopas" type="button" class="btn btn-outline" aria-pressed="false" title="Tempel prompt ke AI, lalu salin balasannya" disabled>Mulai Semi-Auto</button>
+              <button id="btnToggleFloatingBubble" type="button" class="btn btn-outline" aria-pressed="false" title="Buka bubble untuk memeriksa clipboard dengan satu ketukan di Android" hidden disabled>Bubble</button>
+            </div>
+            <p id="semiAutoCopasStatus" class="hint semi-auto-status m-0 mt-2" role="status" aria-live="polite" hidden></p>
+          </section>
           <div id="glossaryPreviewWrap" class="glossary-preview" hidden>
             <div class="section-label mt-0">Glossary yang ikut terkirim</div>
             <pre id="glossaryPreviewText" class="mono glossary-preview-text" data-i18n-skip></pre>

@@ -84,6 +84,7 @@ export function cacheElements(): void {
     'btnImportFolder', 'btnImportZip', 'btnImportTranslatedFile', 'btnImportTranslatedFolder', 'btnExport', 'btnProofread',
     'previewViewport', 'previewContainer', 'currentFileBar', 'progressFill', 'progressText', 'btnSelectAll',
     'btnClearSelection', 'copyCount', 'btnCopyForAi', 'copyStatus', 'pasteArea', 'btnApply',
+    'btnSemiAutoCopas', 'btnToggleFloatingBubble', 'semiAutoCopasStatus',
     'checkAutoRepeatOnFailure',
     'btnUndo', 'btnRedo', 'nameTableBody', 'statusBar', 'importFileInput', 'importFolderInput', 'importTranslatedFileInput', 'importTranslatedFolderInput',
     'btnCopyNamesForAi', 'copyNameCount', 'pasteNameArea', 'btnApplyNameTranslations', 'btnResetNameTranslations',
@@ -958,6 +959,36 @@ if (ui.settingsCheckSimilarity) {
 
 
   ui.btnAutoTranslate?.addEventListener('click', onAutoTranslate);
+  let semiAutoActionPending = false;
+  const runSemiAutoAction = async (bubble: boolean) => {
+    if (semiAutoActionPending) return;
+    semiAutoActionPending = true;
+    const projectId = state.currentProjectId;
+    const lines = state.lines;
+    try {
+      const [semiAuto, api, agent] = await Promise.all([
+        import('./semi-auto-copas'), import('./auto-translate'), import('./agent-translate'),
+      ]);
+      if (projectId !== state.currentProjectId || lines !== state.lines) return;
+      if (api.isAutoTranslateRunning() || agent.isAgentTranslateRunning()) {
+        flashHint('Hentikan terjemahan otomatis sebelum memulai Semi-Auto.');
+        return;
+      }
+      if (bubble) await semiAuto.toggleFloatingBubble();
+      else semiAuto.toggleSemiAutoCopas();
+    } catch (error) {
+      console.error('[SemiAuto] Gagal membuka sesi:', error);
+      flashHint('Semi-Auto gagal dibuka. Coba lagi.');
+    } finally {
+      semiAutoActionPending = false;
+    }
+  };
+  ui.btnSemiAutoCopas?.addEventListener('click', () => { void runSemiAutoAction(false); });
+  ui.btnToggleFloatingBubble?.addEventListener('click', () => { void runSemiAutoAction(true); });
+  if (ui.btnToggleFloatingBubble) {
+    ui.btnToggleFloatingBubble.hidden = !(window as any).AndroidBridge?.showFloatingBubble;
+  }
+  document.addEventListener('cstl:semi-auto-state', updateButtonStates);
   const modeSelect = document.getElementById('aiTranslateModeSelect') as HTMLSelectElement;
   if (modeSelect) {
     modeSelect.addEventListener('change', () => {

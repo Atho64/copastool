@@ -1669,6 +1669,15 @@ input.dashboard-search-input,
   border-top: 1px solid var(--line);
 }
 
+.semi-auto-copas { min-width: 0; }
+.semi-auto-copas .section-label { margin-bottom: 6px; }
+.semi-auto-copas .hint { color: var(--muted); line-height: 1.55; }
+.semi-auto-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.semi-auto-actions .btn { flex: 1 1 160px; min-width: 0; min-height: 44px; white-space: normal; }
+.semi-auto-actions [hidden] { display: none; }
+.semi-auto-status { overflow-wrap: anywhere; }
+.semi-auto-status.is-error { color: var(--danger); }
+
 
 .text-input, input[type="text"], input[type="number"], select, textarea {
   font-family: var(--font-mono);
