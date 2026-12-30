@@ -350,6 +350,7 @@ fn run_app(headless_mcp: bool) {
         .manage(proofread::ProofreadState::default())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_http::init())
         .invoke_handler(tauri::generate_handler![
             native_save_file,
             native_save_file_text,

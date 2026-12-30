@@ -377,6 +377,7 @@ modules['./mcp-tools'] = mcpTools;
 
 const apiRequestOptions = loadTs('api-request-options', { './state': stateModule });
 modules['./api-request-options'] = apiRequestOptions;
+modules['./http-fetch'] = { httpFetch: (...args) => fetchImpl(...args) };
 const modelCatalog = loadTs('model-catalog');
 modules['./model-catalog'] = modelCatalog;
 const historyStore = loadTs('agent-history-store');
@@ -389,6 +390,7 @@ const aiClient = loadTs('ai-client', {
   './state': stateModule,
   './api-request-options': apiRequestOptions,
   './ai-cache': aiCache,
+  './http-fetch': modules['./http-fetch'],
 });
 modules['./ai-client'] = aiClient;
 const agentContext = loadTs('agent-context', { './state': stateModule });

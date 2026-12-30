@@ -39,6 +39,7 @@ function loadTs(name, extraModules = {}) {
     localStorage,
     fetch: (...args) => fetchImpl(...args),
     require(id) {
+      if (id === './http-fetch') return { httpFetch: (...args) => fetchImpl(...args) };
       if (id in extraModules) return extraModules[id];
       throw new Error(`Unexpected import "${id}" while loading ${name}.ts`);
     },

@@ -9,6 +9,13 @@
     "clipboard-manager:allow-read-text",
     "clipboard-manager:allow-write-text",
     "clipboard-manager:allow-clear",
+    {
+      "identifier": "http:default",
+      "allow": [
+        { "url": "http://*:*" },
+        { "url": "https://*:*" }
+      ]
+    },
     "dialog:allow-open",
     "dialog:allow-save",
     "core:window:allow-start-dragging",

@@ -5,6 +5,7 @@ import { state } from './state';
 import { applyOpenAIOptions, applyAnthropicOptions, applyGeminiOptions, type RequestParameters } from './api-request-options';
 import { getModelRoleTargets, resolveRoleTargets, type ModelRole } from './model-roles';
 import { cacheTicket, getCachedAiCompletion, putCachedAiCompletion } from './ai-cache';
+import { httpFetch } from './http-fetch';
 
 export type ChatRole = 'system' | 'user' | 'assistant';
 
@@ -966,7 +967,7 @@ async function chatCompletionOpenAI(
   }
 
   return withAiRequest(options, config.params.aiRequestTimeoutMs, async (ctx) => {
-    const res = await fetch(url, {
+    const res = await httpFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1303,7 +1304,7 @@ async function chatCompletionAnthropic(
   };
 
   return withAiRequest(options, config.params.aiRequestTimeoutMs, async (ctx) => {
-    const res = await fetch(url, {
+    const res = await httpFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1552,7 +1553,7 @@ async function chatCompletionGemini(
   // `default` the field is absent and a 400 must be a different problem.
   const hasThinkingConfig = !!firstBody.generationConfig?.thinkingConfig;
 
-  const post = (ctx: RequestCtx, body: any) => fetch(url, {
+  const post = (ctx: RequestCtx, body: any) => httpFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

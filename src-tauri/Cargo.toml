@@ -23,6 +23,7 @@ tokio = { version = "1", features = ["rt"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # Native backend text search.
 regex = "1"
+tauri-plugin-http = { version = "2", features = ["json"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

@@ -1,3 +1,5 @@
+import { httpFetch } from './http-fetch';
+
 export interface ModelInfo {
   id: string;
   name: string;
@@ -121,7 +123,7 @@ async function fetchJson(url: string, options: FetchModelCatalogOptions): Promis
     : options.apiType === 'anthropic'
       ? { 'x-api-key': options.apiKey, 'anthropic-version': '2023-06-01' }
       : { 'Authorization': 'Bearer ' + options.apiKey };
-  const response = await fetch(url, { headers });
+  const response = await httpFetch(url, { headers });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
     const provider = options.apiType === 'gemini' ? 'Gemini API' : options.apiType === 'anthropic' ? 'Anthropic API' : 'API';
