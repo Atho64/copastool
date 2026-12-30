@@ -7,7 +7,7 @@ description: Translate and review visual novels and books through CopasTool back
 
 The coding agent handles story reading, translation, and review while Python stdlib helpers (`Python >= 3.10`, `beautifulsoup4` + `lxml` optional for raw EPUB) handle I/O, full-script exploration (`explore`), cross-batch continuity (`scene_briefs.json`), pre-translation approval gates (`state propose/approve`), human co-pilot workflows (`copilot`), parallel bundling, glossary checks, mechanical linting, and review gates.
 
-Aligned with CopasTool `0.1.14-beta.4` (optional `[D]/[N]` dialogue tags, grouped `&` speakers, `ref_lang_1/2`, `.copas` / `.copas.zip`, `custom_index`). Read [references/copastool_workflows.md](references/copastool_workflows.md) when working with the app's UI, spreadsheets, Auto Copas, or Luna Hooker.
+Aligned with CopasTool `0.1.16` (optional `[D]/[N]` dialogue tags, grouped `&` speakers, `ref_lang_1/2`, `.copas` / `.copas.zip`, `custom_index`). Read [references/copastool_workflows.md](references/copastool_workflows.md) when working with the app's UI, spreadsheets, or semi-auto copas.
 
 **Primary language pair**: **Japanese → Indonesian (`ja-id`)**, with dedicated mechanical profiles and review rules for **English → Indonesian (`en-id`)** and **Japanese → English (`ja-en`)** ([references/language_pairs.md](references/language_pairs.md)).
 

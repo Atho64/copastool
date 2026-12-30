@@ -1,6 +1,6 @@
 # CopasTool workflows
 
-Use this reference when working through the app, copied AI output, or a spreadsheet. Verified against CopasTool `0.1.14-beta.4`, commit `e15c8d0` (2026-11-11), and the local tag-toggle/ampersand-name changes reviewed on 2026-11-15. Source files below are relative to the CopasTool checkout; use them to recheck behavior when the app changes.
+Use this reference when working through the app, copied AI output, or a spreadsheet. The clipboard workflow follows CopasTool `0.1.16` with semi-auto copas restored. Source files below are relative to the CopasTool checkout; use them to recheck behavior when the app changes.
 
 ## Copied AI formats and localization prompts
 
@@ -17,7 +17,7 @@ The app supports five output formats. Its JSON array format means one array per 
 
 In numbered input, `[File: script-name]` appears at the beginning and when the file changes. It identifies the current script and is not an output line. With dialogue tags enabled, repeat the exact `[D]`/`[N]` tag; apply rejects a returned tag that changes the source type. Untagged legacy replies remain accepted. A narration line stays narration even when its text contains a colon. Commas, ampersands (`&`/`＆`), and apostrophes inside a speaker name belong to the name. Keep `Nino & Menoa`, `Nino, Menoa & Ichito`, and anonymous groups such as `??? & ???` as a single speaker field.
 
-The **Use [D]/[N] tags in numbered format** checkbox is available in dashboard and project settings. Its backup field is `use_dialogue_tags` (default true when missing); the app state/Agent setting is `useDialogueTags`. With it disabled, use `N. Name: dialogue` or `N. narration`. The app adapts outgoing numbered headers/examples and paste placeholders while retaining the saved custom prompt. This applies to manual copy, Auto Translate/Copas, delegated translate prompts, and live Copas TL. Other copied formats are unaffected.
+The **Use [D]/[N] tags in numbered format** checkbox is available in dashboard and project settings. Its backup field is `use_dialogue_tags` (default true when missing); the app state/Agent setting is `useDialogueTags`. With it disabled, use `N. Name: dialogue` or `N. narration`. The app adapts outgoing numbered headers/examples and paste placeholders while retaining the saved custom prompt. This applies to manual copy, semi-auto copas, Auto Translate, and delegated translation prompts. Other copied formats are unaffected.
 
 When tags are disabled, any returned tags are stripped and their type check is skipped; speaker, count, duplicate-ID, and unknown-ID validation still applies. Do not turn off tags or enable Ignore Paste Names solely to bypass a rejected batch. For helper-generated prompts, `--no-dialogue-tags` selects the untagged numbered contract without altering the helper's batch JSON.
 
@@ -37,7 +37,7 @@ Sources: `src/constants.ts`, `src/ai-format.ts`, `src/speaker-name.ts`, `src/tra
 
 ## Inline glossary and rolling story context
 
-With `glossary_in_loop`, one translation reply also extracts new glossary entries. This works through Auto Translate, manual copy/paste, and Auto Copas. The standalone glossary prompt forbids script translation, so do not append it unchanged to a translation request.
+With `glossary_in_loop`, one translation reply also extracts new glossary entries. This works through Auto Translate, manual copy/paste, and semi-auto copas. The standalone glossary prompt forbids script translation, so do not append it unchanged to a translation request.
 
 The combined reply contains the translation first, then an optional `<summary>`, then:
 
@@ -80,33 +80,36 @@ Source: `src/spreadsheet.ts` (`STRUCT_KEYS`, `INFO_KEYS`, `mergeSpreadsheetIntoC
 
 Use AI Check to correct real errors with minimal edits. The app's automatic check can apply high-confidence objective fixes; medium/low-confidence changes enter its review queue. `ai_check_auto_apply_high` disables automatic high-confidence apply when false; `ai_check_review_mode` requests review. A local sanity gate drops unchanged corrections and queues rewrites changing more than 60% of tokens.
 
-The local linter can fix leftover Japanese punctuation and double spaces and supply glossary/CJK hints to the AI. Rejected suggestions are recorded as rejection memory. `ai_check_deep_mode` runs two passes: meaning accuracy, then naturalness. API checks use structured JSON with repair; copied/Copas checks can use plaintext. Correction reasons should use the target language.
+The local linter can fix leftover Japanese punctuation and double spaces and supply glossary/CJK hints to the AI. Rejected suggestions are recorded as rejection memory. `ai_check_deep_mode` runs two passes: meaning accuracy, then naturalness. API checks use structured JSON with repair; manually copied checks can use plaintext. Correction reasons should use the target language.
 
 Preserve `ai_check_*` settings and `_ai_checked`/`_ai_confirmed` row flags in backup round trips. The helper's `verify` and `scan` produce heuristic reports; `polish write` applies agent-provided edits. None of them runs the app's linter, confidence scoring, queue, Deep Check, or rejection memory. Do not claim an app review flag proves the source/translation is accurate.
 
 Sources: `src/ai-check.ts`, `src/ai-check-linter.ts`, `src/auto-translate.ts`, `src/project.ts`.
 
-## API, Auto Copas, and the app's AI Agent
+## API, semi-auto copas, and the app's AI Agent
 
-The app supports OpenAI-compatible, Gemini, and Anthropic APIs. Auto Copas instead drives Gemini, ChatGPT, DeepSeek, or Arena through the clipboard in a native app: Camoufox on Windows and an in-app WebView on Android. It is unavailable in the PWA. Initial Windows browser setup can download a large runtime; user login and model selection happen in that browser.
+The app supports OpenAI-compatible, Gemini, and Anthropic APIs for automatic translation and Agent workflows. Semi-auto copas uses the clipboard without an API. You choose the external AI app or website, log in, select the model, and supervise each reply.
 
-Choose the route already authorized by the user. Preserve their API settings and credentials; do not copy them into prompts, glossaries, skills, or deliverables. Auto Copas can start a new chat every configured number of batches. Its retries and thinking controls are app features; do not keep manually retrying a stalled browser workflow indefinitely.
+To translate with semi-auto copas:
+
+1. Open the project and choose the batch size or select untranslated lines.
+2. Start semi-auto copas in the translation tools. CopasTool copies the batch prompt.
+3. Paste the prompt into your chosen AI chat and send it yourself.
+4. Inspect the reply, then copy the complete translation in the selected output format.
+5. Return to CopasTool. It validates the reply against the pending batch, applies accepted translations, and copies the next batch prompt.
+6. Repeat until CopasTool reports completion, or stop semi-auto copas.
+
+On Android, the floating bubble provides a manual clipboard action over the external AI app. Grant **Display over other apps** permission to use it. After copying a reply, tap the bubble to validate and apply the batch and copy the next prompt. Without the bubble, return to CopasTool. Paste and send the next prompt yourself in either route.
+
+Semi-auto copas excludes `human_locked` lines and does not overwrite them. A rejected reply leaves the pending batch unchanged. Correct the reply and copy it again. Keep the pending batch intact while waiting for its reply.
+
+Auto Copas, Camoufox, and Android provider WebView automation are removed. Semi-auto copas does not navigate provider pages, send prompts, select models, start chats, or control thinking settings. Choose the route already authorized by the user. Preserve their API settings and credentials; do not copy them into prompts, glossaries, skills, or deliverables.
 
 The in-app AI Agent offers project read/search tools, translation/edit tools, prompt/glossary/settings edits, memory, plans, and delegation. These belong to the app's chat runtime, not to this skill's shell or the coding agent's tool inventory. The separate automatic Agent translation loop uses `read_lines`, `search_text`, `get_context`, and `get_glossary`; it commits translation JSON with optional glossary suggestions, rolling context, and file notes. Do not mix those schemas with helper `batch write` JSON.
 
 The app chat shows a mutation preview for changes to more than 10 lines. Keep that confirmation step when operating through the app. It is not a new approval requirement for helper writes the user has already requested. Follow the available app/browser automation tools for actual interaction, and leave login to the user when needed.
 
-Sources: `src/agent-tools-schema.ts`, `src/agent-review.ts`, `src/agent-translate.ts`, `src/auto-copas/`, `README.en.md`.
-
-## Luna Hooker and VN Overlay
-
-LunaTranslator's Network Services uses port `2333`. CopasTool matches hooked game dialogue to project lines. Check mode displays matches; TL mode translates missing lines and saves them into the project using API or Copas. Windows has a floating overlay with click-through and fullscreen diagnostics.
-
-`liveBatchSize` lets Copas TL mode translate the hooked line plus the next untranslated lines. Those additional lines are translated and saved; this differs from reference-only `context_lines_after`. Auto Copas has one active conversation, so live Copas TL stops while an Auto Translate/Extract/Check loop is using it. Do not run both consumers concurrently.
-
-Gameplay/hooking is a runtime workflow that needs a game the user is running. It does not extract a rebuildable script/archive, create a game patch, or replace round-trip verification. When chaining the reverse skill, follow its game-copy and runtime authorization boundaries.
-
-Sources: `src/live-translator.ts`, `src/luna-hooker.ts`, `src/overlay-controller.ts`, `src/types.ts`.
+Sources: `src/semi-auto-copas.ts`, `src/native-clipboard.ts`, `src-tauri/android/AndroidBridge.kt`, `src/agent-tools-schema.ts`, `src/agent-review.ts`, `src/agent-translate.ts`.
 
 ## UI language and saving
 
