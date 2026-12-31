@@ -953,27 +953,36 @@
               <svg class="lucide-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/></svg>
               Tampilan
             </div>
-            <label class="checkbox-line mb-1">
-              <input id="settingsHideChatInspector" type="checkbox" />
-              <span>Sembunyikan panel alat di Chat</span>
-            </label>
-            <p class="hint-sm m-0 mb-2">Panel dapat dimunculkan lagi kapan saja dengan tombol Alat di header Chat.</p>
-            <label class="checkbox-line mb-1">
-              <input id="settingsHideChatTodo" type="checkbox" />
-              <span>Sembunyikan daftar tugas di Chat</span>
-            </label>
-            <label class="checkbox-line mb-1">
-              <input id="settingsHideEditorTools" type="checkbox" />
-              <span>Sembunyikan panel alat di Editor</span>
-            </label>
-            <p class="hint-sm m-0 mb-2">Daftar teks memakai lebar penuh. Panel alat dapat ditampilkan lagi dari Pengaturan ini.</p>
-            <label class="form-label mb-1" for="settingsMobileEditorView">Tampilan Editor di Ponsel</label>
-            <select id="settingsMobileEditorView" class="text-input w-full mb-1">
-              <option value="split">Split: daftar teks dan area kerja</option>
-              <option value="text">Daftar Teks saja</option>
-              <option value="tools">Area Kerja saja</option>
-            </select>
-            <p class="hint-sm m-0 mb-2">Berlaku pada layar sempit. Pilihan ini tidak menambah bar kontrol di editor.</p>
+            <div class="settings-option">
+              <label class="checkbox-line">
+                <input id="settingsHideChatInspector" type="checkbox" />
+                <span>Sembunyikan panel alat di Chat</span>
+              </label>
+              <p class="hint-sm settings-option-hint">Panel dapat dimunculkan lagi kapan saja dengan tombol Alat di header Chat.</p>
+            </div>
+            <div class="settings-option">
+              <label class="checkbox-line">
+                <input id="settingsHideChatTodo" type="checkbox" />
+                <span>Sembunyikan daftar tugas di Chat</span>
+              </label>
+              <p class="hint-sm settings-option-hint">Daftar tugas disembunyikan dari Chat. Dapat ditampilkan lagi dari Pengaturan ini.</p>
+            </div>
+            <div class="settings-option">
+              <label class="checkbox-line">
+                <input id="settingsHideEditorTools" type="checkbox" />
+                <span>Sembunyikan panel alat di Editor</span>
+              </label>
+              <p class="hint-sm settings-option-hint">Daftar teks memakai lebar penuh. Panel alat dapat ditampilkan lagi dari Pengaturan ini.</p>
+            </div>
+            <div class="settings-option">
+              <label class="form-label mb-1" for="settingsMobileEditorView">Tampilan Editor di Ponsel</label>
+              <select id="settingsMobileEditorView" class="text-input w-full">
+                <option value="split">Split: daftar teks dan area kerja</option>
+                <option value="text">Daftar Teks saja</option>
+                <option value="tools">Area Kerja saja</option>
+              </select>
+              <p class="hint-sm settings-option-hint settings-option-hint-flush">Berlaku pada layar sempit. Pilihan ini tidak menambah bar kontrol di editor.</p>
+            </div>
             <div class="flex-center gap-2 wrap" style="align-items: end;">
               <div class="flex-col grow" style="flex: 1 1 calc(50% - 4px); min-width: 130px;">
                 <label class="checkbox-line mb-1">

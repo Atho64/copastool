@@ -545,6 +545,9 @@ export const UI_EN: Record<string, string> = {
   'Filter Regex (Opsional)': 'Regex Filter (Optional)',
   'Ukuran Teks Utama': 'Primary Text Size',
   'Sembunyikan panel alat di Editor': 'Hide the tool panel in Editor',
+  'Sembunyikan daftar tugas di Chat': 'Hide the task list in Chat',
+  'Daftar tugas disembunyikan dari Chat. Dapat ditampilkan lagi dari Pengaturan ini.':
+    'The task list is hidden from Chat. Show it again from this Settings page.',
   'Daftar teks memakai lebar penuh. Panel alat dapat ditampilkan lagi dari Pengaturan ini.':
     'The text list uses the full width. Show the tool panel again from this Settings page.',
   'Tampilan Editor di Ponsel': 'Mobile Editor View',

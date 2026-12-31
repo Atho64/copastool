@@ -6417,6 +6417,15 @@ input[type="search"]:focus-visible {
 .checkbox-line { min-height: 30px; gap: 8px; }
 .checkbox-line input[type="checkbox"] { width: 18px; height: 18px; }
 .checkbox-grid { gap: 6px 16px; }
+/* One settings option per row: label and its hint stay paired, checkboxes align. */
+.settings-option { display: block; margin: 0 0 12px; }
+.settings-option .checkbox-line { display: flex; width: fit-content; max-width: 100%; padding: 2px 0; }
+.settings-option-hint { margin: 2px 0 0 26px; }
+.settings-option-hint-flush { margin-left: 0; }
+@media (pointer: coarse) {
+  .settings-option-hint { margin-left: 32px; }
+  .settings-option-hint-flush { margin-left: 0; }
+}
 .proofread-results-wrap, .qa-results-wrap { border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--bg); }
 .proofread-modal-table td, .proofread-modal-table th { padding: 8px; }
 .tabs-wrap { gap: 4px; }
