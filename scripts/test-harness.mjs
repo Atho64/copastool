@@ -541,6 +541,15 @@ section('Mechanical validation');
   ]);
   check(existing.some(i => i.kind === 'kana_kanji_residue' && i.line_num === 2), 'existing translation validation catches residue');
   check(validation.hasBlockingIssues(existing), 'blocking issues helper works');
+
+  const longLines = [makeLine(6, { message: '短い文です。' })];
+  const longCandidate = [makeCandidate(6, 'Ini terjemahan yang sengaja dibuat jauh lebih panjang daripada teks aslinya supaya batas rasio panjang maksimal terlewati dengan jelas.')];
+  const ratioOn = validation.validateBatchTranslations(longLines, longCandidate, { lengthRatioThreshold: 2.5 });
+  check(ratioOn.some(i => i.kind === 'suspicious_length_long'), 'length ratio limit applies by default');
+  const ratioExplicitOn = validation.validateBatchTranslations(longLines, longCandidate, { checkLengthRatio: true, lengthRatioThreshold: 2.5 });
+  check(ratioExplicitOn.some(i => i.kind === 'suspicious_length_long'), 'length ratio limit applies when toggle on');
+  const ratioOff = validation.validateBatchTranslations(longLines, longCandidate, { checkLengthRatio: false, lengthRatioThreshold: 2.5 });
+  check(!ratioOff.some(i => i.kind === 'suspicious_length_long'), 'length ratio limit skipped when toggle off');
 }
 
 // ---------------------------------------------------------------------------

@@ -174,6 +174,14 @@ export function getDefaultSettings(): Record<string, any> {
       } else {
         parsed.agentMaxTurns = normalizeAgentMaxTurns(parsed.agentMaxTurns);
       }
+      // One-time migration: the length-ratio limit used to be always on and
+      // checkLengthRatio was stored false with no toggle to change it, so a
+      // legacy false must become on. The marker preserves a later deliberate off.
+      if (parsed.checkLengthRatioMigrated !== true) {
+        parsed.checkLengthRatio = true;
+        parsed.checkLengthRatioMigrated = true;
+        try { localStorage.setItem(DS_STORAGE_KEY, JSON.stringify(parsed)); } catch (e) {}
+      }
       return parsed;
     }
   } catch (e) {}
@@ -200,7 +208,8 @@ export function getDefaultSettings(): Record<string, any> {
     checkKanaResidue: false,
     checkSimilarity: false,
     similarityThreshold: 70,
-    checkLengthRatio: false,
+    checkLengthRatio: true,
+    checkLengthRatioMigrated: true,
     lengthRatioThreshold: 2.5,
     checkLinebreak: true,
     checkLanguage: true,
@@ -248,8 +257,12 @@ export function openDashboardSettings(): void {
   if (ui.dsCheckKanaResidue) (ui.dsCheckKanaResidue as HTMLInputElement).checked = !!d.checkKanaResidue;
   if (ui.dsCheckSimilarity) (ui.dsCheckSimilarity as HTMLInputElement).checked = !!d.checkSimilarity;
   if (ui.dsSimilarityThreshold) (ui.dsSimilarityThreshold as HTMLInputElement).value = String(d.similarityThreshold !== undefined ? d.similarityThreshold : 70);
-  if (ui.dsCheckLengthRatio) (ui.dsCheckLengthRatio as HTMLInputElement).checked = !!d.checkLengthRatio;
-  if (ui.dsLengthRatioThreshold) (ui.dsLengthRatioThreshold as HTMLInputElement).value = String(d.lengthRatioThreshold !== undefined ? d.lengthRatioThreshold : 2.5);
+  if (ui.dsCheckLengthRatio) (ui.dsCheckLengthRatio as HTMLInputElement).checked = d.checkLengthRatio !== false;
+  if (ui.dsLengthRatioThreshold) {
+    const thresholdInput = ui.dsLengthRatioThreshold as HTMLInputElement;
+    thresholdInput.value = String(d.lengthRatioThreshold !== undefined ? d.lengthRatioThreshold : 2.5);
+    thresholdInput.disabled = d.checkLengthRatio === false;
+  }
   if (ui.dsCheckLinebreak) (ui.dsCheckLinebreak as HTMLInputElement).checked = d.checkLinebreak !== undefined ? !!d.checkLinebreak : true;
   if (ui.dsCheckLanguage) (ui.dsCheckLanguage as HTMLInputElement).checked = d.checkLanguage !== undefined ? !!d.checkLanguage : true;
   if (ui.dsCheckPunctuation) (ui.dsCheckPunctuation as HTMLInputElement).checked = d.checkPunctuation !== undefined ? !!d.checkPunctuation : true;
@@ -305,6 +318,7 @@ export function saveDashboardSettings(): void {
   if (ui.dsCheckSimilarity) d.checkSimilarity = !!(ui.dsCheckSimilarity as HTMLInputElement).checked;
   if (ui.dsSimilarityThreshold) d.similarityThreshold = parseInt((ui.dsSimilarityThreshold as HTMLInputElement).value) || 70;
   if (ui.dsCheckLengthRatio) d.checkLengthRatio = !!(ui.dsCheckLengthRatio as HTMLInputElement).checked;
+  d.checkLengthRatioMigrated = true;
   if (ui.dsLengthRatioThreshold) d.lengthRatioThreshold = parseFloat((ui.dsLengthRatioThreshold as HTMLInputElement).value) || 2.5;
   if (ui.dsCheckLinebreak) d.checkLinebreak = !!(ui.dsCheckLinebreak as HTMLInputElement).checked;
   if (ui.dsCheckLanguage) d.checkLanguage = !!(ui.dsCheckLanguage as HTMLInputElement).checked;
@@ -944,7 +958,8 @@ export function buildProjectScaffold(
     check_kana_residue: !!d.checkKanaResidue,
     check_similarity: !!d.checkSimilarity,
     similarity_threshold: (typeof d.similarityThreshold === 'number' ? d.similarityThreshold : 70) / 100,
-    check_length_ratio: !!d.checkLengthRatio,
+    check_length_ratio: d.checkLengthRatio !== false,
+    check_length_ratio_migrated: true,
     length_ratio_threshold: typeof d.lengthRatioThreshold === 'number' ? d.lengthRatioThreshold : 2.5,
     check_linebreak: d.checkLinebreak !== undefined ? !!d.checkLinebreak : true,
     check_language: d.checkLanguage !== undefined ? !!d.checkLanguage : true,
@@ -1322,6 +1337,7 @@ function buildProjectPersistenceData(includeHistory = true): Record<string, any>
     disable_empty_line_validation: state.disableEmptyLineValidation,
     check_kana_residue: state.checkKanaResidue, check_similarity: state.checkSimilarity,
     check_linebreak: state.checkLinebreak, check_length_ratio: state.checkLengthRatio,
+    check_length_ratio_migrated: true,
     length_ratio_threshold: state.lengthRatioThreshold, check_language: state.checkLanguage,
     check_punctuation: state.checkPunctuation, check_untrans_name: state.checkUntransName,
     ignore_paste_names: state.ignorePasteNames,
@@ -1878,7 +1894,9 @@ export async function openProject(id: string, data: any): Promise<void> {
   state.checkKanaResidue = !!data.check_kana_residue;
   state.checkSimilarity = !!data.check_similarity;
   state.checkLinebreak = data.check_linebreak !== undefined ? !!data.check_linebreak : false;
-  state.checkLengthRatio = !!data.check_length_ratio;
+  // Legacy projects stored check_length_ratio=false while the limit was
+  // always applied and no toggle existed; only a migrated file may be off.
+  state.checkLengthRatio = data.check_length_ratio_migrated === true ? !!data.check_length_ratio : true;
   state.lengthRatioThreshold = (typeof data.length_ratio_threshold === 'number' && data.length_ratio_threshold > 0) ? data.length_ratio_threshold : 2.5;
   state.checkLanguage = data.check_language !== undefined ? !!data.check_language : false;
   state.checkPunctuation = data.check_punctuation !== undefined ? !!data.check_punctuation : false;
@@ -2174,7 +2192,8 @@ export async function restoreProjectFromFile(f: File): Promise<boolean> {
       disable_empty_line_validation: !!p.disable_empty_line_validation,
       check_kana_residue: !!p.check_kana_residue, check_similarity: !!p.check_similarity,
       check_linebreak: p.check_linebreak !== undefined ? !!p.check_linebreak : false,
-      check_length_ratio: !!p.check_length_ratio,
+      check_length_ratio: p.check_length_ratio_migrated === true ? !!p.check_length_ratio : true,
+      check_length_ratio_migrated: true,
       length_ratio_threshold: (typeof p.length_ratio_threshold === 'number' && p.length_ratio_threshold > 0) ? p.length_ratio_threshold : 2.5,
       check_language: p.check_language !== undefined ? !!p.check_language : false,
       check_punctuation: p.check_punctuation !== undefined ? !!p.check_punctuation : false,

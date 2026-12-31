@@ -843,6 +843,7 @@ export async function fetchApiResult(
         useDialogueTags: state.useDialogueTags,
         ignoreNames: state.ignorePasteNames,
         disableEmptyLineValidation: state.disableEmptyLineValidation,
+        checkLengthRatio: state.checkLengthRatio,
         lengthRatioThreshold: state.lengthRatioThreshold,
         checkResidue: checkJapaneseResidue(state.targetLang),
       },

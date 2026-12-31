@@ -190,6 +190,7 @@ export function validateForReview(scope: Line[], dryRun = false): ValidationIssu
     glossaryText: state.glossaryText,
     exceptions: state.harness.exceptions,
     disableEmptyLineValidation: state.disableEmptyLineValidation,
+    checkLengthRatio: state.checkLengthRatio,
     lengthRatioThreshold: state.lengthRatioThreshold,
     useDialogueTags: state.useDialogueTags,
   });

@@ -148,6 +148,8 @@ export const UI_EN: Record<string, string> = {
   'Gunakan safe tag === LABEL ===': 'Use the === LABEL === safe tag',
   'Ambang Kemiripan (%):': 'Similarity Threshold (%):',
   'Rasio Panjang Maksimal:': 'Maximum Length Ratio:',
+  'Matikan untuk tidak menerapkan batas rasio panjang. Nilai batasnya tetap tersimpan.':
+    'Turn off to not apply the length-ratio limit. The limit value stays saved.',
   'Batch & Konteks AI': 'Batch & AI Context',
   'Format Copy/Paste AI': 'AI Copy/Paste Format',
   'Konteks Baris Sebelumnya': 'Previous Line Context',

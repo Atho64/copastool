@@ -27,6 +27,8 @@ export interface ValidationOptions {
   knownNames?: Map<string, string>;
   exceptions?: HarnessExceptions;
   disableEmptyLineValidation?: boolean;
+  /** Batas rasio panjang maksimal; default aktif, false = tidak diterapkan. */
+  checkLengthRatio?: boolean;
   lengthRatioThreshold?: number;
   useDialogueTags?: boolean;
 }
@@ -276,7 +278,7 @@ function checkLength(
     });
   }
   const maxRatio = Number(opts.lengthRatioThreshold) > 0 ? Number(opts.lengthRatioThreshold) : 3;
-  if (dstLen > srcLen * maxRatio + 20) {
+  if (opts.checkLengthRatio !== false && dstLen > srcLen * maxRatio + 20) {
     issues.push({
       line_num: line.line_num,
       kind: 'suspicious_length_long',

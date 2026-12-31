@@ -584,6 +584,11 @@ export function bindEvents(): void {
       (ui.dsSimilarityThresholdWrap as HTMLElement).style.display = (ui.dsCheckSimilarity as HTMLInputElement).checked ? 'flex' : 'none';
     }
   });
+  ui.dsCheckLengthRatio?.addEventListener('change', () => {
+    if (ui.dsLengthRatioThreshold) {
+      (ui.dsLengthRatioThreshold as HTMLInputElement).disabled = !(ui.dsCheckLengthRatio as HTMLInputElement).checked;
+    }
+  });
   ui.btnDashboardSettingsSave?.addEventListener('click', saveDashboardSettings);
   ui.btnDashboardSettingsReset?.addEventListener('click', resetDashboardSettings);
   ui.btnDashboardSettingsCancel?.addEventListener('click', () => (ui.dashboardSettingsModal as HTMLElement).classList.remove('open'));
@@ -905,6 +910,11 @@ if (ui.settingsCheckSimilarity) {
       (ui.settingsSimilarityThresholdWrap as HTMLElement).style.display = (ui.settingsCheckSimilarity as HTMLInputElement).checked ? 'flex' : 'none';
     });
   }
+  ui.settingsCheckLengthRatio?.addEventListener('change', () => {
+    if (ui.settingsLengthRatioThreshold) {
+      (ui.settingsLengthRatioThreshold as HTMLInputElement).disabled = !(ui.settingsCheckLengthRatio as HTMLInputElement).checked;
+    }
+  });
 
   ui.btnLineCancel?.addEventListener('click', () => closeModal(ui.lineEditorModal as HTMLElement));
   ui.btnLineSave?.addEventListener('click', onSaveLineEditor);

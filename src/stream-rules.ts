@@ -49,6 +49,7 @@ export interface StreamRuleOptions {
   /** state.ignorePasteNames; default false. */
   ignoreNames?: boolean;
   disableEmptyLineValidation?: boolean;
+  checkLengthRatio?: boolean;
   lengthRatioThreshold?: number;
   /** Default true untuk mode terjemahan. */
   checkResidue?: boolean;
@@ -121,6 +122,7 @@ interface ResolvedOptions {
   useDialogueTags: boolean;
   ignoreNames: boolean;
   disableEmptyLineValidation: boolean;
+  checkLengthRatio: boolean;
   lengthRatioThreshold?: number;
   checkResidue: boolean;
   checkRuby: boolean;
@@ -149,6 +151,7 @@ function resolveOptions(opts: StreamRuleOptions = {}): ResolvedOptions {
     useDialogueTags: opts.useDialogueTags !== false,
     ignoreNames: !!opts.ignoreNames,
     disableEmptyLineValidation: !!opts.disableEmptyLineValidation,
+    checkLengthRatio: opts.checkLengthRatio !== false,
     lengthRatioThreshold: opts.lengthRatioThreshold,
     checkResidue: opts.checkResidue !== false,
     checkRuby: opts.checkRuby !== false,
@@ -446,6 +449,8 @@ function validateSyncMode(input: PreSyncInput, opts: StreamRuleOptions): Transla
       glossaryText: ro.glossaryText ?? input.appGlossary,
       exceptions: ro.exceptions,
       disableEmptyLineValidation: true,
+      checkLengthRatio: ro.checkLengthRatio,
+      lengthRatioThreshold: ro.lengthRatioThreshold,
       useDialogueTags: false,
     });
     for (const issue of batchIssues) {
@@ -612,6 +617,7 @@ function validateAgentText(text: string, opts: ResolvedOptions): TranslationVali
       exceptions: opts.exceptions,
       disableEmptyLineValidation: true,
       useDialogueTags: false,
+      checkLengthRatio: opts.checkLengthRatio,
       lengthRatioThreshold: opts.lengthRatioThreshold,
     });
     for (const issue of batchIssues) {
@@ -718,6 +724,7 @@ export function validateTranslation(
       glossaryText: opts.glossaryText,
       exceptions: opts.exceptions,
       disableEmptyLineValidation: opts.disableEmptyLineValidation,
+      checkLengthRatio: opts.checkLengthRatio,
       lengthRatioThreshold: opts.lengthRatioThreshold,
       useDialogueTags: opts.useDialogueTags,
     });

@@ -215,7 +215,12 @@ export function onOpenSettings(tabName: SettingsTabName = 'general'): void {
     if (ui.settingsSimilarityThreshold) (ui.settingsSimilarityThreshold as HTMLInputElement).value = String(Math.round((state.similarityThreshold || 0.7) * 100));
     if (ui.settingsSimilarityThresholdWrap) (ui.settingsSimilarityThresholdWrap as HTMLElement).style.display = state.checkSimilarity ? 'flex' : 'none';
   }
-  if (ui.settingsLengthRatioThreshold) (ui.settingsLengthRatioThreshold as HTMLInputElement).value = String(state.lengthRatioThreshold || 2.5);
+  if (ui.settingsCheckLengthRatio) (ui.settingsCheckLengthRatio as HTMLInputElement).checked = state.checkLengthRatio !== false;
+  if (ui.settingsLengthRatioThreshold) {
+    const thresholdInput = ui.settingsLengthRatioThreshold as HTMLInputElement;
+    thresholdInput.value = String(state.lengthRatioThreshold || 2.5);
+    thresholdInput.disabled = state.checkLengthRatio === false;
+  }
   const lengthWrap = document.getElementById('settingsLengthRatioWrap');
   if (lengthWrap) lengthWrap.style.display = 'flex';
   if (ui.settingsCheckUntransName) (ui.settingsCheckUntransName as HTMLInputElement).checked = !!state.checkUntransName;
@@ -333,6 +338,7 @@ export function onSavePromptSettings(): void {
   state.checkKanaResidue = checkKanaResidue;
   state.checkSimilarity = checkSimilarity;
   state.similarityThreshold = similarityThreshold;
+  state.checkLengthRatio = (ui.settingsCheckLengthRatio as HTMLInputElement)?.checked !== false;
   const lrRaw = parseFloat((ui.settingsLengthRatioThreshold as HTMLInputElement)?.value);
   state.lengthRatioThreshold = (!isNaN(lrRaw) && lrRaw >= 1 && lrRaw <= 10) ? lrRaw : 2.5;
   state.checkUntransName = !!((ui.settingsCheckUntransName as HTMLInputElement)?.checked);

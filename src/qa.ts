@@ -13,6 +13,10 @@ import type { QaMatch } from './types';
 let qaRunSeq = 0;
 
 export function onOpenQa(): void {
+  // QA length filter follows the project toggle by default; it can still be
+  // re-checked in the modal for a one-off run.
+  const lr = document.getElementById('qaCheckLength') as HTMLInputElement | null;
+  if (lr) lr.checked = state.checkLengthRatio !== false;
   openModal(ui.qaModal);
   if (state.qaMatches.length === 0) {
     ui.qaStats.textContent = 'Status: Siap dijalankan.';
@@ -28,7 +32,7 @@ export function onResetQa(): void {
   const lb = document.getElementById('qaCheckLinebreak') as HTMLInputElement;
   if (lb) lb.checked = true;
   const lr = document.getElementById('qaCheckLength') as HTMLInputElement;
-  if (lr) lr.checked = true;
+  if (lr) lr.checked = state.checkLengthRatio !== false;
   const wl = document.getElementById('qaCheckLanguage') as HTMLInputElement;
   if (wl) wl.checked = true;
   const jp = document.getElementById('qaCheckPunctuation') as HTMLInputElement;

@@ -32,7 +32,7 @@ export const state: AppState = {
   checkSimilarity: false,
   similarityThreshold: 0.7,
   checkLinebreak: false,
-  checkLengthRatio: false,
+  checkLengthRatio: true,
   lengthRatioThreshold: 2.5,
   checkLanguage: false,
   checkPunctuation: false,

@@ -657,8 +657,11 @@
             <input id="dsSimilarityThreshold" type="number" class="text-input" min="1" max="99" value="70" style="width: 72px;" />
           </div>
           <div id="dsLengthRatioWrap" class="flex-center gap-2 mt-2">
-            <label class="form-label m-0" for="dsLengthRatioThreshold">Rasio Panjang Maksimal:</label>
-            <input id="dsLengthRatioThreshold" type="number" class="text-input" min="1" max="10" step="0.1" value="2.5" style="width: 72px;" />
+            <label class="checkbox-line">
+              <input id="dsCheckLengthRatio" type="checkbox" checked />
+              <span>Rasio Panjang Maksimal:</span>
+            </label>
+            <input id="dsLengthRatioThreshold" type="number" class="text-input" min="1" max="10" step="0.1" value="2.5" style="width: 72px;" aria-label="Rasio Panjang Maksimal" />
             <span class="hint">x</span>
           </div>
         </div>
@@ -1035,10 +1038,14 @@
               <input id="settingsSimilarityThreshold" type="number" class="text-input" min="1" max="99" value="70" style="width: 72px;" />
             </div>
             <div id="settingsLengthRatioWrap" class="flex-center gap-2 mt-2">
-              <label class="form-label m-0" for="settingsLengthRatioThreshold">Panjang Maksimal (selalu aktif):</label>
-              <input id="settingsLengthRatioThreshold" type="number" class="text-input" min="1" max="10" step="0.1" value="2.5" style="width: 72px;" />
+              <label class="checkbox-line">
+                <input id="settingsCheckLengthRatio" type="checkbox" checked />
+                <span>Rasio Panjang Maksimal:</span>
+              </label>
+              <input id="settingsLengthRatioThreshold" type="number" class="text-input" min="1" max="10" step="0.1" value="2.5" style="width: 72px;" aria-label="Rasio Panjang Maksimal" />
               <span class="hint">x</span>
             </div>
+            <p class="hint-sm m-0 mt-1">Matikan untuk tidak menerapkan batas rasio panjang. Nilai batasnya tetap tersimpan.</p>
             <p class="hint-sm m-0 mt-2">Pemeriksaan dipakai saat menerapkan hasil paste manual. Validasi QA memiliki pilihan filter sendiri.</p>
           </div>
 
